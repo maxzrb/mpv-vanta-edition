@@ -1,5 +1,13 @@
 # STATUS.md — MPV 便携配置项目
 
+## v1.6.10 正式发布完成（2026-11-29 21:25，Asia/Shanghai）
+
+- `v1.6.10` 标签指向构建记录提交 `72dbde76bf90612aa4c5d8665f364f5a10d1a698`。功能提交 `736d010`，固定样本与补丁提交 `07ce3b805d91f7db2317a0508a770e7f687d9493`。
+- [GitHub v1.6.10](https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.6.10) 已正式发布并设为 Latest，非草稿、非预发布。六项公开资产名称、数量、字节数及服务端 SHA-256 全部通过，未出现私包或重复资产。
+- ModelScope `AerithDream/mpv-vanta-edition/v1.6.10/` 六项同步完成。匿名 Range 请求均为 HTTP 206，`Content-Range` 总大小和 CDN SHA-256 全部一致。
+- 个人私包 `mpv-full-private-v1.6.10.7z` 为 3051697594 字节，仅本地保留，明确未上传 GitHub 或 ModelScope。
+- 发布结果记录在 `docs/modernization/release-results-v1.6.10.json`。完成该结果提交后，工作树只保留用户本地 `uosc.conf` 与 `window_size_position.conf` 偏好。
+
 ## 当前 v1.6.10 构建验收通过（2026-11-29 21:02，Asia/Shanghai）
 
 - 用户指定当前版本末位加一发布，目标为 `v1.6.10`，并明确豁免第 3.2 节 mpv 核心与运行时变化触发的大改动 Gate。已完整阅读根目录《发布流程.md》，未修改该流程或构建脚本。
