@@ -1,0 +1,24 @@
+{
+  "scene_signal_maxscl": [10000, 10100, 10400],
+  "sdr_sources": [
+    {"name": "rec709-10", "depth": 10, "matrix": "bt709", "primaries": "bt709", "transfer": "bt709"},
+    {"name": "rec709-12", "depth": 12, "matrix": "bt709", "primaries": "bt709", "transfer": "bt709"},
+    {"name": "rec2020-709", "depth": 10, "matrix": "bt2020nc", "primaries": "bt2020", "transfer": "bt709"},
+    {"name": "display-p3-srgb", "depth": 10, "matrix": "bt709", "primaries": "smpte432", "transfer": "iec61966-2-1"},
+    {"name": "dci-p3-gamma28", "depth": 10, "matrix": "bt709", "primaries": "smpte431", "transfer": "gamma28"}
+  ],
+  "sdr_display": {"mode": "sdr", "white_nits": 80, "hdr": false, "peak_nits": 270},
+  "acm_display": {"mode": "wcg", "white_nits": 80, "hdr": false, "peak_nits": 270},
+  "hdr_display": {"mode": "hdr", "white_nits": 80, "hdr": true, "peak_nits": 0},
+  "hdr_direct_sources": ["pq-cll-97", "hlg", "rec709-10", "display-p3-srgb"],
+  "acm_wide_sources": ["rec2020-709", "display-p3-srgb", "dci-p3-gamma28"],
+  "saturated_sdr_rgb": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  "rec709_12bit_gray_y": [800, 801, 802, 803],
+  "hdr10plus_active": {"target_nits": 400, "maxscl": [10000, 10000, 10000], "average": 2000, "knee": [1024, 1536], "anchors": [400, 750]},
+  "valid_hdr10plus": {"knee": [1280, 700], "anchors": [220, 390, 675]},
+  "extra_hdr_windows": [{"rect": [64, 0, 255, 255], "knee": [2048, 401], "anchors": [150, 610]}, {"rect": [0, 0, 129, 255], "knee": [700, 650], "anchors": [590, 880]}],
+  "vivid_stats": [20, 111, 455, 2100],
+  "max_code_error": 2,
+  "fp16_absolute_error": 0.003,
+  "fp16_relative_error": 0.002
+}

@@ -1,10 +1,10 @@
 -- 故障注入验证恢复重试、免重建、外部覆盖、能力变化与 HDR 软件协商。
-local props={['libplacebo-opts']={},['gpu-api']='d3d11',vid=1,pause=false,seekable=true,['time-pos']=12,
+local props={['libplacebo-opts']={},['gpu-api']='d3d11',vo='gpu-next',vid=1,pause=false,seekable=true,['time-pos']=12,
     ['video-params']={gamma='pq'},['target-trc']='gamma2.2',['target-prim']='bt.709',
     ['target-peak']='auto',['target-contrast']='auto',['target-gamut']='',['dither-depth']='auto',['icc-profile']='',['icc-profile-auto']=false,
     ['icc-intent']=1,['target-colorspace-hint']=false,['target-colorspace-hint-mode']='target',
     ['target-colorspace-hint-strict']=true,['d3d11-output-format']='auto',['d3d11-output-csp']='srgb',
-    ['hdr-reference-white']='auto',['hdr-compute-peak']='auto',['inverse-tone-mapping']=false,['hdr-contrast-recovery']=0,
+    ['hdr-reference-white']='auto',['hq-3fp-sdr-peak']=0,['hdr-compute-peak']='auto',['inverse-tone-mapping']=false,['hdr-contrast-recovery']=0,
     ['treat-srgb-as-power22']='no',['video-target-params']={gamma='srgb',pixelformat='rgb10a2'}}
 local messages,events,observers,timers,writes={},{},{},{},{}
 local now,fail_key,fail_value,fail_once=0,nil,nil,false
@@ -181,13 +181,18 @@ function mp.command_native(a)
     end
     return command_original(a)
 end
-props['user-data/display-color']={mode='wcg',identity='native-A',system_icc='A.icc'}
-observers['user-data/display-color']()
+display(true,true)
+messages['color-select']('hdr')
 assert(status().status=='失败' and props['d3d11-output-format']=='auto' and props['d3d11-output-csp']=='srgb')
 assert(props.vid==1 and props.pause==false,'配对失败不能丢掉播放状态')
 partial_profile=false
+messages['color-select']('hdr');tick(.2)
+assert(status().mode=='hdr-scrgb' and props['d3d11-output-format']=='rgba16f' and props['d3d11-output-csp']=='linear')
+display(true,false)
+props['user-data/display-color']={mode='wcg',identity='native-A',system_icc='A.icc'}
+observers['user-data/display-color']()
 messages['color-select']('sdr');tick(.2)
-assert(status().mode=='sdr-acm' and props['d3d11-output-format']=='rgba16f' and props['d3d11-output-csp']=='linear')
+assert(status().mode=='sdr-acm' and props['d3d11-output-format']=='auto' and props['d3d11-output-csp']=='auto')
 -- Vulkan 的 SDR ACM 依赖真实 FP16/scRGB 协商，不设置 D3D11 输出开关或撤视频轨。
 messages['color-select']('restore')
 props['gpu-api']='vulkan'
@@ -222,5 +227,19 @@ assert(status().pipeline=='standard' and props['target-trc']=='auto','旧 HDR �
 props['libplacebo-opts'].tone_map_metadata='cie_y'
 messages['color-pipeline']('hq');tick(.2)
 assert(props['libplacebo-opts'].tone_map_metadata=='cie_y','主模式不能丢弃用户其他 libplacebo 选项')
+props['user-data/display-color'].sdr_white_nits=120
+props['video-params']={gamma='pq',primaries='bt.2020',colormatrix='bt.2020-ncl'}
+observers['video-params']('video-params',props['video-params'])
+assert(status().mode=='sdr' and props['hq-3fp-sdr-peak']==120 and props['hdr-reference-white']==120)
+props['video-params']['scene-avg']=30
+observers['video-params']('video-params',props['video-params'])
+assert(props['hq-3fp-sdr-peak']==0,'动态元数据出现时撤回静态路线')
+props['video-params']['scene-avg']=nil
+observers['video-params']('video-params',props['video-params'])
+assert(props['hq-3fp-sdr-peak']==0,'同轨道动态元数据间歇缺失时应保留动态路线')
+events['start-file']();events['file-loaded']()
+assert(props['hq-3fp-sdr-peak']==120,'换片后重新判定片源元数据')
+messages['color-pipeline']('standard')
+assert(props['hq-3fp-sdr-peak']==0,'标准模式恢复原静态映射设置')
 events['shutdown']()
 io.write('色彩恢复重试／事务／免重建／覆盖／HDR 软件协商 PASS\n')

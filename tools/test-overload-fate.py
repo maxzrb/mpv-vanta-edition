@@ -1,6 +1,7 @@
 """真实核心的固定编码样本：参考帧往返、硬解隔离、换片及开关保存。"""
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -61,7 +62,7 @@ def configuration():
     return config
 
 
-def trial(backend, codec, media):
+def trial(backend, codec, media, native_av1):
     config = configuration()
     subtitle = config / 'external.srt'
     subtitle.write_text('1\n00:00:00,000 --> 00:00:08,000\n固定样本字幕\n', encoding='utf-8', newline='\n')
@@ -101,10 +102,16 @@ def trial(backend, codec, media):
         p.command('script-message', 'decode-performance-hwdec', 'd3d11va-copy')
         wait(lambda: p.get('hwdec-current'), lambda v: v == 'd3d11va-copy', '用户硬解优先')
         assert p.get('vd-lavc-skipframe') == 'default'
-        switches = p.get('user-data/decode-performance')['catchup-switches']
-        p.command('script-message', 'decode-performance-reference', 'yes')
-        time.sleep(.3)
-        assert p.get('user-data/decode-performance')['catchup-switches'] == switches
+        if codec in ('h264', 'hevc') or (codec == 'av1' and native_av1):
+            wait(lambda: p.get('user-data/decode-performance'),
+                 lambda v: not v['reload-active'], '硬解切换事务结束')
+            reference(True)
+            assert p.get('user-data/decode-performance')['catchup-mode'] == 'hardware-reference'
+        else:
+            switches = p.get('user-data/decode-performance')['catchup-switches']
+            p.command('script-message', 'decode-performance-reference', 'yes')
+            time.sleep(.3)
+            assert p.get('user-data/decode-performance')['catchup-switches'] == switches
         assert p.get('hwdec-current') == 'd3d11va-copy'
         p.command('script-message', 'decode-performance-hwdec', 'no')
         wait(lambda: p.get('hwdec-current'), lambda v: v == 'no', '恢复软件解码')
@@ -266,12 +273,133 @@ def continuing_catchup(backend, media):
     return result
 
 
+def hardware_reference_counts(backend, hwdec, sources, native_av1):
+    counts = []
+    for codec, media in sources.items():
+        timestamps = []
+        for discard in ('default', 'nonref'):
+            log = OUT / f'frames-{backend}-{codec}-{discard}.log'
+            subprocess.run([str(ROOT / 'mpv.com'), '--no-config', '--no-audio', '--no-sub',
+                            '--untimed', '--framedrop=no', '--hr-seek=no', '--vo=gpu-next',
+                            '--gpu-api=' + backend, '--hwdec=' + hwdec, '--geometry=320x180',
+                            '--vd-lavc-skipframe=' + discard, '--log-file=' + str(log),
+                            '--vf=lavfi=[showinfo=checksum=0]', str(media)],
+                           check=True, capture_output=True, timeout=30)
+            trace = log.read_text(encoding='utf-8', errors='replace')
+            assert f'Using hardware decoding ({hwdec}).' in trace
+            assert 'Hardware decoding failed' not in trace and 'Using software decoding.' not in trace
+            frames = re.findall(r'Parsed_showinfo_0.*?\bn:\s*\d+\s+pts:\s*(-?\d+)', trace)
+            timestamps.append([int(pts) for pts in frames])
+        normal, nonref = timestamps
+        if codec == 'av1':
+            dropped = {pts * 1000 for pts in SAMPLE['av1_nonref_pts_ms']} if native_av1 else set()
+            assert dropped <= set(normal), (backend, dropped, normal)
+            assert nonref == [pts for pts in normal if pts not in dropped], (backend, dropped, nonref)
+        counts.append(f'{codec}={len(normal)}/{len(nonref)}')
+    return ' '.join(counts)
+
+
+def hardware_catchup(backend, hwdec, sources, native_av1):
+    config = configuration()
+    replay = config / 'replay.lua'
+    shutil.copy2(HOST_ROOT / 'tools/fate/samples/overload-playback.lua', replay)
+    reference_codec = 'av1' if native_av1 else 'h264'
+    sync_codec = 'vp9' if native_av1 else 'av1'
+    p = Player(['--config-dir=' + str(config), '--scripts=' + str(replay),
+                '--gpu-api=' + backend, '--hwdec=' + hwdec, '--ao=null', '--pause=yes',
+                '--loop-file=inf', '--geometry=640x360', '--vf=@fixture:format',
+                '--script-opts-append=decode-performance-catchup=yes',
+                '--script-opts-append=decode-performance-catchup_enter_hold=0.5',
+                '--script-opts-append=decode-performance-catchup_settle=0.5',
+                '--script-opts-append=decode-performance-catchup_drop_window=1',
+                '--script-opts-append=decode-performance-catchup_leave_hold=2',
+                '--script-opts-append=decode-performance-catchup_minimum=5',
+                '--script-opts-append=decode-performance-catchup_retry=10',
+                '--script-opts-append=decode-performance-catchup_sync_hold=1',
+                '--script-opts-append=decode-performance-catchup_sync_interval=5', str(sources[reference_codec])],
+               'overload-hardware-' + backend)
+    sensors = SAMPLE['playback_sensors']
+
+    def state():
+        return p.get('user-data/decode-performance')
+
+    def sensor(value):
+        p.command('set_property', 'user-data/fate-overload', value)
+
+    def drops_until(ready):
+        deadline, dropped = time.monotonic() + 5, 0
+        while time.monotonic() < deadline and not ready():
+            dropped += sensors['drop_delta']
+            sensor(dict(sensors['normal'], dropped=dropped))
+            time.sleep(.3)
+
+    def assert_output(skipframe):
+        assert p.get('hwdec-current') == hwdec
+        assert p.get('vd-lavc-skipframe') == skipframe
+        assert {entry['label'] for entry in p.get('vf')} == {'fixture'}
+
+    def decoder_opens():
+        return p.log.read_text(encoding='utf-8', errors='replace').count('Opening decoder ')
+
+    try:
+        p.wait_video()
+        assert_output('default')
+        sensor(sensors['late'])
+        time.sleep(1.2)
+        assert not state()['catchup-active']
+        sensor(sensors['normal'])
+        p.command('set_property', 'pause', False)
+        drops_until(lambda: state()['catchup-active'])
+        wait(state, lambda v: v.get('catchup-mode') == 'hardware-reference' and not v['reload-active'],
+             '硬解持续掉帧进入非参考帧模式')
+        assert_output('nonref')
+        assert state()['catchup-auto-recover'] is True
+        sensor(sensors['normal'])
+        wait(state, lambda v: v['catchup-switches'] >= 2 and not v['catchup-active'] and not v['reload-active'],
+             '稳定后自动恢复完整硬解')
+        assert_output('default')
+
+        drops_until(lambda: state()['catchup-active'])
+        wait(state, lambda v: v.get('catchup-mode') == 'hardware-reference' and not v['reload-active'],
+             '再次过载进入非参考帧模式')
+        sensor(sensors['normal'])
+        p.command('loadfile', str(sources[sync_codec]), 'replace')
+        wait(lambda: p.get('path'), lambda v: v == str(sources[sync_codec]), '切换到仅同步的编码')
+        p.wait_video()
+        wait(state, lambda v: v.get('catchup-mode') == 'hardware-sync', '保持硬解仅同步')
+        assert_output('default')
+        assert not state()['catchup-active']
+        opens = decoder_opens()
+        syncs = state()['catchup-resyncs']
+        drops_until(lambda: state()['catchup-resyncs'] > syncs)
+        assert state()['catchup-resyncs'] == syncs, '单纯掉帧不应触发重新定位'
+        sensor(sensors['late'])
+        wait(state, lambda v: v['catchup-resyncs'] == syncs + 1, '持续声画落后重新同步')
+        time.sleep(1.8)
+        assert state()['catchup-resyncs'] == syncs + 1, '同步请求必须限频'
+        sensor(sensors['normal'])
+        wait(lambda: p.get('seeking'), lambda v: v is False, '硬解重新同步结束')
+        assert_output('default')
+        assert decoder_opens() == opens, '重新同步应保留同一解码器'
+        p.command('script-message', 'decode-performance-catchup', 'off')
+        wait(state, lambda v: not v['catchup-enabled'] and v.get('catchup-mode') is None, '关闭同步监测')
+        assert_output('default')
+    finally:
+        p.close()
+    errors = [line for line in p.log.read_text(encoding='utf-8', errors='replace').splitlines()
+              if '[e]' in line or '[f]' in line or 'Lua error:' in line]
+    assert not errors, errors[:10]
+    return dict(backend=backend, hwdec=hwdec, passed=True, log=str(p.log))
+
+
 def main():
+    version = subprocess.check_output([str(ROOT / 'mpv.com'), '--version'], timeout=15)
+    native_av1 = b'-vanta-av1-nonref' in version
     sources = fixtures()
     rows, lines = [], []
     for backend in ['d3d11', 'vulkan']:
         for codec, media in sources.items():
-            rows.append(trial(backend, codec, media))
+            rows.append(trial(backend, codec, media, native_av1))
             line = f'{backend} {codec} reference-full-user-hwdec-file-restart PASS'
             lines.append(line)
             print(line, flush=True)
@@ -283,9 +411,18 @@ def main():
         line = f'{backend} sustained-drops-sticky-repeat-sync-no-decoder-reopen PASS'
         lines.append(line)
         print(line, flush=True)
+        hwdec = 'd3d11va' if backend == 'd3d11' else 'd3d11va-copy'
+        line = f'{backend} hardware-nonref-frames ' + hardware_reference_counts(backend, hwdec, sources, native_av1)
+        lines.append(line)
+        print(line, flush=True)
+        rows.append(hardware_catchup(backend, hwdec, sources, native_av1))
+        line = f'{backend} hardware-reference-recover-and-sync-only PASS'
+        lines.append(line)
+        print(line, flush=True)
     actual = '\n'.join(lines) + '\n'
     (OUT / 'actual.txt').write_text(actual, encoding='utf-8', newline='\n')
-    assert actual == (HOST_ROOT / 'tools/fate/ref/overload').read_text(encoding='utf-8')
+    reference = 'overload-av1-nonref' if native_av1 else 'overload'
+    assert actual == (HOST_ROOT / 'tools/fate/ref' / reference).read_text(encoding='utf-8')
     (OUT / 'results.json').write_text(json.dumps(dict(passed=True, rows=rows), ensure_ascii=False, indent=2) + '\n',
                                       encoding='utf-8', newline='\n')
 

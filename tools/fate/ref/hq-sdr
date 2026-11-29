@@ -1,8 +1,16 @@
 d3d11 sdr-gray-reference PASS
+d3d11 rec709-full-code-values PASS
+d3d11 rec709-explicit-srgb-uses-color-management PASS
+d3d11 rec709-limited-code-values PASS
 d3d11 pq-surround-invariance PASS
 d3d11 system-white-or-fallback PASS
+d3d11 pq-to-rec709-restores-code-values PASS
 d3d11 manual-override-and-restore PASS
 vulkan sdr-gray-reference PASS
+vulkan rec709-full-code-values PASS
+vulkan rec709-explicit-srgb-uses-color-management PASS
+vulkan rec709-limited-code-values PASS
 vulkan pq-surround-invariance PASS
 vulkan system-white-or-fallback PASS
+vulkan pq-to-rec709-restores-code-values PASS
 vulkan manual-override-and-restore PASS

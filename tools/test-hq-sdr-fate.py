@@ -16,12 +16,14 @@ Player = HELPER['Player']
 READBACK = runpy.run_path(str(ROOT / 'tools/gpu-readback.py'))
 
 
-def fixture(name, transfer, blocks):
-    # 样本为有限范围的中性灰；原始整数输入同时保留，便于独立复核。
+def fixture(name, transfer, blocks, primaries='bt2020', levels='tv'):
+    # 中性灰固定码阶，原始整数输入同时保留以便复核。
     size = SAMPLE['size']
+    offset, scale = (0, 65535) if levels == 'pc' else (4096, 219 * 256)
+    matrix = 'bt709' if primaries == 'bt709' else 'bt2020nc'
     frames = []
-    for levels in blocks:
-        y = [round((16 + 219 * levels[(row // 64) * 4 + col // 64]) * 256)
+    for block in blocks:
+        y = [round(offset + scale * block[(row // 64) * 4 + col // 64])
              for row in range(size) for col in range(size)]
         frames.append(struct.pack('<' + 'H' * len(y), *y)
                       + struct.pack('<H', 32768) * (size * size * 2))
@@ -29,10 +31,10 @@ def fixture(name, transfer, blocks):
     source.write_bytes(b''.join(frames))
     subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'rawvideo', '-pixel_format', 'yuv444p16le', '-video_size', f'{size}x{size}',
-                    '-framerate', str(SAMPLE['fps']), '-color_range', 'tv', '-colorspace', 'bt2020nc',
-                    '-color_primaries', 'bt2020', '-color_trc', transfer, '-i', str(source),
-                    '-c:v', 'ffv1', '-threads', '1', '-color_range', 'tv', '-colorspace', 'bt2020nc',
-                    '-color_primaries', 'bt2020', '-color_trc', transfer, str(media)], check=True, timeout=30)
+                    '-framerate', str(SAMPLE['fps']), '-color_range', levels, '-colorspace', matrix,
+                    '-color_primaries', primaries, '-color_trc', transfer, '-i', str(source),
+                    '-c:v', 'ffv1', '-threads', '1', '-color_range', levels, '-colorspace', matrix,
+                    '-color_primaries', primaries, '-color_trc', transfer, str(media)], check=True, timeout=30)
     return media
 
 
@@ -46,18 +48,32 @@ def wait(player, predicate):
     raise AssertionError(player.get('user-data/color-target'))
 
 
-def capture(player, probe, position):
+def capture(player, probe, position, formats=(10,)):
     assert player.command('seek', position, 'absolute+exact')['error'] == 'success'
     deadline = time.monotonic() + 10
     while player.get('seeking') or abs((player.get('time-pos') or 0) - position) > .05:
         assert time.monotonic() < deadline, '样本定位超时'
         time.sleep(.05)
     frame = probe.read(player)
-    assert frame.meta['format'] == 10, frame.meta
+    assert frame.meta['format'] in formats, frame.meta
     return [frame.pixel(index % 4 * 64 + 32, index // 4 * 64 + 32)[:3] for index in range(16)]
 
 
-def trial(backend, sdr, pq):
+def check_rec709(player, probe, media, levels):
+    window = player.get('window-id')
+    assert player.command('loadfile', str(media), 'replace')['error'] == 'success'
+    player.wait_video()
+    state = wait(player, lambda s: s.get('mode') == 'sdr' and s.get('status') == '可用'
+                 and s.get('actual_settings', {}).get('sdr-adjust-gamma') in (False, 'no')
+                 and (player.get('video-params') or {}).get('colorlevels') == levels)
+    assert state['pipeline'] == 'hq' and state['actual_settings']['target-trc'] == 'auto', state
+    measured = capture(player, probe, .25, (24, 28, 87, 44))
+    assert window and player.get('window-id') == window and player.get('pause') is True
+    for rgb, code in zip(measured, SAMPLE['rec709_codes']):
+        assert max(abs(value - code / 255) for value in rgb) < 1.5 / 255, (levels, code, rgb)
+
+
+def trial(backend, sdr, pq, rec709_full, rec709_limited, rec709_srgb):
     config = Path(tempfile.mkdtemp(prefix=backend + '-', dir=OUT))
     (config / 'files').mkdir()
     probe = READBACK['Probe']()
@@ -65,19 +81,21 @@ def trial(backend, sdr, pq):
         # Vulkan 使用同一原始交换链读回工具的后端实现。
         probe = runpy.run_path(str(ROOT / 'tools/gpu-readback-vulkan.py'))['Probe']()
     p = Player(['--no-config', '--config-dir=' + str(config), '--load-auto-profiles=no',
+                '--include=' + str(ROOT / 'portable_config/profiles.conf'),
                 '--vo=gpu-next', '--gpu-api=' + backend, '--hwdec=no', '--ao=null', '--pause=yes',
                 '--script=' + str(ROOT / 'portable_config/scripts/color-target.lua'),
-                '--script-opts=color-target-pipeline=hq', '--geometry=256x256', '--border=no',
-                '--osc=no', '--osd-level=0', str(sdr)],
+                '--script-opts=color-target-pipeline=hq,color-target-native_3fp_sdr=no', '--geometry=256x256',
+                '--osc=no', '--osd-level=0'],
                'hq-sdr-fate-' + backend, before_resume=probe.attach)
     output = []
     try:
-        p.wait_video()
         display = {'uid': 'fate-A', 'hdr-status': 'unsupported', 'hdr-supported': False,
                    'max-luminance': 270}
         system = {'mode': 'wcg', 'identity': 'fate-A', 'sdr_white_nits': 80}
         p.command('set_property', 'user-data/display-info', display)
         p.command('set_property', 'user-data/display-color', system)
+        assert p.command('loadfile', str(sdr), 'replace')['error'] == 'success'
+        p.wait_video()
         wait(p, lambda s: s.get('mode') == 'sdr-acm')
         target = p.get('video-target-params')
         assert target['gamma'] == 'scrgb' and target['pixelformat'] == 'rgba16hf', target
@@ -97,11 +115,24 @@ def trial(backend, sdr, pq):
             expected = encoded / 12.92 if encoded <= .04045 else ((encoded + .055) / 1.055) ** 2.4
             assert max(abs(v - expected) for v in observed[index]) < .002, (index, observed[index], expected)
         output.append(f'{backend} sdr-gray-reference PASS')
+        check_rec709(p, probe, rec709_full, 'full')
+        output.append(f'{backend} rec709-full-code-values PASS')
+        assert p.command('loadfile', str(rec709_srgb), 'replace')['error'] == 'success'
+        p.wait_video()
+        wait(p, lambda s: s.get('mode') == 'sdr-acm' and s.get('status') == '可用'
+             and (p.get('video-params') or {}).get('gamma') == 'srgb')
+        assert p.get('sdr-adjust-gamma') == 'auto'
+        assert p.get('video-target-params')['gamma'] == 'scrgb'
+        assert abs(capture(p, probe, .25)[3][0] - ((0.5 + .055) / 1.055)**2.4) < .002
+        output.append(f'{backend} rec709-explicit-srgb-uses-color-management PASS')
+        check_rec709(p, probe, rec709_limited, 'limited')
+        output.append(f'{backend} rec709-limited-code-values PASS')
         p.command('loadfile', str(pq), 'replace')
         p.wait_video()
         p.command('set_property', 'pause', True)
-        p.command('vf', 'add', 'format=max-luma=1000:max_cll=1000')
+        assert p.command('vf', 'add', '@pq-peak:format=max-luma=1000:max_cll=1000')['error'] == 'success'
         wait(p, lambda s: s.get('mode') == 'sdr-acm')
+        assert p.get('sdr-adjust-gamma') == 'auto'
         dark = capture(p, probe, .25)[0]
         bright = capture(p, probe, 1.25)[0]
         assert max(abs(a - b) for a, b in zip(dark, bright)) < .002, (dark, bright)
@@ -121,8 +152,12 @@ def trial(backend, sdr, pq):
         p.command('script-message', 'color-select', 'auto')
         wait(p, lambda s: s.get('manual') is False)
         assert p.get('hdr-compute-peak') in ('no', False)
+        assert p.command('vf', 'remove', '@pq-peak')['error'] == 'success'
+        check_rec709(p, probe, rec709_full, 'full')
+        output.append(f'{backend} pq-to-rec709-restores-code-values PASS')
         p.command('script-message', 'color-pipeline', 'standard')
         wait(p, lambda s: s.get('pipeline') == 'standard')
+        assert p.get('sdr-adjust-gamma') == 'auto'
         assert p.get('hdr-compute-peak') == 'auto'
         output.append(f'{backend} manual-override-and-restore PASS')
     finally:
@@ -140,7 +175,13 @@ def main():
     blocks = [[pq(SAMPLE['pq_probe_nits'])] + [pq(surround)] * 15
               for surround in SAMPLE['pq_surround_nits'] for _ in range(SAMPLE['frames'] // 2)]
     media = fixture('pq-surround', 'smpte2084', blocks)
-    actual = '\n'.join(line for backend in ('d3d11', 'vulkan') for line in trial(backend, sdr, media)) + '\n'
+    rec709 = [code / 255 for code in SAMPLE['rec709_codes']]
+    rec709 += [0] * (16 - len(rec709))
+    rec709_full = fixture('rec709-full', 'bt709', [rec709] * SAMPLE['frames'], 'bt709', 'pc')
+    rec709_limited = fixture('rec709-limited', 'bt709', [rec709] * SAMPLE['frames'], 'bt709')
+    rec709_srgb = fixture('rec709-explicit-srgb', 'iec61966-2-1', [codes] * SAMPLE['frames'], 'bt709')
+    actual = '\n'.join(line for backend in ('d3d11', 'vulkan')
+                       for line in trial(backend, sdr, media, rec709_full, rec709_limited, rec709_srgb)) + '\n'
     (OUT / 'actual.txt').write_text(actual, encoding='utf-8', newline='\n')
     reference = (ROOT / 'tools/fate/ref/hq-sdr').read_text(encoding='utf-8')
     assert actual == reference, (actual, reference)

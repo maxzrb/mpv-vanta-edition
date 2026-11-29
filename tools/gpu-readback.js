@@ -1,9 +1,12 @@
 // 维护诊断：只读取自有测试播放器的实际交换链，不修改视频像素和渲染选项。
 const seen = new Set();
 let requested = null;
+let presentedChain = null;
 const textures = [];
 let chains = 0, factories = 0, presents = 0;
 const colorSpaces = new Map();
+const hdrMetadata = new Map();
+const hdrMetadataCalls = new Map();
 function method(object, index) { return object.readPointer().add(index * Process.pointerSize).readPointer(); }
 function call(object, index, result, args) { return new NativeFunction(method(object, index), result, ['pointer', ...args]); }
 function release(object) { if (object && !object.isNull()) call(object, 2, 'uint', [])(object); }
@@ -38,6 +41,8 @@ function capture(chain, id) {
         if (stride * height > 67108864) throw new Error('诊断数据大小超限');
         const bytes = map.readPointer().readByteArray(stride * height);
         send({capture: id, width, height, format, stride, color_space:colorSpaces.get(chain.toString()),
+            hdr_metadata: hdrMetadata.get(chain.toString()),
+            hdr_metadata_calls: hdrMetadataCalls.get(chain.toString()),
             textures: textures.slice(-120), scope: '实际交换链呈现前原始存储值；非DWM或面板输出'}, bytes);
     } catch (e) { send({capture: id, error: String(e)}); }
     finally {
@@ -48,6 +53,8 @@ function capture(chain, id) {
 function watchChain(object) {
     chains++;
     colorSpaces.set(object.toString(),0);
+    hdrMetadata.delete(object.toString());
+    hdrMetadataCalls.set(object.toString(), 0);
     const guid=Memory.alloc(16), output=Memory.alloc(Process.pointerSize);
     guid.writeByteArray([0xdb,0x9b,0xd9,0x94,0xf8,0xf1,0xb0,0x4a,0xb2,0x36,0x7d,0xa0,0x17,0x0e,0xda,0xb1]);
     if (call(object,0,'int',['pointer','pointer'])(object,guid,output)===0) {
@@ -59,10 +66,38 @@ function watchChain(object) {
         }
         release(chain3);
     }
+    guid.writeByteArray([0x5a,0x5d,0x58,0x3d,0x4a,0xbd,0x9e,0x48,0xb1,0xf4,0x3d,0xbc,0xb6,0x45,0x2f,0xfb]);
+    if (call(object,0,'int',['pointer','pointer'])(object,guid,output)===0) {
+        const chain4 = output.readPointer(), address = method(chain4,40), key = 'hdr:' + address;
+        if (!seen.has(key)) {
+            seen.add(key);
+            Interceptor.attach(address, {
+                onEnter(args) {
+                    this.chain = args[0].toString();
+                    const type = args[1].toUInt32(), block = args[3];
+                    this.data = {type};
+                    if (type === 1 && args[2].toUInt32() === 28 && !block.isNull()) {
+                        this.data.mastering_max = block.add(16).readU32();
+                        this.data.mastering_min = block.add(20).readU32();
+                        this.data.max_cll = block.add(24).readU16();
+                        this.data.max_fall = block.add(26).readU16();
+                    }
+                },
+                onLeave(result) {
+                    if (result.toInt32() === 0) {
+                        hdrMetadata.set(this.chain, this.data);
+                        hdrMetadataCalls.set(this.chain, (hdrMetadataCalls.get(this.chain) || 0) + 1);
+                    }
+                },
+            });
+        }
+        release(chain4);
+    }
     const address = method(object, 8), key = 'present:' + address;
     if (seen.has(key)) return; seen.add(key);
     Interceptor.attach(address, {onEnter(args) {
         presents++;
+        if (!(args[2].toUInt32() & 1)) presentedChain = args[0].toString();
         // 在呈现线程读取，避免与视频绘制并行访问同一 immediate context。
         if (requested !== null && !(args[2].toUInt32() & 1)) { const id = requested; requested = null; capture(args[0], id); }
     }});
@@ -108,4 +143,9 @@ Process.attachModuleObserver({onAdded(module) {
             onLeave(result) { if (result.toInt32()===0 && !this.output.isNull()) watchDevice(this.output.readPointer()); }});
     }
 }});
-rpc.exports = {arm(id) { requested = id; }, status() { return {chains,factories,presents,textures:textures.length}; }};
+rpc.exports = {
+    arm(id) { requested = id; },
+    status() { return {chains,factories,presents,textures:textures.length}; },
+    // 暂停逐帧测试读取上一次成功提交的信令，避免读回操作额外推进一帧。
+    hdrsignal() { return hdrMetadata.get(presentedChain) || null; },
+};

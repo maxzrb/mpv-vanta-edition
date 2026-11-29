@@ -1,0 +1,413 @@
+diff --git a/player/command.c b/player/command.c
+--- a/player/command.c
++++ b/player/command.c
+@@ -2571,13 +2571,17 @@
+     int d_w, d_h;
+     mp_image_params_get_dsize(p, &d_w, &d_h);
+ 
+-    int bpp = 0;
++    int bpp = 0, component_depth = 0;
+     enum pl_alpha_mode alpha = p->repr.alpha;
+     int fmt = p->hw_subfmt ? p->hw_subfmt : p->imgfmt;
+     if (fmt) {
+         struct mp_imgfmt_desc desc = mp_imgfmt_get_desc(fmt);
+         for (int i = 0; i < desc.num_planes; i++)
+             bpp += desc.bpp[i] >> (desc.xs[i] + desc.ys[i]);
++
++        // 显示输出分级按实际颜色位数，忽略对齐填充和透明通道。
++        for (int i = 0; i < 3; i++)
++            component_depth = MPMAX(component_depth, desc.comps[i].size - abs(desc.comps[i].pad));
+ 
+         // If PL_ALPHA_NONE is supported, use it directly, unless in auto mode.
+         if ((desc.flags & MP_IMGFLAG_ALPHA) && alpha == PL_ALPHA_UNKNOWN)
+@@ -2600,6 +2604,8 @@
+         {"pixelformat",     SUB_PROP_STR(pixelformat_name)},
+         {"hw-pixelformat",  SUB_PROP_STR(mp_imgfmt_to_name(p->hw_subfmt)),
+                             .unavailable = !p->hw_subfmt},
++        {"component-depth", SUB_PROP_INT(component_depth),
++                            .unavailable = !component_depth},
+         {"average-bpp",     SUB_PROP_INT(bpp),
+                             .unavailable = !bpp},
+         {"w",               SUB_PROP_INT(p->w)},
+diff --git a/video/out/gpu/video.h b/video/out/gpu/video.h
+--- a/video/out/gpu/video.h
++++ b/video/out/gpu/video.h
+@@ -141,6 +141,8 @@
+     int target_trc;
+     int target_peak;
+     int hdr_reference_white;
++    int hq_3fp_sdr_peak;
++    bool hq_3fp_color;
+     int sdr_adjust_gamma;
+     int treat_srgb_as_power22;
+     int target_contrast;
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -448,6 +448,8 @@
+         {"target-trc", OPT_CHOICE_C(target_trc, pl_csp_trc_names)},
+         {"target-peak", OPT_CHOICE(target_peak, {"auto", 0}),
+             M_RANGE(10, 10000)},
++        {"hq-3fp-color", OPT_BOOL(hq_3fp_color)},
++        {"hq-3fp-sdr-peak", OPT_INT(hq_3fp_sdr_peak), M_RANGE(0, 10000)},
+         {"hdr-reference-white", OPT_CHOICE(hdr_reference_white, {"auto", 0}),
+             M_RANGE(10, 10000)},
+         {"sdr-adjust-gamma", OPT_CHOICE(sdr_adjust_gamma,
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -18,6 +18,8 @@
+  */
+ 
+ #include <sys/stat.h>
++#include <libavutil/hdr_dynamic_metadata.h>
++#include <libavutil/hdr_dynamic_vivid_metadata.h>
+ #include <time.h>
+ 
+ #include <libplacebo/colorspace.h>
+@@ -105,6 +107,11 @@
+     pl_tex tex[4];            // plane textures of the current mapping
+ };
+ 
++struct scene_light {
++    float peak, average;
++    bool vivid;
++};
++
+ struct mppl_video {
+     struct mp_log *log;
+     struct mpv_global *global;
+@@ -134,6 +141,15 @@
+     struct mp_osd_res osd_res;
+     struct overlay_state osd_state;
+ 
++    struct pl_3fp_scene held_scene;
++    // 未来帧也可能已入队，交换链提示按当前帧号查询，独立于帧映射的生命周期。
++    struct {
++        uint64_t id;
++        struct scene_light light;
++    } scene_hints[VO_MAX_REQ_FRAMES];
++    int scene_lifetime;
++    struct pl_hdr_metadata last_3fp_hint;
++    bool have_3fp_hint;
+     uint64_t last_id;
+     uint64_t osd_sync;
+     double last_pts;
+@@ -584,6 +600,7 @@
+ }
+ 
+ struct frame_priv {
++    struct pl_3fp_scene *scene;
+     struct mppl_video *p;
+     struct overlay_state subs;
+     uint64_t osd_sync;
+@@ -977,6 +994,7 @@
+         },
+         .rotation = par.rotate / 90,
+         .user_data = mpi,
++        .vanta_scene = fp->scene,
+     };
+ 
+     const struct gl_video_opts *opts = p->opts_cache->opts;
+@@ -1316,11 +1334,88 @@
+     return (struct frame_params){ params, can_interpolate, pts_offset };
+ }
+ 
++// 3FP 以线性 maxRGB 的 1.0 表示 10000 nit，窗口 0 决定场景峰值。
++static float unit_3fp(AVRational q)
++{
++    double v = q.den ? av_q2d(q) : NAN;
++    return v >= -0.0001 && v <= 1.0001 ? MPCLAMP(v, 0.0, 1.0) : NAN;
++}
++
++static struct pl_3fp_scene *read_3fp_scene(const struct mp_image *img, struct frame_priv *fp)
++{
++    const AVDynamicHDRPlus *plus = NULL;
++    for (int i = 0; i < img->num_ff_side_data; i++) {
++        struct mp_ff_side_data sd = img->ff_side_data[i];
++        if (sd.type == AV_FRAME_DATA_DYNAMIC_HDR_PLUS && sd.buf->size >= sizeof(*plus))
++            plus = (const void *) sd.buf->data;
++        if (sd.type == AV_FRAME_DATA_DYNAMIC_HDR_VIVID && sd.buf->size >= sizeof(AVDynamicHDRVivid)) {
++            const AVDynamicHDRVivid *v = (const void *) sd.buf->data;
++            struct pl_3fp_scene *s = talloc_zero(fp, struct pl_3fp_scene);
++            s->vivid = true;
++            if (v->num_windows > 0) {
++                s->peak = 10000 * fmaxf(0, unit_3fp(v->params[0].maximum_maxrgb));
++                s->average = 10000 * fmaxf(0, unit_3fp(v->params[0].average_maxrgb));
++            }
++            return s;
++        }
++    }
++    if (!plus)
++        return NULL;
++    struct pl_3fp_scene *s = talloc_zero(fp, struct pl_3fp_scene);
++    if (!plus->num_windows || plus->num_windows > 3)
++        return s;
++    s->targeted = av_q2d(plus->targeted_system_display_maximum_luminance);
++    bool usable = true;
++    for (int i = 0; i < plus->num_windows; i++) {
++        const AVHDRPlusColorTransformParams *p = &plus->params[i];
++        struct pl_3fp_window *w = &s->windows[i];
++        for (int c = 0; c < 3; c++) {
++            float maxrgb = unit_3fp(p->maxscl[c]);
++            if (!isfinite(maxrgb)) usable = false;
++            if (!i) s->peak = fmaxf(s->peak, 10000 * maxrgb);
++        }
++        if (!i) s->average = 10000 * fmaxf(0, unit_3fp(p->average_maxrgb));
++        w->rect[0] = unit_3fp(p->window_upper_left_corner_x);
++        w->rect[1] = unit_3fp(p->window_upper_left_corner_y);
++        w->rect[2] = unit_3fp(p->window_lower_right_corner_x);
++        w->rect[3] = unit_3fp(p->window_lower_right_corner_y);
++        if (!isfinite(w->rect[0] + w->rect[1] + w->rect[2] + w->rect[3])) {
++            w->rect[0] = w->rect[1] = 0;
++            w->rect[2] = w->rect[3] = 1;
++        }
++        for (int c = 0; c < 2; c++) {
++            if (w->rect[c+2] <= w->rect[c]) {
++                w->rect[c] = 0;
++                w->rect[c+2] = 1;
++            }
++        }
++        w->knee_x = unit_3fp(p->knee_point_x);
++        w->knee_y = unit_3fp(p->knee_point_y);
++        w->num_anchors = MPMIN(15, p->num_bezier_curve_anchors);
++        if (!p->tone_mapping_flag || !w->num_anchors || !(w->knee_x < 1 &&
++            w->knee_y <= w->knee_x + 0.0001f)) usable = false;
++        float previous = w->knee_y;
++        for (int n = 0; n < w->num_anchors; n++) {
++            w->anchors[n] = unit_3fp(p->bezier_curve_anchors[n]);
++            if (!(w->anchors[n] >= previous)) usable = false;
++            previous = w->anchors[n];
++        }
++        for (int n = 0; n < MPMIN(15, p->num_distribution_maxrgb_percentiles); n++) {
++            if (!isfinite(unit_3fp(p->distribution_maxrgb[n].percentile))) usable = false;
++        }
++    }
++    s->num_curves = usable ? plus->num_windows : 0;
++    return s;
++}
++
+ static void reset_queue(struct mppl_video *p)
+ {
+     pl_queue_reset(p->queue);
+     p->last_pts = 0.0;
+     p->last_id = 0;
++    p->scene_lifetime = 0;
++    memset(p->scene_hints, 0, sizeof(p->scene_hints));
++    p->have_3fp_hint = false;
+     p->want_reset = false;
+     p->flush_cache = true;
+ }
+@@ -1371,7 +1466,7 @@
+ 
+     // Push all incoming frames into the frame queue
+     for (int n = 0; n < frame->num_frames; n++) {
+-        int id = frame->frame_id + n;
++        uint64_t id = frame->frame_id + n;
+ 
+         if (p->want_reset)
+             reset_queue(p);
+@@ -1388,6 +1483,26 @@
+         struct frame_priv *fp = talloc_zero(mpi, struct frame_priv);
+         mpi->priv = fp;
+         fp->p = p;
++        fp->scene = read_3fp_scene(mpi, fp);
++        if (fp->scene) {
++            p->scene_lifetime = mpi->stream_hdr10plus && !fp->scene->vivid ? 60 : 0;
++            if (p->scene_lifetime)
++                p->held_scene = *fp->scene;
++        } else if (p->scene_lifetime && (mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
++                                        mpi->params.color.transfer == PL_COLOR_TRC_HLG)) {
++            p->scene_lifetime--;
++            fp->scene = talloc_memdup(fp, &p->held_scene, sizeof(p->held_scene));
++        } else {
++            p->scene_lifetime = 0;
++        }
++
++        int slot = id % VO_MAX_REQ_FRAMES;
++        p->scene_hints[slot].id = fp->scene ? id : 0;
++        if (fp->scene) {
++            p->scene_hints[slot].light = (struct scene_light) {
++                .peak = fp->scene->peak, .average = fp->scene->average, .vivid = fp->scene->vivid,
++            };
++        }
+ 
+         pl_queue_push(p->queue, &(struct pl_source_frame) {
+             .pts = mpi->pts,
+@@ -1433,6 +1548,66 @@
+     return target_csp;
+ }
+ 
++// 3FP 在 scRGB 上发送静态片源元数据，Windows 完成显示端映射。
++static bool get_3fp_scrgb_hint(const struct gl_video_opts *opts,
++                              const struct mp_image_params *source,
++                              const struct scene_light *scene,
++                              struct pl_color_space *hint)
++{
++    const struct pl_hdr_metadata *hdr = &source->color.hdr;
++    if (!opts->hq_3fp_color || opts->target_trc != PL_COLOR_TRC_SCRGB)
++        return false;
++
++    *hint = (struct pl_color_space) {
++        .primaries = PL_COLOR_PRIM_BT_709,
++        .transfer = PL_COLOR_TRC_SCRGB,
++    };
++    // SDR ACM 使用浮点交换链传送 SDR，由 Windows 做显示校色。
++    if (opts->hq_3fp_sdr_peak > 0)
++        return true;
++
++    if (source->repr.sys == PL_COLOR_SYSTEM_DOLBYVISION || (!scene && (hdr->scene_avg ||
++        hdr->scene_max[0] || hdr->scene_max[1] || hdr->scene_max[2] ||
++        hdr->ootf.target_luma || hdr->max_pq_y || hdr->avg_pq_y)))
++        return false;
++
++    const enum pl_color_transfer trc = source->color.transfer;
++    if (trc != PL_COLOR_TRC_PQ && trc != PL_COLOR_TRC_HLG)
++        return true;
++
++    const float peak = MPCLAMP(hdr->max_cll > 0 ? hdr->max_cll :
++                              hdr->max_luma > 0 ? hdr->max_luma : 1000.0f, 203.0f, 10000.0f);
++    hint->hdr = (struct pl_hdr_metadata) {
++        .prim = pl_primaries_valid(&hdr->prim) ? hdr->prim : *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020),
++        .min_luma = MPCLAMP(hdr->min_luma, 0.0001f, 6.5535f),
++        .max_luma = MPCLAMP(hdr->max_luma > 0 ? hdr->max_luma : peak, 1.0f, 10000.0f),
++        .max_cll = MPCLAMP(hdr->max_cll > 0 ? hdr->max_cll : peak, 1.0f, 10000.0f),
++        .max_fall = MPCLAMP(hdr->max_fall, 0.0f, 10000.0f),
++    };
++    // 3FP 的 Vivid 峰值参与源峰值推断；HDR10 信令优先沿用原有静态亮度块。
++    if (scene && scene->vivid && trc != PL_COLOR_TRC_HLG && scene->peak > 0) {
++        float vivid_peak = fmaxf(203, scene->peak);
++        if (hdr->max_luma <= 0) hint->hdr.max_luma = vivid_peak;
++        if (hdr->max_cll <= 0) hint->hdr.max_cll = vivid_peak;
++    } else if (scene && !scene->vivid) {
++        if (scene->peak > 0) {
++            hint->hdr.max_cll = scene->peak;
++            if (hdr->max_luma <= 0)
++                hint->hdr.max_luma = fmaxf(203, scene->peak);
++        }
++        if (scene->average > 0 && scene->average < hint->hdr.max_cll)
++            hint->hdr.max_fall = scene->average;
++    }
++    return true;
++}
++
++// 使用 DXGI 最终整数单位，与上一次实际给出的提示比较，防止小变化累积丢失。
++static bool light_moved(float a, float b)
++{
++    int x = lroundf(a), y = lroundf(b);
++    return abs(x-y) * 100 > MPMAX(x,y) * 2;
++}
++
+ enum mppl_video_hint mppl_video_get_target_hint(struct mppl_video *p, struct vo_frame *frame,
+                                                 struct pl_color_space *out_hint)
+ {
+@@ -1445,6 +1620,24 @@
+     bool target_hint = p->next_opts->target_hint == 1 ||
+                        (p->next_opts->target_hint == -1 && !target_unknown);
+     if (target_hint && frame->current) {
++        const struct scene_light *scene = NULL;
++        int slot = frame->frame_id % VO_MAX_REQ_FRAMES;
++        if (frame->frame_id && p->scene_hints[slot].id == frame->frame_id)
++            scene = &p->scene_hints[slot].light;
++        if (!p->icc_profile && get_3fp_scrgb_hint(opts, &frame->current->params, scene, out_hint)) {
++            struct pl_hdr_metadata *h = &out_hint->hdr, *last = &p->last_3fp_hint;
++            if (p->have_3fp_hint && h->max_luma && last->max_luma &&
++                pl_raw_primaries_equal(&h->prim, &last->prim) &&
++                lroundf(h->min_luma * 10000) == lroundf(last->min_luma * 10000) &&
++                !light_moved(h->max_cll, last->max_cll) && !light_moved(h->max_fall, last->max_fall) &&
++                !light_moved(h->max_luma, last->max_luma))
++                *h = *last;
++            *last = *h;
++            p->have_3fp_hint = true;
++            return MPPL_VIDEO_HINT_SET;
++        }
++        p->have_3fp_hint = false;
++
+         const struct pl_color_space *source = &frame->current->params.color;
+         const struct pl_color_space *target = &target_csp;
+         hint = *source;
+@@ -2817,6 +3010,9 @@
+         [GAMUT_LINEAR]          = &pl_gamut_map_linear,
+     };
+ 
++    pars->color_map_params.vanta_3fp_sdr_peak = opts->hq_3fp_sdr_peak;
++    pars->color_map_params.vanta_3fp_sdr_white = opts->hdr_reference_white;
++    pars->color_map_params.vanta_3fp_color = opts->hq_3fp_color;
+     pars->color_map_params.tone_mapping_function = tone_map_funs[opts->tone_map.curve];
+     pars->color_map_params.tone_constants = p->next_opts->tone_constants;
+ 
+diff --git a/video/mp_image.h b/video/mp_image.h
+--- a/video/mp_image.h
++++ b/video/mp_image.h
+@@ -106,6 +106,7 @@
+     double dts, pkt_duration;
+     /* container reported FPS; can be incorrect, or 0 if unknown */
+     double nominal_fps;
++    bool stream_hdr10plus; // 流头声明支持 HDR10+，允许短时间沿用上一帧曲线。
+     /* for private use */
+     void* priv;
+ 
+diff --git a/video/mp_image.c b/video/mp_image.c
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -565,6 +565,7 @@
+     dst->params.chroma_location = src->params.chroma_location;
+     dst->params.crop = src->params.crop;
+     dst->nominal_fps = src->nominal_fps;
++    dst->stream_hdr10plus = src->stream_hdr10plus;
+     dst->params.primaries_orig = src->params.primaries_orig;
+     dst->params.transfer_orig = src->params.transfer_orig;
+     dst->params.sys_orig = src->params.sys_orig;
+@@ -1099,6 +1100,12 @@
+ }
+ 
+ // Create a new mp_image reference to av_frame.
++// 保留 mpv 自有帧属性，使流头声明可跟随经 lavfi 重排的每个视频帧。
++struct mp_frame_opaque {
++    struct mp_image_params params;
++    bool stream_hdr10plus;
++};
++
+ struct mp_image *mp_image_from_av_frame(struct AVFrame *src)
+ {
+     struct mp_image *dst = &(struct mp_image){0};
+@@ -1154,8 +1161,12 @@
+     if (sd)
+         dst->params.stereo3d = mp_stereo3d_from_av((const AVStereo3D *)sd->data);
+ 
+-    if (src->opaque_ref) {
++    if (src->opaque_ref && src->opaque_ref->size >= sizeof(struct mp_image_params)) {
+         struct mp_image_params *p = (void *)src->opaque_ref->data;
++        if (src->opaque_ref->size == sizeof(struct mp_frame_opaque)) {
++            const struct mp_frame_opaque *opaque = (const void *)src->opaque_ref->data;
++            dst->stream_hdr10plus = opaque->stream_hdr10plus;
++        }
+         dst->params.stereo3d = p->stereo3d;
+         // Might be incorrect if colorspace changes.
+         dst->params.light = p->light;
+@@ -1298,9 +1309,10 @@
+ 
+     dst->chroma_location = pl_chroma_to_av(params.chroma_location);
+ 
+-    dst->opaque_ref = av_buffer_alloc(sizeof(struct mp_image_params));
++    dst->opaque_ref = av_buffer_alloc(sizeof(struct mp_frame_opaque));
+     MP_HANDLE_OOM(dst->opaque_ref);
+-    *(struct mp_image_params *)dst->opaque_ref->data = params;
++    struct mp_frame_opaque *opaque = (void *)dst->opaque_ref->data;
++    *opaque = (struct mp_frame_opaque){.params = params, .stream_hdr10plus = src->stream_hdr10plus};
+ 
+     if (src->icc_profile) {
+         AVFrameSideData *sd =
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -1331,6 +1331,9 @@
+ 
+     ctx->hwdec_fail_count = 0;
+ 
++    const AVCodecParameters *par = ctx->codec->lav_codecpar;
++    mpi->stream_hdr10plus = par && av_packet_side_data_get(par->coded_side_data,
++        par->nb_coded_side_data, AV_PKT_DATA_DYNAMIC_HDR10_PLUS);
+     mpi->pts = mp_pts_from_av(ctx->pic->pts, &ctx->codec_timebase);
+     mpi->dts = mp_pts_from_av(ctx->pic->pkt_dts, &ctx->codec_timebase);
+     mpi->pkt_duration = mp_pts_from_av(ctx->pic->duration, &ctx->codec_timebase);

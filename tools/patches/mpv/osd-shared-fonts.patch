@@ -1,0 +1,164 @@
+diff --git a/sub/osd_libass.c b/sub/osd_libass.c
+--- a/sub/osd_libass.c
++++ b/sub/osd_libass.c
+@@ -42,43 +42,77 @@
+ static void append_ass(struct ass_state *ass, struct mp_osd_res *res,
+                        ASS_Image **img_list, bool *changed);
+ 
++struct osd_ass_library {
++    struct osd_ass_library *next;
++    ASS_Library *library;
++    struct mp_log *log;
++    char *fonts_dir;
++    unsigned users;
++};
++
+ static void create_ass_renderer(struct osd_state *osd, struct ass_state *ass)
+ {
+     if (ass->render)
+         return;
+ 
+-    ass->log = mp_log_new(NULL, osd->log, "libass");
+-    ass->library = mp_ass_init(osd->global, osd->opts->osd_style, ass->log);
+-    ass_add_font(ass->library, "mpv-osd-symbols", (void *)osd_font_pfb,
+-                 sizeof(osd_font_pfb) - 1);
+-
+-    ass->render = ass_renderer_init(ass->library);
++    const char *fonts_dir = osd->opts->osd_style->fonts_dir;
++    struct osd_ass_library *shared = osd->ass_libraries;
++    while (shared && !bstr_equals(bstr0(shared->fonts_dir), bstr0(fonts_dir)))
++        shared = shared->next;
++
++    bool load_fonts = !shared;
++    if (load_fonts) {
++        shared = talloc_zero(osd, struct osd_ass_library);
++        shared->fonts_dir = talloc_strdup(shared, fonts_dir);
++        shared->log = mp_log_new(shared, osd->log, "libass");
++        shared->library = mp_ass_init(osd->global, osd->opts->osd_style, shared->log);
++        ass_add_font(shared->library, "mpv-osd-symbols", (void *)osd_font_pfb,
++                     sizeof(osd_font_pfb) - 1);
++        shared->next = osd->ass_libraries;
++        osd->ass_libraries = shared;
++    }
++
++    shared->users++;
++    ass->shared = shared;
++    ass->render = ass_renderer_init(shared->library);
+     if (!ass->render)
+         abort();
+ 
+     mp_ass_configure_fonts(ass->render, osd->opts->osd_style,
+-                           osd->global, ass->log);
++                           osd->global, shared->log);
++    // libass 在每次配置渲染器时都会扫描该目录。保留已加载的字体数据，
++    // 清空目录路径，供使用同一字体目录的其他渲染器直接复用。
++    if (load_fonts)
++        ass_set_fonts_dir(shared->library, NULL);
+     ass_set_pixel_aspect(ass->render, 1.0);
+ }
+ 
+-static void destroy_ass_renderer(struct ass_state *ass)
+-{
++static void destroy_ass_renderer(struct osd_state *osd, struct ass_state *ass)
++{
++    if (!ass->render)
++        return;
++
+     if (ass->track)
+         ass_free_track(ass->track);
+     ass->track = NULL;
+-    if (ass->render)
+-        ass_renderer_done(ass->render);
++    ass_renderer_done(ass->render);
+     ass->render = NULL;
+-    if (ass->library)
+-        ass_library_done(ass->library);
+-    ass->library = NULL;
+-    talloc_free(ass->log);
+-    ass->log = NULL;
+-}
+-
+-static void destroy_external(struct osd_external *ext)
+-{
+-    destroy_ass_renderer(&ext->ass);
++
++    struct osd_ass_library *shared = ass->shared;
++    ass->shared = NULL;
++    if (--shared->users == 0) {
++        struct osd_ass_library **entry = &osd->ass_libraries;
++        while (*entry != shared)
++            entry = &(*entry)->next;
++        *entry = shared->next;
++        ass_library_done(shared->library);
++        talloc_free(shared);
++    }
++}
++
++static void destroy_external(struct osd_state *osd, struct osd_external *ext)
++{
++    destroy_ass_renderer(osd, &ext->ass);
+     talloc_free(ext);
+ }
+ 
+@@ -86,9 +120,9 @@
+ {
+     for (int n = 0; n < MAX_OSD_PARTS; n++) {
+         struct osd_object *obj = osd->objs[n];
+-        destroy_ass_renderer(&obj->ass);
++        destroy_ass_renderer(osd, &obj->ass);
+         for (int i = 0; i < obj->num_externals; i++)
+-            destroy_external(obj->externals[i]);
++            destroy_external(osd, obj->externals[i]);
+         obj->num_externals = 0;
+     }
+ }
+@@ -122,7 +156,7 @@
+     ASS_Track *track = ass->track;
+     struct mp_osd_render_opts *opts = osd->opts;
+     if (!track)
+-        track = ass->track = ass_new_track(ass->library);
++        track = ass->track = ass_new_track(ass->shared->library);
+ 
+     track->track_type = TRACK_TYPE_ASS;
+     track->Timer = 100.;
+@@ -590,7 +624,7 @@
+             obj->changed = true;
+             osd->want_redraw_notification = true;
+         }
+-        destroy_external(entry);
++        destroy_external(osd, entry);
+         MP_TARRAY_REMOVE_AT(obj->externals, obj->num_externals, index);
+         goto done;
+     }
+@@ -651,7 +685,7 @@
+     for (int n = obj->num_externals - 1; n >= 0; n--) {
+         struct osd_external *e = obj->externals[n];
+         if (e->ov.owner == owner) {
+-            destroy_external(e);
++            destroy_external(osd, e);
+             MP_TARRAY_REMOVE_AT(obj->externals, obj->num_externals, n);
+             obj->changed = true;
+             osd->want_redraw_notification = true;
+diff --git a/sub/osd_state.h b/sub/osd_state.h
+--- a/sub/osd_state.h
++++ b/sub/osd_state.h
+@@ -21,10 +21,9 @@
+ };
+ 
+ struct ass_state {
+-    struct mp_log *log;
+     struct ass_track *track;
+     struct ass_renderer *render;
+-    struct ass_library *library;
++    struct osd_ass_library *shared;
+     int res_x, res_y;
+     bool changed;
+     struct mp_osd_res vo_res; // last known value
+@@ -84,6 +83,7 @@
+     struct mp_log *log;
+     struct stats_ctx *stats;
+ 
++    struct osd_ass_library *ass_libraries;
+     struct mp_draw_sub_cache *draw_cache;
+ };
+ 

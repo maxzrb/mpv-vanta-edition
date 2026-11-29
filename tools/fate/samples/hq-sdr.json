@@ -3,6 +3,7 @@
   "fps": 24,
   "frames": 48,
   "sdr_codes": [0, 0.01, 0.18, 0.5, 1],
+  "rec709_codes": [0, 1, 7, 20, 32, 64, 128, 224, 255],
   "pq_probe_nits": 40,
   "pq_surround_nits": [20, 1000],
   "source_peak_nits": 1000

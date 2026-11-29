@@ -1,0 +1,13 @@
+--- a/libavcodec/av1dec.c
++++ b/libavcodec/av1dec.c
+@@ -1210,7 +1210,9 @@
+         return ret;
+     }
+ 
+-    if ((avctx->skip_frame >= AVDISCARD_NONINTRA &&
++    if ((avctx->skip_frame >= AVDISCARD_NONREF &&
++            !s->raw_frame_header->refresh_frame_flags) ||
++        (avctx->skip_frame >= AVDISCARD_NONINTRA &&
+             (s->raw_frame_header->frame_type != AV1_FRAME_KEY &&
+              s->raw_frame_header->frame_type != AV1_FRAME_INTRA_ONLY)) ||
+         (avctx->skip_frame >= AVDISCARD_NONKEY   &&

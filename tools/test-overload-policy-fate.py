@@ -20,6 +20,9 @@ for case in sample['cases']:
         fps = row[5] if len(row) > 5 else 24
         values = f'now={now},lag={lag if lag is not None else "nil"},blocked={str(blocked).lower()},busy={str(busy).lower()},reference=reference'
         values += f',dropped={dropped if dropped is not None else "nil"},fps={fps},speed=1'
+        for option in ('sync_only', 'recover_reference'):
+            if case.get(option):
+                values += ',' + option + '=true'
         lines += [f'local action=p:step({{{values}}})',
                   f"if action then result[#result+1]='{now}:'..action;"
                   f"if action=='resync' then p:resynced({now}) else reference=action=='reference';p:commit(reference,{now}) end end"]

@@ -87,7 +87,7 @@ def main():
             '--vo=gpu-next', '--gpu-api=' + backend, '--hwdec=no', '--ao=null', '--pause=yes',
             '--script=' + str(ROOT / 'portable_config/scripts/color-target.lua'),
             '--script=' + str(ROOT / 'portable_config/scripts/hdr-content-peak.lua'),
-            '--script-opts=color-target-pipeline=hq', '--geometry=256x256', '--border=no',
+            '--script-opts=color-target-pipeline=hq,color-target-native_3fp_sdr=no', '--geometry=256x256', '--border=no',
             '--osc=no', '--osd-level=0'], 'hdr-content-peak-' + backend, before_resume=probe.attach)
         try:
             player.command('set_property', 'user-data/display-info', {'uid': 'content-peak',

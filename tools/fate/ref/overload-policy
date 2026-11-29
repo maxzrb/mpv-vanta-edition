@@ -7,3 +7,5 @@ small-lag-sustained-drops 5.8:reference
 single-drop-window-not-sustained none
 drop-guard-clears-pressure none
 reference-repeat-sync-rate-limit 3.7:reference,14:resync,25:resync,46:resync,87:resync,148:resync
+hardware-sync-only 10.1:resync,20.1:resync
+hardware-reference-recovery 3.7:reference,34:full

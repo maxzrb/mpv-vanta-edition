@@ -1,0 +1,40 @@
+{
+  "background": "color=c=0x202020:s=640x360:r=24",
+  "font": "HarmonyOS Sans SC",
+  "primary_fonts": [
+    "HarmonyOS_Sans_SC_Regular.ttf",
+    "MaterialIconsRound-Regular.otf",
+    "NotoSansCJK-Bold.ttc"
+  ],
+  "alternate_font": "NotoSansCJK-Bold.ttc",
+  "subtitle": "字幕与界面同时显示",
+  "layers": {
+    "text": {
+      "id": 1,
+      "resolution": [
+        640,
+        360
+      ],
+      "z": 20,
+      "event": "{\\an7\\pos(48,64)\\fs42\\bord2\\1c&H67DAFC&\\fnHarmonyOS Sans SC}播放设置"
+    },
+    "icons": {
+      "id": 2,
+      "resolution": [
+        320,
+        180
+      ],
+      "z": 10,
+      "event": "{\\an7\\pos(20,24)\\fs30\\bord1\\1c&H88FF7A&\\fnMaterialIconsRound-Regular}\ue037\ue034"
+    },
+    "alternate": {
+      "id": 3,
+      "resolution": [
+        640,
+        360
+      ],
+      "z": 30,
+      "event": "{\\an7\\pos(48,163)\\fs36\\bord0\\fnNoto Sans CJK SC}字体回退"
+    }
+  }
+}
