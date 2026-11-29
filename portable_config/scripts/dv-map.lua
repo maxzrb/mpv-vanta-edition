@@ -134,9 +134,5 @@ mp.register_event('file-loaded', function()
     -- vf 会在换片时重置；等视频参数就绪后恢复已保存的映射偏好。
     mp.add_timeout(0.15, function()
         Apply(preference, false, false)
-        if preference == 'static' then
-            local mode = HasStaticFilter() and '静态' or '动态'
-            mp.osd_message('杜比视界映射：' .. mode, 2)
-        end
     end)
 end)

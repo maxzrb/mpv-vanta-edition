@@ -62,6 +62,9 @@ local function Choice(source,color,chain)
     if color.mode ~= 'sdr' and color.mode ~= 'sdr-acm' and color.mode ~= 'icc'
         and color.mode ~= '准备 SDR ACM 输出' then return nil,'当前不是 SDR 输出' end
     if next(color.external_overrides or {}) then return nil,'目标设置由外部接管' end
+    if Number((color.actual_settings or {})['hq-3fp-sdr-peak']) then
+        return nil,'3FP 静态映射直接读取片源峰值'
+    end
     if source.gamma ~= 'pq' then return nil,'当前不是 PQ 片源' end
     -- 动态亮度、杜比色彩重建和 HLG 的 OOTF 不在静态峰值覆盖范围内。
     if source['dolby-vision-profile'] or source.colormatrix == 'dolbyvision' then

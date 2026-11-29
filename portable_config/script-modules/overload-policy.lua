@@ -70,9 +70,9 @@ function M.new(o)
             self:interrupt(s.now)
             return
         end
-        if s.reference then
+        if s.reference or s.sync_only then
             self.high_since = nil
-            -- 已省略画面的低延迟不能证明完整解码有余量；默认本片保持，不自动探测。
+            -- 控制持续落后时的重新同步频率。
             if lag >= (self.o.sync_lag or .75) then
                 self.sync_since = self.sync_since or s.now
                 if s.now >= self.sync_at and s.now - self.sync_since >= (self.o.sync_hold or 2) then
@@ -81,7 +81,7 @@ function M.new(o)
             else
                 self.sync_since = nil
             end
-            if self.o.recover and math.abs(lag) <= self.o.leave_lag then
+            if s.reference and (self.o.recover or s.recover_reference) and math.abs(lag) <= self.o.leave_lag then
                 self.low_since = self.low_since or s.now
                 if s.now >= self.retry_at and s.now - self.low_since >= self.o.leave_hold
                     and s.now - self.changed_at >= self.o.minimum then return 'full' end

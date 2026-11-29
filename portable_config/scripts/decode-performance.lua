@@ -1,5 +1,5 @@
 -- License: MIT
--- 解码并行与可选过载追赶共用安全重载；临时参考帧模式不写入用户解码偏好。
+-- 解码并行与参考帧追赶共用安全重载。临时策略不写入用户解码偏好。
 local mp = require 'mp'
 local msg = require 'mp.msg'
 local options = require 'mp.options'
@@ -47,6 +47,13 @@ local seek_restore
 local RestoreSeek
 local FinishReload
 local catchup = {enabled = o.catchup, reference = false, phase = '关闭', switches = 0, resyncs = 0}
+-- 已在当前核心验证这些后端和编码组合会跳过非参考帧。
+local NONREF_HARDWARE = {d3d11va = true, ['d3d11va-copy'] = true}
+local NONREF_CODECS = {h264 = true, hevc = true}
+-- 只有构建时标记了本项目 AV1 补丁的核心才启用这条路径。
+if mp.get_property('ffmpeg-version', ''):find('-vanta-av1-nonref', 1, true) then
+    NONREF_CODECS.av1 = true
+end
 local CatchupReset, CatchupComplete, CatchupInterrupt, CatchupPublish
 local user_policy
 local requested_policy = mp.get_property('hwdec', 'no')
@@ -92,8 +99,11 @@ local function Status(phase, delay)
         state = phase, threads = state.threads, frame_delay = delay,
         ['hwdec-policy'] = policy,
         ['catchup-enabled'] = catchup.enabled, ['catchup-active'] = catchup.reference,
+        ['catchup-mode'] = catchup.reference and (catchup.reference_hwdec ~= 'no' and 'hardware-reference' or 'reference')
+            or catchup.sync_only and 'hardware-sync' or nil,
         ['catchup-state'] = catchup.phase, ['catchup-switches'] = catchup.switches,
-        ['catchup-resyncs'] = catchup.resyncs, ['catchup-auto-recover'] = o.catchup_recover,
+        ['catchup-resyncs'] = catchup.resyncs,
+        ['catchup-auto-recover'] = o.catchup_recover or (catchup.reference and catchup.reference_hwdec ~= 'no'),
         ['catchup-reason'] = catchup.reason, ['reload-active'] = reload_state.active,
     }
     -- 采样不等于界面刷新；只在状态变化时通知菜单，避免高负载下反复重建。
@@ -527,6 +537,7 @@ end
 
 CatchupReset = function(reason)
     catchup.reference, catchup.baseline, catchup.transition = false, nil, nil
+    catchup.reference_hwdec, catchup.sync_only = nil, false
     catchup.reason, catchup.suspended = reason, false
     catchup.managed = false
     catchup.phase = catchup.enabled and '等待稳定播放' or '关闭'
@@ -539,7 +550,6 @@ local function Eligible()
     if not policy then return false, '判定模块不可用' end
     if catchup.suspended then return false, '当前文件尊重外部解码设置' end
     if not ActiveVideo() then return false, '没有活动视频' end
-    if mp.get_property('hwdec-current', 'no') ~= 'no' then return false, '硬解保持完整解码' end
     local safe, reason = CanReposition()
     if not safe then return false, reason end
     if mp.get_property_bool('untimed', false) or mp.get_property('video-sync') == 'desync' then
@@ -578,12 +588,40 @@ local function Lag(now)
     return catchup.clock.position + (now - catchup.clock.now) * speed - position
 end
 
+local function HardwareNonref(hwdec, track)
+    return NONREF_HARDWARE[hwdec] and track and NONREF_CODECS[track.codec] == true
+end
+
+local function CatchupPosition()
+    local position = mp.get_property_number('time-pos', 0) + math.max(0, Lag(mp.get_time()) or 0)
+    local duration = mp.get_property_number('duration')
+    if duration then position = math.min(position, math.max(0, duration - .1)) end
+    return position
+end
+
+local function HardwareResync()
+    local position = CatchupPosition()
+    local ok, err = mp.commandv('no-osd', 'seek', ('%.6f'):format(position), 'absolute+exact')
+    policy:resynced(mp.get_time())
+    catchup.clock = nil
+    if not ok then
+        msg.warn('硬解追赶重新同步失败：' .. tostring(err))
+        return
+    end
+    catchup.resyncs = catchup.resyncs + 1
+    msg.info(('硬解追赶重新同步：位置 %.3f 秒'):format(position))
+end
+
 local function Reference(reference, automatic, resync)
     if reload_state.active or catchup.transition then return false, '解码器事务忙' end
     if reference == catchup.reference and not resync then return true end
     if resync and not catchup.reference then return false, '完整解码不执行参考帧重新同步' end
+    local hwdec = mp.get_property('hwdec-current', 'no')
     if reference then
         if not catchup.enabled then return false, '过载追赶未开启' end
+        if hwdec ~= 'no' and not HardwareNonref(hwdec, ActiveVideo()) then
+            return false, '此硬解路径仅支持重新同步'
+        end
         local ready, reason = Eligible()
         if not ready then return false, reason end
     elseif not ActiveVideo() or not CanReposition() then
@@ -596,17 +634,12 @@ local function Reference(reference, automatic, resync)
     end
     local skip = reference and 'nonref' or catchup.baseline or 'default'
     if reference and not resync then catchup.baseline = mp.get_property('vd-lavc-skipframe', 'default') end
-    local position = mp.get_property_number('time-pos', 0)
-    if automatic and reference then
-        position = position + math.max(0, Lag(mp.get_time()) or 0)
-        local duration = mp.get_property_number('duration')
-        if duration then position = math.min(position, math.max(0, duration - .1)) end
-    end
+    local position = automatic and reference and CatchupPosition() or mp.get_property_number('time-pos', 0)
     reload_serial = reload_serial + 1
     reload_state.active, reload_state.path = true, mp.get_property('path')
     reload_state.queued, reload_state.started, reload_state.kind = nil, true, 'catchup-video'
     catchup.transition = {reference = reference, skip = skip, path = reload_state.path,
-        deadline = mp.get_time() + 20, position = position, resync = resync}
+        deadline = mp.get_time() + 20, position = position, resync = resync, hwdec = hwdec}
     catchup.phase = resync and '参考帧重新同步' or reference and '进入参考帧追赶' or '恢复完整解码'
     CatchupPublish()
     local vid = mp.get_property('vid', 'auto')
@@ -646,15 +679,19 @@ CatchupComplete = function()
         return
     end
     catchup.reference = transition.reference
+    catchup.reference_hwdec = transition.reference and transition.hwdec or nil
+    catchup.sync_only = false
     catchup.managed = true
     if transition.resync then catchup.resyncs = catchup.resyncs + 1
     else catchup.switches = catchup.switches + 1 end
-    catchup.phase = catchup.reference and '参考帧追赶' or '完整解码'
+    catchup.phase = catchup.reference and (transition.hwdec == 'no' and '参考帧追赶' or '硬解参考帧追赶')
+        or '完整解码'
     if not catchup.reference then catchup.baseline = nil end
     catchup.clock = nil
     if transition.resync then policy:resynced(mp.get_time())
     else policy:commit(catchup.reference, mp.get_time()) end
-    msg.info((transition.resync and '参考帧重新同步完成：' or '过载追赶切换完成：') .. actual)
+    msg.info((transition.resync and '参考帧重新同步完成：' or '过载追赶切换完成：') .. actual
+        .. ' / ' .. mp.get_property('hwdec-current', 'no'))
     mp.osd_message(transition.resync and '过载追赶：保持参考帧模式并重新同步'
         or catchup.reference and '过载追赶：跳过部分非参考画面' or '过载追赶：恢复完整解码', 2)
 end
@@ -666,6 +703,7 @@ local function CatchupToggle(action)
     elseif action == 'off' then enabled = false
     else msg.error('无效的过载追赶操作：' .. tostring(action)); return end
     catchup.enabled = enabled
+    if not enabled then catchup.sync_only, catchup.reason = false, nil end
     CatchupInterrupt()
     local saved, err
     if preferences_loaded then saved, err = preferences.set('overload-catchup', enabled) end
@@ -724,30 +762,45 @@ if policy then
             if catchup.reference then Reference(false, false) end
             return
         end
+        local rebuilding = mp.get_property_bool('seeking', false)
+            or mp.get_property_bool('user-data/color-output-rebuilding', false)
         local ready, reason = Eligible()
-        if not ready then
-            if catchup.reference then Reference(false, false) end
-            catchup.phase, catchup.reason = '等待', reason
+        local hwdec = mp.get_property('hwdec-current', 'no')
+        if not ready or (catchup.reference and catchup.reference_hwdec ~= hwdec) then
+            if catchup.reference and not rebuilding then Reference(false, false) end
+            catchup.sync_only, catchup.phase = false, '等待'
+            catchup.reason = reason or '等待解码方式稳定'
             policy:interrupt(mp.get_time())
             CatchupPublish()
             return
         end
         local now = mp.get_time()
-        local blocked = mp.get_property_bool('pause', false) or mp.get_property_bool('seeking', false)
+        local blocked = rebuilding or mp.get_property_bool('pause', false)
             or mp.get_property_bool('paused-for-cache', false)
-            or mp.get_property_bool('user-data/color-output-rebuilding', false)
         if blocked then catchup.clock = nil end
+        local hardware = hwdec ~= 'no'
+        local sync_only = hardware and not HardwareNonref(hwdec, ActiveVideo())
+        catchup.sync_only = sync_only
         local action = policy:step({now = now, blocked = blocked,
-            reference = catchup.reference, lag = not blocked and Lag(now) or nil,
+            reference = catchup.reference, sync_only = sync_only, recover_reference = hardware,
+            lag = not blocked and Lag(now) or nil,
             dropped = mp.get_property_number('frame-drop-count'),
             fps = mp.get_property_number('container-fps', mp.get_property_number('estimated-vf-fps', 30)),
             speed = mp.get_property_number('speed', 1)})
-        catchup.phase = catchup.reference and '参考帧追赶' or '完整解码'
-        catchup.reason = blocked and '暂停／跳转／缓存期间不触发' or nil
-        if catchup.reference and not blocked and not o.catchup_recover then
-            catchup.reason = '本片保持参考帧模式；关闭追赶可恢复完整解码'
+        catchup.phase = sync_only and '硬解同步监测'
+            or catchup.reference and (hardware and '硬解参考帧追赶' or '参考帧追赶') or '完整解码'
+        catchup.reason = blocked and '暂停／跳转／缓存／画质重建期间不触发' or nil
+        if not blocked then
+            if sync_only then
+                catchup.reason = '此硬解路径在持续声画落后时重新同步'
+            elseif catchup.reference and not hardware and not o.catchup_recover then
+                catchup.reason = '本片保持参考帧模式。关闭追赶可恢复完整解码'
+            end
         end
-        if action then Reference(action ~= 'full', true, action == 'resync') end
+        if action then
+            if sync_only then HardwareResync()
+            else Reference(action ~= 'full', true, action == 'resync') end
+        end
         CatchupPublish()
     end)
 end

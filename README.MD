@@ -199,13 +199,15 @@ Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
 
 「其它 → 播放性能」默认使用 HQ，另有高质量手动档位。普通播放默认 `auto-safe` 直接硬解，需要 CPU 滤镜时使用兼容路径；实验零复制为独立手动选项。
 
-首次使用默认「标准」色彩模式，继承原整合包的自动目标及 HDR 映射设置；「HQ 高色准」保留已验证的自动色彩管线和加密色域表。缩放档位独立，默认仍使用 HQ 线性缩小。HQ 分别识别 Windows SDR ACM 与 HDR：SDR ACM 输出线性 BT.709 FP16 scRGB，由 Windows 负责显示校色；经典 SDR 保留 sRGB／可信 ICC 路线。可信 ICC 偏好同时检查显示身份、桌面模式和系统 ICC 报告路径。视频滤镜的直属「清空全部视频滤镜」会清除全部 VF，包括外部 VF；着色器仍单独清空。
+首次使用默认「标准」色彩模式，继承原整合包的自动目标及 HDR 映射设置。「HQ 高色准」在 Windows SDR 桌面上播放普通 Rec.709 时，保留范围归一化和 Y′CbCr 转 RGB 后的码值。遇到显式 sRGB、其他色域或 HDR 转 SDR 素材时，HQ 继续按片源和显示目标做转换。需要转换的素材在 SDR ACM 下采用 FP16 scRGB，由 Windows 负责显示校色。可信 ICC 偏好同时检查显示身份、桌面模式和系统 ICC 报告路径。缩放档位独立，默认使用 HQ 线性缩小。视频滤镜的直属「清空全部视频滤镜」会清除全部 VF，包括外部 VF；着色器仍单独清空。
 
-本版采用 shinchiro 20261111（mpv v0.42.0-38-gbcde6b93c、libplacebo v7.391.0）。上游 HLG 黑位修复消除了 HQ 高色准模式下原本可在高对比边缘出现的黑块，D3D11／Vulkan 均通过回归。HQ SDR ACM 继续使用系统参考白和 FP16/scRGB 输出。原始 FP16 GPU 读回与色彩软件验证见[SDR ACM 与 FP16 输出优化](docs/modernization/SDR-ACM与FP16输出优化-20261008.md)，HLG 固定样本和参考输出见 [FATE 回归](tools/fate/README.md#hq-hlg-黑边)。
+本版采用 shinchiro 20261111（mpv v0.42.0-38-gbcde6b93c、libplacebo v7.391.0）。上游 HLG 黑位修复消除了 HQ 高色准模式下原本可在高对比边缘出现的黑块，D3D11／Vulkan 均通过回归。原始 FP16 GPU 读回与色彩软件验证见[SDR ACM 与 FP16 输出优化](docs/modernization/SDR-ACM与FP16输出优化-20261008.md)，SDR 和 HLG 固定样本见 [FATE 回归](tools/fate/README.md)。
 
 HQ 优先使用片源提供的 HDR 动态元数据，默认关闭 GPU 逐帧峰值分析，避免额外曝光随场景统计变化；仍保留手动兼容入口。SDR ACM 使用有效的 Windows 系统 SDR 参考白，信息缺失或无效时才回退 80 nits；该参考白不等于显示器物理峰值。标准模式保留原自动策略。
 
-「视频 → 播放性能 → 过载追赶（省略部分画面）」可在软解持续落后或持续掉帧时自动跳过部分非参考画面；默认关闭，明确开启后才生效。进入后默认保持到本片结束，关闭开关可恢复完整解码；参考帧模式仍持续落后时限频重新同步。可在脚本配置中另开自动恢复，但低延迟不能证明完整解码有余量。它与解码方式切换共用事务保护，不额外增加工作线程；硬解、用户指定的解码跳帧及依赖完整输入的时域滤镜保持各自策略。仅保存开关，临时参考帧模式不跨文件或启动保留。切换需要重新定位和预解码，长 GOP 高分辨率片源可能停顿数秒。实现、默认参数及实测见[过载追赶与解码协调](docs/modernization/过载追赶与解码协调-20261114.md)。
+支持 3FP 静态色彩处理的核心在 HQ 中使用 3FP 的 SDR 传递函数、原色矩阵和静态 PQ／HLG 色调映射。支持 ACM 的 SDR 桌面使用 FP16/scRGB 承载高位深、广色域和 HDR 转 SDR 的结果。广色域保留扩展范围，由 Windows 完成显示校色。普通 8 位 Rec.709 继续码值直出。系统 SDR 白位缺失时回退 80 nits。HDR10+ 转 SDR 采用 3FP 的逐窗口曲线，Vivid 根据 PQ／HLG 基层确定源峰值。HDR 桌面的 scRGB 保留绝对亮度，HDR10+ 可用场景统计用于更新内容光级信令。固定输入与原版 3FP 交换链对照见 [FATE 回归](tools/fate/README.md#hq-的高精度-acm-与静态-hdr-直出)。
+
+「视频 → 播放性能 → 过载追赶（省略部分画面）」默认关闭。开启后，软解以及已验证的 H.264／HEVC D3D11VA 直出和 copy 路径，可在持续声画落后或掉帧时跳过非参考帧。软解默认保持到本片结束，硬解在稳定后会尝试恢复完整解码。集成项目的 [FFmpeg AV1 补丁](tools/patches/ffmpeg/av1-nonref.patch)的核心也支持 AV1 硬解参考帧追赶。其他硬解路径保留原解码设置，在持续声画落后时限频重新同步。暂停、跳转、缓存或画质重建期间暂停判定。用户指定的解码跳帧和依赖完整输入的时域滤镜仍优先。仅保存开关。重建和重新定位会预解码，长 GOP 片源可能短暂停顿。
 
 「工具 → 缓存维护」提供编译着色器缓存清理、同时重置 AMD Vulkan 驱动缓存，以及查看清理结果。选择后等待全部 mpv／mpvnet 实例退出，再将缓存移入根目录 `backup/shader-cache/`，下次启动重新编译；不清除 GLSL 源码、ICC 缓存、播放历史、播放进度或个人偏好。AMD 项额外处理当前用户 `%LOCALAPPDATA%/AMD/VkCache` 中的 `.parc`，属于驱动共享缓存，其他应用也可能重新编译。播放器无法打开时，运行 `installer/mpv-清理着色器缓存.cmd`；该入口与 `installer/clear-shader-cache.ps1` 随 01 Base 和 04 Config 同步分发。被占用或重解析点文件跳过并记录，备份清单含原路径及 SHA-256；不自动在每次启动清理。实现及边界见[着色器缓存维护](docs/modernization/着色器缓存维护-20261114.md)。
 
@@ -255,9 +257,9 @@ gaoxing64/MPV-lazy-full (v2.0.0)
 
 菜单保留标准模式的磨砂噪点；HQ 的线性输出采用材质校正，让噪点更细腻。该调整只作用于菜单图层。`uosc.conf` 的 `menu_frosted_noise` 控制强度，`menu_frosted_match=no` 恢复原材质行为。实测及亮背景差异见[菜单磨砂验证](docs/modernization/菜单磨砂噪点匹配-20261012.md)。
 
-默认不切换 Windows HDR。标准模式继承 `hdr-contrast-recovery=0.30`；HQ 高色准模式使用 0，HDR 采用 scRGB → PQ → SDR 回退。原整合包的 `target-trc=gamma2.2` 是注释项，标准模式恢复的是原有效值 `auto`。模式切换和 HQ 数值等值验证见[本轮模式验收](docs/modernization/标准与HQ色彩模式-20261012.md)。
+播放器跟随 Windows 的 HDR 开关。HQ 使用配套 3FP 核心时，自动 HDR 直出优先协商 scRGB，协商失败时回落 SDR。`hdr_backend=pq` 可以显式选择 PQ，旧核心保留 scRGB → PQ → SDR 的兼容顺序。标准模式使用原配置的自动目标和 `hdr-contrast-recovery=0.30`，HQ 使用 0。模式切换见[模式验收](docs/modernization/标准与HQ色彩模式-20261012.md)。
 
-HQ 的静态 PQ→SDR 优先读取片源 MaxCLL，并随片源元数据变化更新映射边界；MaxCLL 缺失、无效或与其他亮度数据矛盾时保留原有母版信息。原片与原始母版参数保留，标准模式、HDR 输出及带动态亮度元数据的路线不覆盖。查看状态可见当前采用的 MaxCLL；可在 `script-opts/hdr-content-peak.conf` 关闭。说明与回归见 [MaxCLL 修复](docs/modernization/HQ-MaxCLL优先修复-20261115.md)。
+HQ 的 3FP 静态曲线按 MaxCLL、母版峰值、1000 nit 的顺序选择源峰值，并应用 203 nit 的下界。系统 SDR 参考白决定目标亮度。旧核心上的 MaxCLL 滤镜由 `script-opts/hdr-content-peak.conf` 控制。兼容路线说明见 [MaxCLL 修复](docs/modernization/HQ-MaxCLL优先修复-20261115.md)。
 
 ## 项目目录与维护
 

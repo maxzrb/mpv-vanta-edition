@@ -4,13 +4,20 @@ local mp = require 'mp'
 local msg = require 'mp.msg'
 local utils = require 'mp.utils'
 local options = require 'mp.options'
-local o = {verify_timeout=3, hdr_backend='scrgb', hdr_peak=0, hdr_contrast='auto', pipeline='standard'}
+local o = {verify_timeout=3, hdr_backend='scrgb', hdr_peak=0, hdr_contrast='auto', pipeline='standard', native_3fp_sdr=true}
 options.read_options(o,'color-target')
 local keys={'icc-profile','icc-profile-auto','icc-intent','target-prim','target-trc','target-gamut',
     'target-peak','target-contrast','target-colorspace-hint','target-colorspace-hint-mode',
     'target-colorspace-hint-strict','d3d11-output-format','d3d11-output-csp',
     'hdr-reference-white','hdr-compute-peak','inverse-tone-mapping','hdr-contrast-recovery','treat-srgb-as-power22','dither-depth','libplacebo-opts'}
+local can_preserve_sdr=mp.get_property_native('sdr-adjust-gamma')~=nil
+if can_preserve_sdr then keys[#keys+1]='sdr-adjust-gamma' end
+local has_3fp_sdr=mp.get_property_native('hq-3fp-sdr-peak')~=nil
+if has_3fp_sdr then keys[#keys+1]='hq-3fp-sdr-peak' end
+local has_3fp_color=mp.get_property_native('hq-3fp-color')~=nil
+if has_3fp_color then keys[#keys+1]='hq-3fp-color' end
 local baseline, owned, drift, observed = {},{},{},{}
+local dynamic_hdr_tracks = {}
 local playback_retry
 local mode, requested, reason, status_text = '配置目标','auto','','可用'
 local manual, writing, generation, timer = false,false,0,nil
@@ -92,6 +99,9 @@ local function SystemSdrWhite()
     local white=tonumber(SystemColor().sdr_white_nits)
     -- EDID／驱动的最大亮度不是当前 SDR 参考白，不能在此互相替代。
     if white and white==white and white>=10 and white<=10000 then return white end
+end
+local function SdrWhiteForOutput()
+    return math.floor((SystemSdrWhite() or 80)+.5)
 end
 local function DisplayKey()
     local d=Display()
@@ -314,6 +324,7 @@ local function Update(values)
         end
     end
     if values and #errors==0 then
+        for key in pairs(restored) do baseline[key],owned[key]=nil,nil end
         for _,key in ipairs(keys) do
             if values[key]~=nil then
                 if baseline[key]==nil then
@@ -373,6 +384,29 @@ local function BackendValues(v)
     end
     return v
 end
+local function Native3fpColor()
+    local api=mp.get_property('gpu-api')
+    return has_3fp_color and o.native_3fp_sdr and mp.get_property('vo')=='gpu-next'
+        and (api=='d3d11' or api=='vulkan')
+end
+local function VideoColor()
+    return mp.get_property_native('video-params',{}) or {}
+end
+local function DolbyProfile()
+    for _,track in ipairs(mp.get_property_native('track-list',{}) or {}) do
+        if track.selected and track.type=='video' then return tonumber(track['dolby-vision-profile']) end
+    end
+end
+local function WideGamut(source)
+    return source.primaries=='bt.2020' or source.primaries=='display-p3' or source.primaries=='dci-p3'
+end
+local function HdrTransfer(source)
+    return source.gamma=='pq' or source.gamma=='hlg' or source.gamma=='scrgb'
+        or source.colormatrix=='dolbyvision'
+end
+local function WantsScRgb(source)
+    return HdrTransfer(source) or WideGamut(source) or (source['component-depth'] or 0)>8
+end
 local function StandardValues()
     -- 原整合包的 gamma2.2 是注释项；有效目标是 auto，不能误恢复为强制 2.2。
     return BackendValues({['icc-profile']='',['icc-profile-auto']=false,['icc-intent']=1,
@@ -404,45 +438,117 @@ local function HdrValues(backend,peak,contrast)
     if backend=='scrgb' then
         -- 浮点输出不提前量化到物理连接位深；最终量化由 Windows／驱动处理。
         v['dither-depth']='no'
-        local source=mp.get_property_native('video-params',{}) or {}
+        local source=VideoColor()
+        if Native3fpColor() then
+            v['hq-3fp-color']=DolbyProfile()~=5
+            v['hdr-reference-white']=SdrWhiteForOutput()
+            v['d3d11-output-format'],v['d3d11-output-csp']='auto','auto'
+        end
         if source.primaries=='bt.709' or source.primaries=='bt.2020' or source.primaries=='display-p3' or source.primaries=='dci-p3' then
             -- HDR scRGB 同样交给系统做终端色域映射，保留 709 源色域。
             v['target-gamut']=source.primaries
         end
     end
-    return v
+    return BackendValues(v)
 end
-local function Sdr(failure,icc)
+local function PreserveSdrCodes(icc)
+    if icc or (SystemColor().mode=='hdr' and not Native3fpColor()) then return false end
+    local source=VideoColor()
+    -- 核心将 BT.709 传递标记以 BT.1886 表示。普通 709 SDR 沿用 3FP 的码值直通约定。
+    return source.gamma=='bt.1886' and source.primaries=='bt.709' and source.colormatrix=='bt.709'
+end
+local function HasDynamicHdr(source)
+    return source['scene-max-r']~=nil or source['scene-max-g']~=nil or source['scene-max-b']~=nil
+        or source['scene-avg']~=nil or source['max-pq-y']~=nil or source['avg-pq-y']~=nil
+end
+local function Static3fpSource(icc)
+    local native=Native3fpColor()
+    if not has_3fp_sdr or not o.native_3fp_sdr or icc or (not native and SystemColor().mode=='hdr')
+        or mp.get_property('vo')~='gpu-next' then return false end
+    local source=VideoColor()
+    if source.gamma~='pq' and source.gamma~='hlg' then return false end
+    if not native and (source.primaries~='bt.2020' or source.colormatrix=='dolbyvision'
+        or HasDynamicHdr(source) or dynamic_hdr_tracks[mp.get_property_number('vid',0)]) then return false end
+    local profile=DolbyProfile()
+    if profile and (not native or profile==5) then return false end
+    return true
+end
+local function Sdr(failure,icc,static_3fp)
     local v=SdrValues(icc==true)
+    local preserve=PreserveSdrCodes(icc)
+    local native=not icc and Native3fpColor()
+    local native_sdr=native and DolbyProfile()~=5 and (not preserve or SystemColor().mode=='hdr'
+        or (VideoColor()['component-depth'] or 0)>8)
+    if not icc and (native or SystemColor().mode~='hdr') and v['d3d11-output-csp'] then
+        -- SDR 桌面由交换链自动协商位深；颜色目标仍由各自的路线指定。
+        v['d3d11-output-csp']='auto'
+    end
+    if preserve and not native_sdr then
+        if SystemColor().mode~='hdr' then v['target-trc']='auto' end
+        if can_preserve_sdr then v['sdr-adjust-gamma']='no' end
+        -- 普通 SDR 与标准模式使用同一交换链协商，让核心按桌面能力选 8／10 位。
+        v['target-colorspace-hint']='auto'
+    end
+    if native_sdr then
+        v['hq-3fp-color']=true
+        v['hdr-reference-white']=SdrWhiteForOutput()
+        v['dither-depth']='no'
+        v['target-colorspace-hint']=true
+    end
+    if static_3fp then
+        local reference_white=SdrWhiteForOutput()
+        v['hq-3fp-sdr-peak']=reference_white
+        v['hdr-reference-white']=reference_white
+        v['target-colorspace-hint']=true
+        -- 3FP 在 SDR 链尾按交换链精度直接量化。
+        v['dither-depth']='no'
+    end
     if type(icc)=='string' then v['icc-profile']=icc end
     local ok,err=Update(v)
     reason=failure or ''
+    if preserve and reason=='' then reason='普通 Rec.709 SDR，保留视频码值' end
+    if static_3fp and reason=='' then
+        reason=native and '3FP HDR→SDR，按片源曲线与峰值映射' or '3FP 静态 HDR→SDR，按 SDR 峰值映射'
+    end
     if ok then mode=icc and 'icc' or 'sdr';Publish('可用')
     else reason=(reason~='' and reason..'\n' or '')..err;Publish('失败');msg.error(reason) end
     return ok
 end
 local function SdrManaged(failure,icc)
     local api=mp.get_property('gpu-api')
-    if SystemColor().mode~='wcg' or (api~='d3d11' and api~='vulkan') then return Sdr(failure,icc) end
+    local static_3fp=Static3fpSource(icc)
+    local native=not icc and Native3fpColor()
+    local preserve=PreserveSdrCodes(icc)
+    local source=VideoColor()
+    local use_acm=SystemColor().mode=='wcg' and (api=='d3d11' or api=='vulkan')
+        and (not preserve or (native and (source['component-depth'] or 0)>8))
+    if not use_acm or (static_3fp and not native) then
+        return Sdr(failure,icc,static_3fp)
+    end
     -- SDR ACM 的线性 1.0 是显示参考白；亮度元数据交由核心与系统协商。
     -- 不能将驱动报告的面板标称峰值直接填入 scRGB，否则会改变白色的编码幅度。
     local v=SdrValues(false)
     v['target-prim'],v['target-trc']='bt.709','scrgb'
     -- 显式传入有效系统白位，让目标与参考白使用同一来源，避免混用核心默认值。
     -- 只有系统白位缺失时才使用 scRGB 的名义 80 nits 兜底。
-    local reference_white=SystemSdrWhite() or 80
+    local reference_white=SdrWhiteForOutput()
     v['target-peak'],v['hdr-reference-white']=reference_white,reference_white
+    if native and DolbyProfile()~=5 then
+        v['hq-3fp-color']=true
+        -- 非零 SDR 目标让核心区分 ACM 工作空间和真实 HDR 直出。
+        v['hq-3fp-sdr-peak']=reference_white
+    end
     -- 此处是交给系统的标准工作色彩空间，不再次做物理面板黑位补偿。
     v['target-contrast']='inf'
     if api=='d3d11' then
-        v['d3d11-output-format'],v['d3d11-output-csp']='rgba16f','linear'
+        -- gpu-next 通过色彩提示协商 scRGB，换片时复用现有窗口与视频轨。
+        v['d3d11-output-format'],v['d3d11-output-csp']='auto','auto'
     else
         -- Vulkan 通过色彩提示协商 FP16/scRGB；不写无效的 D3D11 选项，避免重建 VO。
         v['d3d11-output-format'],v['d3d11-output-csp']=nil,nil
     end
     v['target-colorspace-hint']=true
     v['dither-depth']='no'
-    local source=mp.get_property_native('video-params',{}) or {}
     local primaries=source.primaries
     if primaries=='bt.709' or primaries=='bt.2020' or primaries=='display-p3' or primaries=='dci-p3' then
         -- scRGB 保留源色域，终端校色交给 Windows；709 也不能先按显示器色域重复映射。
@@ -454,14 +560,21 @@ local function SdrManaged(failure,icc)
     if not ok then reason=err;Publish('失败');msg.error(err);return false end
     mode='准备 SDR ACM 输出';Publish('准备中')
     local token,started=generation,mp.get_time()
+    local refreshed=false
     local function Check()
         if token~=generation then return end
-        if SystemColor().mode~='wcg' then timer=nil;Sdr('SDR ACM 状态已改变，恢复 SDR 基线',icc);return end
+        if SystemColor().mode~='wcg' then timer=nil;Sdr('SDR ACM 状态已改变，恢复 SDR 基线',icc,static_3fp);return end
         local p=mp.get_property_native('video-target-params',{}) or {}
         if p.gamma=='scrgb' and p.pixelformat=='rgba16hf' and p.primaries=='bt.709' then
             timer=nil;mode='sdr-acm';Publish('可用')
+        elseif not refreshed and mp.get_property_native('pause') and mp.get_property_native('seekable') then
+            -- 暂停换片可能只呈现过旧目标的首帧；按当前 PTS 重画一次再判断协商结果。
+            refreshed=true
+            local pos=mp.get_property_number('time-pos')
+            if pos then mp.command_native({'seek',pos,'absolute+exact'}) end
+            timer=mp.add_timeout(.2,Check)
         elseif mp.get_time()-started>=math.max(1,tonumber(o.verify_timeout) or 3) then
-            timer=nil;Sdr('SDR ACM 浮点输出未协商成功，使用 SDR sRGB 兼容输出')
+            timer=nil;Sdr('SDR ACM 浮点输出未协商成功，使用 SDR sRGB 兼容输出',icc,static_3fp)
         else timer=mp.add_timeout(.2,Check) end
     end
     timer=mp.add_timeout(.2,Check)
@@ -479,17 +592,19 @@ local function Verify(backend,peak,contrast)
     local function Check()
         if token~=generation then return end
         local _,active,supported=Display()
-        if not active or not supported then timer=nil;Sdr('HDR 能力或桌面状态已改变，使用 SDR 基线');return end
+        if not active or not supported then timer=nil;SdrManaged('HDR 能力或桌面状态已改变，使用 SDR 输出');return end
         local p=mp.get_property_native('video-target-params',{}) or {}
         local accepted=backend=='scrgb' and p.gamma=='scrgb' and p.pixelformat=='rgba16hf' and p.primaries=='bt.709'
             or backend=='pq' and p.gamma=='pq' and p.pixelformat=='rgb10a2' and p.primaries=='bt.2020'
         if accepted then timer=nil;mode='hdr-'..backend;Publish('可用（HDR 实机色准待测）')
         elseif mp.get_time()-started>=math.max(1,tonumber(o.verify_timeout) or 3) then
-            if backend=='scrgb' then
+            if Native3fpColor() and backend=='scrgb' then
+                timer=nil;SdrManaged('FP16 未协商成功，回落 SDR 输出')
+            elseif backend=='scrgb' then
                 reason='FP16 未协商成功，尝试 PQ 兼容输出'
                 local ok,err=Update(HdrValues('pq',peak,contrast))
                 if ok then Verify('pq',peak,contrast) else timer=nil;Sdr('PQ 应用失败：'..err) end
-            else timer=nil;Sdr('HDR 输出验证超时，使用 SDR 基线') end
+            else timer=nil;SdrManaged('HDR 输出验证超时，使用 SDR 输出') end
         else timer=mp.add_timeout(.2,Check) end
     end
     timer=mp.add_timeout(.2,Check)
@@ -514,16 +629,26 @@ Select=function(choice,origin)
         return ok
     end
     local d,active,supported=Display();local peak=Peak()
+    local native=Native3fpColor()
+    local display_depth=tonumber(d['bit-depth']) or tonumber(SystemColor().bits)
+    if native and (not display_depth or display_depth<10) then supported=false end
+    local wanted_hdr=not native or o.hdr_backend=='pq' or WantsScRgb(VideoColor())
     if choice=='auto' then
-        if active and supported then choice='hdr'
+        if active and supported and wanted_hdr then choice='hdr'
         else
             choice='sdr'
             if not d.uid or d['hdr-status']==nil or d['hdr-supported']==nil then reason='显示器身份／HDR 能力或状态未知，使用 SDR sRGB 基线' end
         end
     end
     if choice=='hdr' then
-        if not active or not supported or not peak or peak<=203 or mp.get_property('gpu-api')~='d3d11' then
+        if native then
+            if not peak or peak<=0 then peak=tonumber(d['max-full-frame-luminance']) or 0 end
+            peak=math.max(80,math.min(10000,peak>0 and peak or 1000))
+        end
+        if not active or not supported or not wanted_hdr or (not native and
+            (not peak or peak<=203 or mp.get_property('gpu-api')~='d3d11')) then
             local why=not active and 'Windows HDR 未开启或状态未知' or not supported and '显示器 HDR 能力未知'
+                or not wanted_hdr and '普通 8 位 SDR 使用 SDR 输出'
                 or (not peak or peak<=203) and 'HDR 峰值未知或不足；可按此显示器保存可信峰值'
                 or '当前 HDR 输出路线需要 D3D11'
             return SdrManaged(why..'，使用 SDR 基线')
@@ -595,8 +720,9 @@ mp.register_script_message('color-icc',function(path)
     Select('icc')
 end)
 for _,key in ipairs(keys) do
-    mp.observe_property(key,'native',function(_,value)
-        if key=='target-gamut' and value=='' then value='auto' end
+    mp.observe_property(key,'native',function()
+        -- 属性通知异步送达；切换完成后只比较当前值，忽略事务中途排队的旧值。
+        local value=Read(key)
         if writing then observed[key]=value;return end
         if observed[key]==nil then observed[key]=value;return end
         observed[key]=value
@@ -638,12 +764,17 @@ mp.add_hook('on_preloaded',90,function()
     -- 此时初始化脚本已全部运行，且核心尚未创建第一条视频输出。
     if mp.get_property_number('window-id',0)==0 and not manual and requested=='auto' then Select('auto','internal') end
 end)
-local last_source_primaries
-mp.observe_property('video-params/primaries','string',function(_,value)
-    if value==last_source_primaries then return end
-    last_source_primaries=value
-    -- 起播显示信息可能先于第一帧到达；在源原色就绪后补齐 scRGB 色域。
-    if value and not next(drift) and requested~='restore' then
+local last_source_color
+mp.observe_property('video-params','native',function(_,value)
+    if not value then return end
+    local vid=mp.get_property_number('vid',0)
+    -- 发现动态元数据后，本轨道缺少个别帧的元数据也不重新启用静态路线。
+    if HasDynamicHdr(value) then dynamic_hdr_tracks[vid]=true end
+    local source={value.primaries,value.gamma,value.colormatrix,dynamic_hdr_tracks[vid],value['component-depth'],vid,DolbyProfile()}
+    if SameNative(source,last_source_color) then return end
+    last_source_color=source
+    -- 同原色换片也可能改变传递函数；撤轨重建时不把暂缺的视频参数当成新片源。
+    if not next(drift) and requested~='restore' then
         Select(requested,requested=='auto' and 'internal' or 'display')
     end
 end)
@@ -655,7 +786,9 @@ mp.observe_property('video-target-params','native',function(_,value)
     Publish()
 end)
 mp.register_event('playback-restart',function() OutputRebuilding(false) end)
-mp.register_event('start-file',function() OutputRebuilding(false);Cancel();playback_retry=nil end)
+mp.register_event('start-file',function()
+    OutputRebuilding(false);Cancel();playback_retry=nil;last_source_color=nil;dynamic_hdr_tracks={}
+end)
 mp.register_event('file-loaded',function()
     if not manual and requested=='auto' then Select('auto','internal')
     elseif requested=='hdr' and mode=='准备 HDR 输出' then
