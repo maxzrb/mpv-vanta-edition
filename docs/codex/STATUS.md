@@ -1,5 +1,106 @@
 # STATUS.md — MPV 便携配置项目
 
+## 当前 v1.6.10 构建验收通过（2026-11-29 21:02，Asia/Shanghai）
+
+- 用户指定当前版本末位加一发布，目标为 `v1.6.10`，并明确豁免第 3.2 节 mpv 核心与运行时变化触发的大改动 Gate。已完整阅读根目录《发布流程.md》，未修改该流程或构建脚本。
+- 第 3.1 节：`git fetch origin` 完成，基线 HEAD 为 `6158bb9`，`master...origin/master` 同步。功能与测试已整理为提交 `736d010`、`07ce3b8`；版本、构建和发布记录将作为独立构建记录提交。个人 `uosc.conf` 与 `window_size_position.conf` 偏好不进入提交或公开包。
+- 第 3.2 节：公开 01 Base 会收录根目录新核心 SHA-256 `e9876577fe0288e4b7e1b0dadf66163f9ac66f450bbdba288e4832db1af7dd00`，配对 mpv／libplacebo 3FP 补丁、FFmpeg AV1 nonref 补丁和 OSD 字体共享补丁位于 `tools/patches/`。用户已明确豁免。
+- 第 3.3／3.4 节：实际安装版与包内 150 份 Lua 语法、Lua 色彩事务、伪显示配置、Python／JSON、UTF-8 无 BOM／LF、补丁正反向应用与 `git diff --check` 通过。75 项输出与信令、12 项静态 HDR、16 项兼容 SDR、15 项 MaxCLL、6 项 HLG 黑边、12 行 OSD 字体、6 项稀疏 HDR10+、策略／播放过载和四类解码器重载生命周期通过。真实 SDR ACM 实片使用 D3D11VA，物理 HDR 面板仍不可用。
+- 第 4／5 节：01／04 与同版私包重建。02 两卷和 03 在输入集合、大小、CRC、最新时间及来源归档完整性全部一致后逐字节复用 v1.6.9。全部归档 `7z t`、SHA-256、分卷小于 2 GB、公开边界、版权边界、版本标记、1431 个配置逐字节覆盖及 11804 项私包并集通过。
+- 实际 01／02／04 合并包与私包各通过六组 D3D11／Vulkan 完整配置实播，覆盖 SDR、PQ、HLG、标准／HQ 往返、窗口变化和暂停恢复。私包内含同 SHA 的 VantaInstaller 0.3.14、Faster-Whisper 占位，严格仅本地保留。
+- 构建结果见 `docs/modernization/release-build-results-v1.6.10.json`，原始证据和校验单见 `tmp/release-v1.6.10/` 与 `release/SHA256SUMS-v1.6.10.txt`。下一步是提交构建记录、创建并推送 `v1.6.10` 标签、发布六项公开资产与 ModelScope 镜像。
+
+## HQ 色彩复验与播放优化（2026-11-29 20:25，Asia/Shanghai）
+
+- 3FP 定值对照在 D3D11 和 Vulkan 的经典 SDR 最大相差 1 个 10 位码。ACM 最大线性分量误差 0.001355。HDR scRGB 的固定色块与参考相同。12 位 SDR 保持四个可分的相邻灰阶，BT.2020 测得扩展范围约为 −0.5874 至 1.6592。
+- 渲染器在帧级换算静态 PQ 峰值与 Vivid 源峰值，按传递函数、色域和输出类型生成对应着色器。HDR10+ 曲线保留原 GPU 峰值运算的舍入方式。VO 的 HDR 光级提示只存峰值、平均值和 Vivid 标记，未声明的流不复制保持快照。
+- 修复两个复验发现的问题。HDR10+ 流级声明可跨 lavfi 往返保留。暂停换入 ACM 片源时，对可定位文件以当前 PTS 重画一次，以重新确认交换链。稀疏 SEI 按真实呈现顺序检查，带流声明的维护构建在第 60 个连续缺失帧仍保持，在第 61 帧回退，后续新 SEI 立即更新，seek 清除旧场景。
+- 已安装核心 SHA-256 `e9876577fe0288e4b7e1b0dadf66163f9ac66f450bbdba288e4832db1af7dd00`。上一核心 `70de4cf446099624a43803cc10b2e6133ff5109a14e8cc1fcf813b5829e9b37c` 和启动器已校验归档到 `backup/core-3fp-perf-20261129-201508/`。
+- 安装版实片 A/B 固定 1600×900、D3D11VA、约第 8～13 秒。4K Vivid 的横向缩放与色彩输出阶段从 0.482 降至 0.451 ms/帧。两轮 GPU 各阶段总和的变化方向不同。`DSC_4038.MP4` 的 GPU 阶段总和约 0.93 ms/帧，各组掉帧计数增量均为零。结果见 `tmp/modernization/hq-perf/installed-comparison.json`。
+
+## HQ 已对齐 3FP 逐帧 HDR10+、Vivid 峰值和 HDR 场景信令（2026-11-29 19:50）
+
+- 固定 3FP 2026.11.25 源码 5efa9fc8 和原生 DLL 沿用上轮校验值。HDR10+ 对 1～3 个窗口分别构建 256 项单调三次曲线，IPT 中先映射内容目标，再转 SDR。拒绝无效膝点／锚点时仍使用可用的动态源峰值。取不到有效相对坐标时沿用 3FP 的整幅窗口处理。
+- Vivid 按原版使用场景峰值。PQ 转 SDR 随最大 maxRGB，HLG 按原有 HLG／静态峰值处理。HDR10+ 的窗口 0 提供 HDR 直出内容光级，Vivid 保留原有静态信令及其缺省值规则。测试中的 HDR scRGB 色块与原版强制浮点输出完全相同。真实 HDR 面板尚缺。
+- 活动核心 SHA-256 为 70de4cf446099624a43803cc10b2e6133ff5109a14e8cc1fcf813b5829e9b37c。旧核心 49d26468… 及启动器在 backup/core-3fp-dynamic-20261129-194826/。仅本机安装，master 工作树保留此前改动。
+
+## HQ 在 SDR ACM 保留 FP16/scRGB，已安装并复核（2026-11-29 19:32，Asia/Shanghai）
+
+- 10／12 位 Rec.709 在 ACM 以 sRGB 码值含义写入线性 scRGB。BT.2020、Display P3、DCI-P3 保留扩展分量，静态 PQ／HLG 按 3FP 转 SDR 后写 FP16。普通 8 位 Rec.709 走码值路线。系统 SDR 参考白优先，本机 DisplayConfig v2 报告 80 nit，缺失时回退 80。
+- 对照 3FP 2026.11.25（5efa9fc8），原生参考 FFF.Native.dll SHA-256 为 1300cc5b8d1881618c4242351a4248bd74c78f5b34c72247f942405ea34250ef。固定输入在两后端的经典 SDR 最大相差 1 个 10 位码，ACM 最大线性分量误差约 0.00119。BT.2020 饱和色块读回覆盖 −0.5874 至 1.6592。12 位低两位可区分。模拟 HDR 直出静态色块与固定 FP16 参考相同。
+- 已安装核心 49d26468b966678eab58177be4578877c74ed0e46114f8c446a3f5cfea65260d。上一核心 342e7523dcc741677606fa4535fdae87347bb78e4046282f8da5f0cb70022573 以及配套启动器保存在 backup/core-3fp-acm-20261129-192809/。日常启动器和候选启动器 SHA-256 相同。
+- 有效 HDR10+ 在 SDR 条件下绕过静态分支，HDR scRGB 保留像素绝对亮度。Vivid 兼容 PQ 基层、DV P7 静态选择及 P5 保护已本机复播。动态曲线、多窗口处理、HDR 桌面逐场景信令和真实 HDR 面板仍需单独验收。
+
+## HQ 的 3FP 静态 HDR→SDR 已安装（2026-11-29 18:36，Asia/Shanghai）
+
+- 对照 FFF.Player 2026.11.25，提交 5efa9fc8fd28e4b6bcc53d0c4a16694626e8d80b。由本机 FFF.Player.exe 的单文件清单提取并核验原版 FFF.Native.dll。通过原生 D3D11 实际渲染接口取固定色块参考。3FP 当前保存的 HDR 映射 SDR 目标也是 80 nit，该保存值与本机 Windows DisplayConfig v2 实际报告 80 nit 分别核对，未推定用户手动设置。
+- HQ 在 SDR 桌面采用 3FP 的静态 BT.2020 PQ／HLG → Rec.709 sRGB。使用上游 IPT 色度约束、BT.2390、无额外黑位补偿的 sRGB 编码，以及 MaxCLL→母版峰值→1000 nit 的来源和 203 nit 源峰值下界。目标采用 Windows 有效 SDR 参考白，缺失回退 80。已识别的动态元数据退出静态路径。
+- D3D11／Vulkan 的生产路由 FATE 12 项通过，RGB10A2 每通道最大误差 1 个 10 位码阶。固定对照包含 PQ MaxCLL 97／400／缺失、HLG、系统白位 120 和缺失回退 80。完整便携配置确认本机使用系统读数，保持原始 MaxCLL／母版信息、PQ→普通 Rec.709 换片窗口与 D3D11VA。
+- HQ SDR 兼容路线 16 项、MaxCLL 15 项、HLG 黑边 6 项、OSD 字体共享 12 行和 Lua 色彩事务均通过。新 mpv.exe SHA-256 为 342e7523dcc741677606fa4535fdae87347bb78e4046282f8da5f0cb70022573；旧核心与启动器备份在 backup/core-3fp-static-hdr-20261129-183607/。
+- 整个 HQ 仍需核对高位深／广色域 SDR、HDR10+／HDR Vivid／杜比视界动态与 HDR 输出。当前 FFmpeg→libplacebo 桥接只把 HDR10+ 的第一个窗口传给现有映射；3FP 按窗口应用曲线，需要完整原始 ST 2094 数据进入渲染链。本机 SDR 显示器无法验收 HDR 实际交换链及面板输出。
+
+## HQ 普通 Rec.709 SDR 保留 RGB 码值（2026-11-29 18:05，Asia/Shanghai）
+
+- 依据用户选择，Windows SDR 桌面（含 ACM）下，HQ 对有效矩阵／原色为 BT.709、传递标记为 BT.709（mpv 显示为 BT.1886）的片源，按片源量程转换为 RGB 后保留码值。可信 ICC 及 HDR 桌面优先按既有显示策略处理。显式 sRGB、其他色域及 HDR→SDR 继续按需要转换。
+- D3D11 的 HQ SDR ACM 通过 gpu-next 色彩提示协商 FP16/scRGB。普通 Rec.709 与需要转换的素材切换时共用输出窗口，避免撤轨。伽玛归还原配置后解除选项管理，异步通知核对当前值。
+- 原片 DSC_4038.MP4 的 1396.311583 秒，D3D11VA、960×540、DXGI RGB10A2 sRGB，隔离实例的 HQ 与标准模式 1,555,200 个 RGB 通道码值逐项一致。完整便携配置副本复播到同帧，确认 HQ 保留码值、D3D11VA 及正常暂停。读回及状态见 tmp/modernization/dsc4038-sdr-compare/final-real-frame.json 和 final-portable-state.json。
+- 双后端 HQ SDR FATE 16 行、MaxCLL 15 行、HLG 黑边 6 行及 Lua 色彩事务通过。原片读回测量的是送交 Windows 之前的交换链，未测 HDR 面板光学输出。
+
+## 同一 SDR 原帧的标准与 HQ 输出对照（2026-11-29 16:44，Asia/Shanghai）
+
+- 冻结 DSC_4038.MP4 1396.311583 秒的原始全范围 YUV 帧，D3D11 960×540 实际交换链读回。当前核心空配置自动输出和套装标准模式均为 RGB10A2／DXGI 色彩空间 0（sRGB），低梯度区域的原片 RGB 通道码 20／64／128 输出等效 19.94／64.06／127.87。
+- 隔离实例按活动 HQ 的实测色彩参数复现 FP16／DXGI 色彩空间 1（线性 scRGB）；同样三档折算为 sRGB 码值 7.25／53.53／120.99。与上一轮桌面截图一致。活动模式、文件和 Windows 显示设置保持原样。
+- 标准模式匹配本机空配置自动行为。HQ 的 BT.1886 解释匹配 HDTV 参考，不能从播放器标签推定所有 SDR 相机拍摄素材的监看意图。记录 tmp/modernization/dsc4038-sdr-compare/route-readback.json。
+
+## 全范围 BT.709 原片的 SDR 对照（2026-11-29 16:16，Asia/Shanghai）
+
+- 对照用户截图左侧 FFF.Player 2026.11.25（5efa9fc8）与右侧 mpv，实际 IPC 暂停点 1396.311583 秒。帧为 8 位全范围 BT.709 YUV，mpv 输入全范围 BT.709／BT.1886，D3D11VA 硬解、HQ SDR ACM／FP16 scRGB，HDR 关闭。FFF.Player 对应版本的 SDR 直出源码和截图数值一致。
+- 独立用全范围 BT.709 矩阵、BT.1886 零黑位参考及 sRGB 编码复算对齐截图。低梯度区域平均绝对误差以 8 位码值计，mpv 对 BT.1886→sRGB 约 0.26，对原 RGB 直通约 7.02，FFF.Player 对直通约 1.01，对 BT.1886→sRGB 约 6.61。输入 RGB 通道码 20／64／128 的截图中位数，左侧 20／64／128，右侧 7／53／121，参考 7.3／53.5／121.0。
+- 按 HDTV SDR 参考观看条件，右侧更贴近 BT.1886。结论限定于所测信号和截图，面板光学表现需另测。原始采样位于 tmp/modernization/dsc4038-sdr-compare/comparison.json。此次只读查询活动播放器和独立解码原片。
+
+## OSD 字体共享已安装并完成复测（2026-11-29 15:41，Asia/Shanghai）
+
+- 核心补丁 tools/patches/mpv/osd-shared-fonts.patch 以 mpv 1eab28e7b5 为基线。同一字体目录的 OSD 图层共享 ASS_Library，独立保留渲染器和轨道。运行时切换目录保留仍在使用的旧字体库，最后一个使用者销毁时释放。字幕继续独立管理字体。
+- 原片完整配置、1600×900、D3D11VA／gpu-next，第 15／30／55 秒私有工作集分别由 715／807／897 降至 475／566／656 MiB，节省约 241 MiB。第 55 秒缓存均为 348.80 MiB。OSD 字体文件加载从 56 次降到 7 次，Noto 从 8 次降到 1 次。短预读对照由 545 降到 293 MiB。
+- 固定输入和参考输出的 OSD FATE 12 行通过，包含与旧核心逐像素相同的 10 张软件截图。D3D11／Vulkan 的 uosc 菜单区域分别逐像素相同，HQ HLG 双后端 6 项通过。正式目录完整配置复播无 Lua 错误，使用该轮采样作为最终数据。
+- 重用 Windows MSYS2 UCRT64 的增量构建，限制逻辑处理器 12–15 和 Ninja -j4，保留 11 月 26 日的 FFmpeg AV1 nonref 和 libplacebo。根 mpv.exe SHA-256 为 a94cd9e51373b9d7bb0c5598ba3ded7c3d60aa288d962652fbb8233ccda39ccc，mpv.com 与旧版逐字节一致。旧核心备份在 backup/core-osd-shared-fonts-20261129-153914/，构建、实播和像素记录位于 tmp/modernization/osd-shared-fonts/。
+
+
+## 本地高码率播放内存实测（2026-11-29 15:25，Asia/Shanghai）
+
+- 同片 1080p59.94 H.264 SDR，容器约 48.69 Mb/s。mpv 完整配置副本、1600×900、D3D11VA 直解与 gpu-next/D3D11，第 15／30／55 秒的私有工作集约 693／785／877 MiB，解复用缓存约 177／265／349 MiB。后向缓存可借未使用的前向额度，默认总量接近 350 MiB。
+- 同窗口和解码路径，关闭可回退缓存并保留 1 秒预读为约 543 MiB。只移出副本的 fonts/osd、保留脚本与字幕字体后约 193 MiB，减少约 350 MiB。活动配置启动产生 8 次 libass 字体初始化，每次含约 35.3 MiB 的打包 OSD 字体。关闭自带脚本的对照仅初始化一次，约 117 MiB。空配置 D3D11VA 对照约 95 MiB。前一核心在完整配置、短预读对照约 490 MiB，日志有 7 次 OSD 字体初始化。
+- 2 秒预读、64／16 MiB 额度且禁用缓存借用的实播对照在第 25 秒约 545 MiB，解复用缓存约 29 MiB。VSP Full 1.2.1 使用独立副本和已保存 3FP／VS 路线，启动后第 20–40 秒私有工作集约 293–295 MiB。采样通过 Windows PSAPI，VSP 启动后读盘增速与原片码率一致。
+
+
+## 本地重编最新版 mpv 与 FFmpeg AV1 nonref 完成（2026-11-26 22:57，Asia/Shanghai）
+
+- 采用 mpv Git 最新提交 `1eab28e7b5adab874dbe3dc5bb3883ec34be3d94` 和 FFmpeg Git 最新提交 `94cafa1805620244885192f3d9d020e2a425099d`，以本地 MSYS2 UCRT64 构建，libplacebo 保留已验证 HLG 修复的 `c2cf6e7`。用户要求改用小核后，新增依赖构建、候选核心全量链接和全部回归测试均限制在 i5-12600KF 能效核逻辑处理器 12–15，并行度 4。
+- `tools/patches/ffmpeg/av1-nonref.patch` 在原生 AV1 帧分配和硬件提交前让 `NONREF` 丢弃不更新参考槽的新图像，`show_existing_frame` 保持输出。Lua 以 FFmpeg 的 `-vanta-av1-nonref` 构建标记识别补丁。固定样本帧头标注 `1958`、`5958`、`7958` ms 三张可见非参考图像。
+- 候选核心启用 D3D11VA、Vulkan、LuaJIT、Sixel、subrandr、VapourSynth 和 JavaScript，并动态使用仓库既有 `lua51.dll`。实际依赖仅系统 DLL、`lua51.dll` 与 `vulkan-1.dll`，不携带 MSYS2 运行路径。
+- 固定样本生命周期回归 26 项、双后端帧数测量 16 项和过载策略 11 项通过。D3D11VA 与 Vulkan 的 D3D11VA copy 均为 AV1 `192→189`、H.264 `192→105`、HEVC `192→97`、VP9 `192→192`；AV1 保留帧像素摘要与完整解码逐项一致，被移除的 PTS 仅 `1958`、`5958`、`7958` ms。HQ HLG 双后端无效像素均为 0，完整配置无 GPU 启动检查无错误。
+- 原片完整 107.57 秒的 6448 张输出中有 286 张新可见图像可被 `NONREF` 安全丢弃，占 4.44%；另有 2744 张 `show_existing_frame` 展示已有参考且当前补丁保持输出。真实 8K 卡顿仍需结合之后的无游戏复播数据判断，不能仅凭补丁假定已彻底解决。
+- 已验证核心已替换根目录 `mpv.exe`、`mpv.com`。新 SHA-256 分别为 `5bbcb0c33ea6cfe4f495cb84a5260ea2e76445b5e2dad82d4ce148c675651742`、`0b8e5f7a07864377162b61d8fe88a7d0a0411959b906ce1a588a8c9939bf0446`；旧核心、版本输出、构建命令、日志和验证结果位于 `backup/core-upgrade-20261126-av1-nonref/`。
+- CS2 仍在占用大核和 GPU，真实 8K 双后端性能复播尚待游戏结束后执行，避免用被游戏污染的采样判断追赶效果。核心更新仅属本机工作，未提交、打包或发布。
+
+## 硬解追赶改用真实非参考帧或限频同步（2026-11-26 20:12，Asia/Shanghai）
+
+- 撤掉此前对硬解每两帧取一帧的固定滤镜。mpv 当前 FFmpeg `cd4e96eb3` 的原生 AV1 解码器未处理 `AVDISCARD_NONREF`。固定 192 帧样本在 D3D11VA 直出及 Vulkan 渲染下的 D3D11VA copy 均为 H.264 192→105、HEVC 192→97、AV1／VP9 192→192。
+- 已验证的 H.264／HEVC D3D11VA 路径复用参考帧重载。稳定后尝试恢复完整解码并保留退避。其他硬解保留用户解码和输出设置，持续声画落后时限频重新同步。软件参考帧模式仍按原配置控制恢复。杜比视界映射自动恢复保持静默。
+- 原 8K AV1 以已保存开关双后端复播，保留实际硬解、默认 skipframe 和约 59.94 fps 滤镜输出，确认各有一次自动同步。统计的是送往渲染的帧率，持续硬件压力仍可能造成掉帧。采样见 `tmp/modernization/validation/wild8k-native-overload.json`。
+
+## 软硬解过载追赶与杜比视界换片提示（2026-11-26 20:00，Asia/Shanghai）
+
+- 过载追赶沿用同一个保存开关。软解保留非参考帧追赶。硬解在持续落后或掉帧时选择每两帧中的一帧送往渲染，保留实际硬解、单帧格式及时间戳。持续落后可限频重新定位。关闭、切解码方式或换片移除自有滤镜，用户滤镜保留。
+- 原 8K 59.94 fps AV1 的日常配置副本实测。D3D11VA 直出约 6.6 秒、Vulkan 渲染下 D3D11VA copy 约 5.1 秒自然触发，输出约 29.97 fps。另用已保存开关且无命令行覆盖，验证新脚本直接触发。原片仍有声画落后，首次重新定位到恢复播放分别约 3.5／2.4 秒。日志及对照汇总在 `tmp/modernization/validation/wild8k-hw-catchup-*`。
+- 杜比视界映射在加载时静默恢复已保存偏好，手动操作继续显示反馈。固定片源三次加载及两次手动操作的 OSD 对照通过。
+
+## 8K AV1 卡顿未触发过载追赶（2026-11-26 19:48，Asia/Shanghai）
+
+- 复核 11 月 26 日用户实播日志。The Wild 为 7680×4320 AV1、59.940 fps，D3D11VA 硬解实际生效。脚本状态为追赶已开启、切换 0 次、等待原因为「硬解保持完整解码」。原日志有 16 次音频欠载和 60 条视频时间戳跳跃。
+- 1600×900 完整配置副本复播。默认 D3D11VA 约 11.2 秒累计 433 个视频输出掉帧、解码器掉帧 0，采样声画差约 1.37 秒。仅在诊断实例指定软解时，核心日志 7.571 秒确认切换到 nonref，短测后段仍出现声画落后。
+- 零复制、经 IPC 确认的双线性缩小且关闭线性缩小、空音频输出均仍大量掉帧。Vulkan 此处自动选用 d3d11va-copy，短测也未消除卡顿。现有证据不足以细分硬解吞吐、驱动同步和渲染输出的各自耗时。
+
 ## 当前 v1.6.9 已正式发布（2026-11-19 00:23，Asia/Shanghai）
 
 - 用户要求更新 Release、版本号 Z+1，基于 v1.6.8 确定目标 v1.6.9。发布前已核对分支同步及目标标签和 Release 尚未占用。
@@ -4896,3 +4997,94 @@ mpv稳定段保持D3D11硬解、准确sRGB、1280×720，输出／解码新增�
 
 - 第 6 节将分支和单个新标签原子推送，标签 `v1.6.9` 固定指向 `0ef332ef1f99560085e05943f0c2b190f0466377`。第 7 节草稿整套上传并核验后再转正式 Latest，发布时刻为 00:21:40 Asia/Shanghai，无重复资产。
 - 第 7.1 节 ModelScope 公开目录完整核对，六项匿名下载均 HTTP 206，字节数和 CDN SHA-256 一致。第 8 节结果写入机器记录及中文日志，旧标签和历史镜像版本保留。本机 `release/` 保留公开产物、私包及两份校验单，`build/` 已清理。工作树输入仅保留发布前的架构文档、个人窗口偏好及本地未跟踪文件差异。
+
+## 2026-11-26 19:48 — 8K AV1 卡顿未触发过载追赶
+
+- 核对现有 mpv 日志、保存偏好及脚本 Eligible 门槛。D3D11VA 在延迟和掉帧判定之前进入「硬解保持完整解码」分支。同片用独立 IPC 和配置副本复播，硬解零切换，软解进入 nonref。
+- CLI 缩小参数被 HQ 配置覆盖的那组数据不参与缩放对照。使用 IPC 设置后逐样本确认参数生效。采样及日志位于忽略目录 `tmp/modernization/validation/`，汇总为 `wild8k-20261126.json`。既有过载策略 FATE 与固定参考九行一致。
+- `git pull --ff-only` 已同步。这轮只修改状态及项目进度记录，活动配置、播放器核心和原有本地差异保留。无提交或发布。
+
+## 2026-11-26 20:00 — 软硬解过载追赶与杜比视界换片提示
+
+- 用户要求硬解和软解都可触发追赶，并取消换片时重复出现的杜比视界映射 OSD。实现于 `decode-performance.lua` 和 `dv-map.lua`，同步追赶配置说明、README 和 FATE 参考。
+- 过载策略 FATE 九行与真实核心 FATE 26 用例／14 行通过。硬解两条验证覆盖持续掉帧进入、实际减半、硬解及输出格式保留、暂停保护、同解码器重新定位、关闭和换片移除自有滤镜。Lua 语法、Python AST、UTF-8/LF 和 diff 检查通过。
+- `git pull --ff-only` 已同步。变更留在本机工作树，保留既有用户差异和偏好。无发布、打包、GitHub Actions 构建或 computer use。
+
+## 2026-11-26 20:12 — 硬解追赶改用真实非参考帧或限频同步
+
+- 根据用户对固定截半的反馈，按核心实际行为拆分硬解路径。重用了安全参考帧事务与现有重新定位限频，不引入输出抽样滤镜。
+- 策略 FATE 11 行、真实核心 FATE 26 项播放生命周期和 16 项帧数测量均通过，真实 FATE 与固定参考 16 行一致。Lua 语法、Python AST、UTF-8/LF、Git diff 检查通过。自然复播首轮采样跨启动重建，硬解属性暂不可用，复核以就绪样本及完整同步回调为准。
+- `git pull --ff-only` 已同步。工作树保留原用户差异和播放偏好，未提交或发布。
+
+## 2026-11-26 20:58 — 本地重编 AV1 nonref 进度
+
+- 双上游提交已锁定，官方归档中的 FFmpeg AV1 目标文件与同提交 raw 源码逐字节一致。构建已准备隔离 MSYS2 依赖、保留 HLG 修复的 libplacebo、候选配置副本、帧摘要验证。静态字体和渲染库链接顺序已修正，编译、候选验证及活动核心替换仍在进行。
+
+## 2026-11-26 23:10 — 最新核心重编、AV1 nonref 验证与安装
+
+- 上游复核仍为 mpv `1eab28e7b5`、FFmpeg `94cafa1805`。用户要求改用能效核后，新增依赖、候选核心干净全量链接和所有回归均限制在逻辑处理器 12–15、`-j4`，未继续使用大核。
+- 候选核心正确动态链接 `lua51.dll`，并启用 Sixel、subrandr、Vulkan、D3D11VA、VapourSynth 和 JavaScript。依赖检查仅剩系统 DLL、`lua51.dll`、`vulkan-1.dll`。
+- FATE 生命周期 26 项、双后端帧数 16 项、策略 11 项及 HQ HLG 双后端通过。AV1 `192→189`，保留像素摘要完全一致；完整配置无 GPU 启动和根目录安装后的版本检查通过。
+- 原片整段帧头只有 286／6448 张新可见图像可被判为非参考帧，占 4.44%；另有 2744 张 `show_existing_frame` 展示已有参考。该数据表明补丁语义正确，但不能把 8K 卡顿全部归因于非参考帧。
+- 旧核心、构建脚本、日志和验证摘要位于 `backup/core-upgrade-20261126-av1-nonref/`。新核心已安装。CS2 占用 GPU 时未执行会污染结果的真实 8K 性能复播。无提交、打包或发布。
+
+## 2026-11-29 15:25 — 本地高码率播放内存实测
+
+- 同片 1080p59.94 H.264 SDR，容器约 48.69 Mb/s。mpv 完整配置副本、1600×900、D3D11VA 直解与 gpu-next/D3D11，第 15／30／55 秒的私有工作集约 693／785／877 MiB，解复用缓存约 177／265／349 MiB。后向缓存可借未使用的前向额度，默认总量接近 350 MiB。
+- 同窗口和解码路径，关闭可回退缓存并保留 1 秒预读为约 543 MiB。只移出副本的 fonts/osd、保留脚本与字幕字体后约 193 MiB，减少约 350 MiB。活动配置启动产生 8 次 libass 字体初始化，每次含约 35.3 MiB 的打包 OSD 字体。关闭自带脚本的对照仅初始化一次，约 117 MiB。空配置 D3D11VA 对照约 95 MiB。前一核心在完整配置、短预读对照约 490 MiB，日志有 7 次 OSD 字体初始化。
+- 2 秒预读、64／16 MiB 额度且禁用缓存借用的实播对照在第 25 秒约 545 MiB，解复用缓存约 29 MiB。VSP Full 1.2.1 使用独立副本和已保存 3FP／VS 路线，启动后第 20–40 秒私有工作集约 293–295 MiB。采样通过 Windows PSAPI，VSP 启动后读盘增速与原片码率一致。
+- 原始 IPC、Windows 内存采样和 libass 日志留在忽略目录 tmp/modernization/dsc4038-memory/。仅使用 CLI 和现有诊断工具，播放选项均作用于隔离副本。git pull --ff-only 已同步，工作树保留原有未提交差异。
+
+## 2026-11-29 15:41 — OSD 字体共享已安装并完成复测
+
+- 核心补丁 tools/patches/mpv/osd-shared-fonts.patch 以 mpv 1eab28e7b5 为基线。同一字体目录的 OSD 图层共享 ASS_Library，独立保留渲染器和轨道。运行时切换目录保留仍在使用的旧字体库，最后一个使用者销毁时释放。字幕继续独立管理字体。
+- 原片完整配置、1600×900、D3D11VA／gpu-next，第 15／30／55 秒私有工作集分别由 715／807／897 降至 475／566／656 MiB，节省约 241 MiB。第 55 秒缓存均为 348.80 MiB。OSD 字体文件加载从 56 次降到 7 次，Noto 从 8 次降到 1 次。短预读对照由 545 降到 293 MiB。
+- 固定输入和参考输出的 OSD FATE 12 行通过，包含与旧核心逐像素相同的 10 张软件截图。D3D11／Vulkan 的 uosc 菜单区域分别逐像素相同，HQ HLG 双后端 6 项通过。正式目录完整配置复播无 Lua 错误，使用该轮采样作为最终数据。
+- 重用 Windows MSYS2 UCRT64 的增量构建，限制逻辑处理器 12–15 和 Ninja -j4，保留 11 月 26 日的 FFmpeg AV1 nonref 和 libplacebo。根 mpv.exe SHA-256 为 a94cd9e51373b9d7bb0c5598ba3ded7c3d60aa288d962652fbb8233ccda39ccc，mpv.com 与旧版逐字节一致。旧核心备份在 backup/core-osd-shared-fonts-20261129-153914/，构建、实播和像素记录位于 tmp/modernization/osd-shared-fonts/。
+- master 已与远端同步，工作树保留本轮前的未提交差异。新增补丁、FATE 样本和固定参考随源码保留。本轮为本机更新。
+
+## 2026-11-29 16:16 — 全范围 BT.709 原片的 SDR 对照
+
+- 对照用户截图左侧 FFF.Player 2026.11.25（5efa9fc8）与右侧 mpv，实际 IPC 暂停点 1396.311583 秒。帧为 8 位全范围 BT.709 YUV，mpv 输入全范围 BT.709／BT.1886，D3D11VA 硬解、HQ SDR ACM／FP16 scRGB，HDR 关闭。FFF.Player 对应版本的 SDR 直出源码和截图数值一致。
+- 独立用全范围 BT.709 矩阵、BT.1886 零黑位参考及 sRGB 编码复算对齐截图。低梯度区域平均绝对误差以 8 位码值计，mpv 对 BT.1886→sRGB 约 0.26，对原 RGB 直通约 7.02，FFF.Player 对直通约 1.01，对 BT.1886→sRGB 约 6.61。输入 RGB 通道码 20／64／128 的截图中位数，左侧 20／64／128，右侧 7／53／121，参考 7.3／53.5／121.0。
+- 按 HDTV SDR 参考观看条件，右侧更贴近 BT.1886。结论限定于所测信号和截图，面板光学表现需另测。原始采样位于 tmp/modernization/dsc4038-sdr-compare/comparison.json。此次只读查询活动播放器和独立解码原片。
+
+## 2026-11-29 16:44 — 同一 SDR 原帧的标准与 HQ 输出对照
+
+- 冻结 DSC_4038.MP4 1396.311583 秒的原始全范围 YUV 帧，D3D11 960×540 实际交换链读回。当前核心空配置自动输出和套装标准模式均为 RGB10A2／DXGI 色彩空间 0（sRGB），低梯度区域的原片 RGB 通道码 20／64／128 输出等效 19.94／64.06／127.87。
+- 隔离实例按活动 HQ 的实测色彩参数复现 FP16／DXGI 色彩空间 1（线性 scRGB）；同样三档折算为 sRGB 码值 7.25／53.53／120.99。与上一轮桌面截图一致。活动模式、文件和 Windows 显示设置保持原样。
+- 标准模式匹配本机空配置自动行为。HQ 的 BT.1886 解释匹配 HDTV 参考，不能从播放器标签推定所有 SDR 相机拍摄素材的监看意图。记录 tmp/modernization/dsc4038-sdr-compare/route-readback.json。
+
+## 2026-11-29 18:05 — HQ 普通 Rec.709 SDR 保留 RGB 码值
+
+- 按 3FP 普通 Rec.709 直通约定收窄 HQ 的色彩转换范围。见 https://github.com/Lake1059/FFF_Project/pull/60 。保留范围归一化、Y′CbCr 解码和独立画质选项。有明确转换依据的素材继续使用对应的色彩管理。
+- 修改 portable_config/scripts/color-target.lua、README.MD、tools/fate/README.md、工具的既有 HQ SDR 固定输入／参考以及 Lua 色彩事务测试。对照确认 D3D11 的显式 ACM 输出选项在 Rec.709 与 FP16 间切片时会强制重建 VO。改为以色彩提示协商，保留 HDR 输出配对故障注入。
+- 本机核心运行 python -X utf8 tools/test-hq-sdr-fate.py、tools/test-hdr-content-peak-fate.py、tools/test-hq-hlg-black-edge-fate.py；分别通过 16、15、6 行固定参考。Lua 色彩事务及脚本语法通过。真实同帧的隔离读回与完整便携配置复播通过，未改当前实例和桌面设置。MaxCLL 回归通过，HDR→SDR 仍采用既有 mpv 曲线。
+- 接续同一工作树，master 与 origin/master 已在本轮起始同步。保留已有差异，本轮未提交或发包。
+
+## 2026-11-29 18:36 — 按原版 3FP 对照并安装静态 HDR→SDR
+
+- 复核 3FP 2026.11.25 正式发布内核和上游源码。沿用 3FP 203 nit 源纸白下界，目标读取 Windows SDR 参考白并独立回退到 80 nits。Windows 本机实际读数为 80；3FP 保存配置同为 80，无法据此推断设置历史。
+- 新增配对 mpv／libplacebo 源码补丁和固定色块 FATE。相关配置为 portable_config/scripts/color-target.lua、hdr-content-peak.lua。保留阶段性的静态路径范围，动态视频沿现有策略。直接使用 mpv 的 bt.2390 对相同色块最大相差 325 个码阶，配对方案的生产路由最大相差 1。
+- 小核 12–15、Ninja -j4 本地构建。新核心保留 FFmpeg 94cafa1805-vanta-av1-nonref 与 OSD 字体共享，仅依赖系统 DLL 和随包 lua51.dll。Windows D3D11／Vulkan 均实测。使用新核心实际执行 tools/test-hq-3fp-static-hdr-fate.py 12 项、旧 HQ SDR 16、MaxCLL 15、HLG 6 及 OSD 12 行。Lua 色彩事务、Lua 语法和补丁可应用性通过。
+- 证据见 tmp/modernization/hq-3fp-static-hdr-fate/actual.json、tmp/modernization/hq-3fp-alignment/full-config.json 及 mpv-native-algorithm-deltas.json。旧核心备份路径见快照，安装仅本机。master 与 origin/master 同步，保留已有未提交差异。
+
+## 2026-11-29 19:32 — 复核并安装 SDR 桌面的高精度 HQ 链路
+
+- 复查 mpv／libplacebo 配对补丁、3FP 原版 VideoRenderer.cpp 及生产路由。3FP 的 ColorMode 2 在动态 SDR 曲线之前输出绝对亮度。新增经典 SDR／ACM 的 HDR10+ 分支和 HDR 直出固定色块对照。修正 Lua 中 P5 在 ACM 等分支可能被重新打开静态开关的问题，补全输出失败后的 SDR 选路和 HDR 位深依据。修订 README 中旧版回退顺序。
+- 原 12 位样本是 10 位码左移。补入 Y=800、801、802、803 的中性灰，以固定参考检验两后端的每个通道均有四个递增结果。新 FATE 总共 44 项，另有经典静态 HDR 12 项、兼容 HQ SDR 16 项、MaxCLL 15 项、HLG 6 项及 OSD 字体 12 行，均从已安装核心通过。Lua 事务、补丁可应用性亦通过。
+- 真实 SDR ACM 和日常配置副本复播 P3、HLG、P5 与原片。窗口连续，原片恢复 D3D11VA。另用 FFmpeg 在 4kHdrVividDemo.mp4 第 1 秒核验 CUVA 005.1 元数据，本机复播走 PQ 基层；P7 选择静态时启用 dv-static，P5 同一选择下维持杜比路径。证据位于 tmp/modernization/hq-3fp-output-fate/ 的 actual.json、installed-portable-wcg.json、installed-dynamic-bases.json。
+- master 工作树还有此前的本地改动。本轮仅本机安装，未提交或发布。
+
+## 2026-11-29 19:50 — HDR10+ 多窗口、Vivid 与逐场景亮度信令
+
+- 更新 tools/patches 中的 mpv 和 libplacebo 配对补丁。mpv 从 FFmpeg 原始帧 side data 读取窗口、锚点、源峰值，跟随帧入队并在重置时清除；流头声明 HDR10+ 时支持最多 60 帧沿用。libplacebo 按曲线参数缓存查找表，按源图坐标混合窗口，保留 SDR ACM 的 FP16 及静态、ICC、杜比既有路线。独立的稀疏 SEI 60 帧边界尚无固定样本验收。
+- 纠正此前 HDR10+ 测例：原“active”膝点在恒等线上方，3FP 实际拒绝。新样本另提供有效 1／2／3 窗口，核对原版动态应用计数，FFmpeg showinfo 独立确认目标亮度确为 400 nit。Vivid PQ／HLG 用真实 T.35 消息及正式 3FP D3D11 读回取固定参考。
+- 已安装核心的输出回归 75 项全部通过。动态组经典 SDR 最大误差 1 个 10 位码，ACM 最大线性误差 0.001355，HDR scRGB 所测色块误差 0。三段 1000、1010、1040 nit 顺播时，原版及本核心均仅发送 1000 和 1040 两次，保留 1000 nit 母版和 200 nit MaxFALL。Windows 实际 SDR ACM 复播 4kHdrVividDemo.mp4 确认 D3D11VA／FP16 和系统白 80 nit。参考与读回见 tools/fate/ref/hq-3fp-dynamic、tmp/modernization/hq-3fp-output-fate/actual.json、upstream-dynamic.json、upstream-scene-signal.json、installed-signal-calls.json、installed-real-vivid.json。
+- 本地 MSYS2 在小核 12–15、Ninja -j4 构建，配对补丁正反向检查、Lua 事务与文本检查通过。无发布、提交或推送。
+
+## 2026-11-29 20:25 — 已安装 HQ 着色器优化并复核稀疏 HDR10+
+
+- 复核原版 3FP 5efa9fc8 的 HdrProcessor 和输出参考。固定色块直接沿用原参考。独立的 144 帧 B 帧样本含 3 个稀疏 SEI。HEVC 解码器会重复上一份解析结果，单测用按 PTS 清理的真实滤镜构造缺失帧，流级声明阳性用单独的 codecpar 诊断构建提供。最终回归覆盖普通流、声明流、重复元数据、刷新和跳转。
+- 生产入口复测 75 项颜色与信令、12 项静态 HDR、16 项兼容 SDR、15 项 MaxCLL、6 项 HLG 黑边和 12 行 OSD 字体结果。附加读回覆盖稀疏元数据；Lua 色彩事务与配对补丁正反向检查通过。真实输出设备为 SDR ACM，系统白 80 nit。模拟 HDR 仅在交换链验证。
+- 在相同显示、窗口及配置副本下交错播放。最终安装版 Vivid 的各 GPU 阶段中位数之和从 2.458 到 2.556 ms/帧；更早一轮以同一着色器测试，从 2.685 到 2.468。两轮的颜色输出阶段均下降。整帧 GPU 和 CPU 收益尚不稳定。安装版原片控制组从 0.933 到 0.932 ms/帧。原始读数、前后核心和备份见本页顶部。

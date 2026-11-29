@@ -1,0 +1,102 @@
+{
+  "version": "1.6.10",
+  "passed": true,
+  "assets": [
+    {
+      "name": "01-mpv-base-v1.6.10.7z",
+      "bytes": 147312276,
+      "sha256": "d7c2d94e3385163f4b0b085191415a86d6275495238696c0e9aeb0a8d3162f62"
+    },
+    {
+      "name": "02-mpv-extras-v1.6.10.7z.001",
+      "bytes": 1992294400,
+      "sha256": "ff2d0b0c3e70253aa23a9996f5c65602091100f472a3a79797388f3c3ded08f5"
+    },
+    {
+      "name": "02-mpv-extras-v1.6.10.7z.002",
+      "bytes": 830172768,
+      "sha256": "8b3a5cb602e725155e082f8323e6a78721dfc765d66a64569e3da1680246b3f9"
+    },
+    {
+      "name": "03-mpv-fasterwhisper-addon-v1.6.10.7z",
+      "bytes": 1476001942,
+      "sha256": "e139fb897c53b1610b62cd6a4c6a0e57c8d2544225005f720ec43fd1f927e2b2"
+    },
+    {
+      "name": "04-mpv-config-v1.6.10.7z",
+      "bytes": 5388822,
+      "sha256": "ac1dd3f24eeae7cabfd21915ad5c1862bdc1136dae2d164dfe5ee6f173980044"
+    },
+    {
+      "name": "VantaInstaller-win-x64-v0.3.14.exe",
+      "bytes": 69776451,
+      "sha256": "10754fa478c23390fc67f5b4fe7e1f9721ddc9c90c2ba5b31e11690bb9ca07a8"
+    }
+  ],
+  "private_asset": {
+    "name": "mpv-full-private-v1.6.10.7z",
+    "bytes": 3051697594,
+    "sha256": "bf92974874fe81ed386053a5c71c24c43b6028ad6118bf264f104c2e6ca19f4c"
+  },
+  "archive_files": {
+    "01-mpv-base-v1.6.10.7z": 1329,
+    "02-mpv-extras-v1.6.10.7z.001": 10474,
+    "03-mpv-fasterwhisper-addon-v1.6.10.7z": 5122,
+    "04-mpv-config-v1.6.10.7z": 276,
+    "mpv-full-private-v1.6.10.7z": 11807
+  },
+  "covered_config_files": 1431,
+  "private_union": {
+    "merged_files": 11804,
+    "size_crc_union_identical": true,
+    "installer_sha_identical": true,
+    "placeholder_only": true,
+    "local_only": true,
+    "uploaded": false
+  },
+  "input_reuse": {
+    "extras": {
+      "files": 10473,
+      "bytes": 4603603173,
+      "latest_input_time": 1791366824.1750202,
+      "all_input_size_crc_identical": true,
+      "source_version": "1.6.9",
+      "internal_readme_version": "1.6.0"
+    },
+    "fasterwhisper": {
+      "files": 5121,
+      "bytes": 4714825519,
+      "latest_input_time": 1744549392.576642,
+      "all_input_size_crc_identical": true,
+      "source_version": "1.6.9",
+      "internal_readme_version": "1.5.7"
+    },
+    "assets": [
+      {
+        "source": "02-mpv-extras-v1.6.9.7z.001",
+        "name": "02-mpv-extras-v1.6.10.7z.001",
+        "bytes": 1992294400,
+        "sha256": "ff2d0b0c3e70253aa23a9996f5c65602091100f472a3a79797388f3c3ded08f5"
+      },
+      {
+        "source": "02-mpv-extras-v1.6.9.7z.002",
+        "name": "02-mpv-extras-v1.6.10.7z.002",
+        "bytes": 830172768,
+        "sha256": "8b3a5cb602e725155e082f8323e6a78721dfc765d66a64569e3da1680246b3f9"
+      },
+      {
+        "source": "03-mpv-fasterwhisper-addon-v1.6.9.7z",
+        "name": "03-mpv-fasterwhisper-addon-v1.6.10.7z",
+        "bytes": 1476001942,
+        "sha256": "e139fb897c53b1610b62cd6a4c6a0e57c8d2544225005f720ec43fd1f927e2b2"
+      }
+    ],
+    "internal_readme_versions": {
+      "extras": "1.6.0",
+      "fasterwhisper": "1.5.7"
+    },
+    "reuse_allowed_by": "发布流程 4.1.1"
+  },
+  "core_files_sha_identical": true,
+  "checked_at": "2026-11-29 Asia/Shanghai"
+}
