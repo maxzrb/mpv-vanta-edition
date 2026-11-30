@@ -41,8 +41,8 @@
       },
       {
         "name": "VantaInstaller-win-x64-v0.3.14.exe",
-        "bytes": 69776451,
-        "sha256": "10754fa478c23390fc67f5b4fe7e1f9721ddc9c90c2ba5b31e11690bb9ca07a8"
+        "bytes": 69712218,
+        "sha256": "ab8d3e02b4daef9deeb551a5bd6658487fb6154a61fbb9e8f624f80b5f6d8463"
       }
     ]
   },
@@ -83,8 +83,8 @@
       },
       {
         "name": "VantaInstaller-win-x64-v0.3.14.exe",
-        "bytes": 69776451,
-        "sha256": "10754fa478c23390fc67f5b4fe7e1f9721ddc9c90c2ba5b31e11690bb9ca07a8",
+        "bytes": 69712218,
+        "sha256": "ab8d3e02b4daef9deeb551a5bd6658487fb6154a61fbb9e8f624f80b5f6d8463",
         "status": 206
       }
     ],
@@ -96,8 +96,8 @@
   },
   "private_asset": {
     "name": "mpv-full-private-v1.6.10.7z",
-    "bytes": 3051697594,
-    "sha256": "bf92974874fe81ed386053a5c71c24c43b6028ad6118bf264f104c2e6ca19f4c",
+    "bytes": 3051757863,
+    "sha256": "a1e8d732bec0c97f1d07390b9a73e719bfe133fd6d2d2032092bc02f3c1f7b36",
     "local_only": true,
     "uploaded_to_github": false,
     "uploaded_to_modelscope": false
@@ -109,5 +109,32 @@
     "[更改]普通 Rec.709 SDR 继续保留码值，系统 SDR 参考白优先于 80 nit 回退值",
     "[更改]修复暂停换片时高精度输出协商、经 lavfi 后 HDR10+ 流级声明丢失及逐帧 HDR 元数据处理开销",
     "[移除]杜比视界选择静态映射后每次起播的重复 OSD 提示"
-  ]
+  ],
+  "installer_refresh": {
+    "verified_at": "2026-11-30T20:33:56+08:00",
+    "feature_commit": "bf1a6b88f24c2ec7b97ade0c8b98500fbf911e09",
+    "build_record_commit": "5e7c107afde878f90dc65bace2f89476c61c9b57",
+    "github_asset_id": 812609959,
+    "installer_version": "0.3.14",
+    "previous_installer": {
+      "name": "VantaInstaller-win-x64-v0.3.14.exe",
+      "bytes": 69776451,
+      "sha256": "10754fa478c23390fc67f5b4fe7e1f9721ddc9c90c2ba5b31e11690bb9ca07a8"
+    },
+    "previous_private_asset": {
+      "name": "mpv-full-private-v1.6.10.7z",
+      "bytes": 3051697594,
+      "sha256": "bf92974874fe81ed386053a5c71c24c43b6028ad6118bf264f104c2e6ca19f4c",
+      "local_only": true,
+      "uploaded_to_github": false,
+      "uploaded_to_modelscope": false
+    },
+    "unchanged_public_archive_count": 5,
+    "private_union_files": 11804,
+    "previous_private_files_matched_except_installer": 11806,
+    "private_archive_test_passed": true,
+    "embedded_installer_sha256_matches": true,
+    "private_archive_uploaded": false,
+    "faster_whisper_placeholder_only": true
+  }
 }
