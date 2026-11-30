@@ -16,21 +16,22 @@ public static class PackageIntegrityService
         IReadOnlyCollection<VantaPackage> packages,
         string version,
         IProgress<PackageIntegrityProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<UpdateService.ReleaseAsset>? releaseAssets = null)
     {
         IReadOnlyDictionary<string, string> expectedHashes;
         string? referenceError = null;
         try
         {
-            var release = await UpdateService.CheckVersionAsync(version, ct).ConfigureAwait(false);
-            if (release is null)
+            var assets = releaseAssets ?? (await UpdateService.CheckVersionAsync(version, ct).ConfigureAwait(false))?.Assets;
+            if (assets is null)
             {
                 expectedHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 referenceError = $"未找到 v{version} 的 GitHub Release。";
             }
             else
             {
-                expectedHashes = release.Assets
+                expectedHashes = assets
                     .Where(asset => !string.IsNullOrWhiteSpace(asset.Sha256))
                     .ToDictionary(asset => asset.Name, asset => asset.Sha256!, StringComparer.OrdinalIgnoreCase);
             }

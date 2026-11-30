@@ -345,6 +345,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void StartInstall()
     {
+        if (_installPages[3] is InstallViewModel { IsRunning: true })
+        {
+            return;
+        }
+        ((InstallViewModel)_installPages[3]).Reset();
         CurrentMode = AppMode.Install;
         CurrentStep = 0;
         CurrentPage = _installPages[0];
@@ -399,7 +404,7 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 一键升级：检测到 Vanta 安装时，自动下载最新 Release 全部增量包
+    /// 一键升级：检测到 Vanta 安装时，按已有组件和 Release 摘要下载所需的包
     /// （临时目录 %TEMP%\VantaInstaller\upgrade\vX.Y.Z\，ModelScope→GitHub 降级）
     /// 并直接进入安装页执行覆盖升级（复用备份/校验/进度/完成页）。
     /// 未检测到 Vanta 安装或网络异常时回退设置页手动流程。
@@ -407,6 +412,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task OneClickUpgradeAsync()
     {
+        var installVm = (InstallViewModel)_installPages[3];
+        if (installVm.IsRunning)
+        {
+            return;
+        }
         var detected = InstallationDetector.Detect();
         if (detected is not { IsVanta: true })
         {
@@ -429,16 +439,12 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var packagesDir = Path.Combine(
-            Path.GetTempPath(),
-            "VantaInstaller",
-            "upgrade",
-            latest.LatestVersion);
-        _session.SourceDirectory = packagesDir;
+        if (installVm.IsRunning)
+        {
+            return;
+        }
+        installVm.Reset();
         _session.InstallDirectory = detected.Directory;
-        _session.SelectedPackageKeys = null;
-        _session.RegisterAssociations = null; // 升级不改动文件关联
-        _session.UpgradeReleaseInfo = latest;
 
         // 直接进入安装页（第 4 步）并自动开始：下载增量包 → 覆盖升级
         CurrentMode = AppMode.Install;
@@ -446,10 +452,7 @@ public partial class MainViewModel : ObservableObject
         CurrentPage = _installPages[3];
         UpdatePanelState();
         UpdateSteps();
-        if (_installPages[3] is InstallViewModel installVm)
-        {
-            installVm.StartInstall();
-        }
+        installVm.StartInstall(latest);
     }
 
     /// <summary>刷新主页状态（卸载/安装完成后调用）</summary>

@@ -44,7 +44,8 @@ public static partial class PackageScanner
     /// 是否允许缺少 01 Base 包（已安装升级场景：目标目录已有 mpv 时可不带 Base 升级组件/配置）。
     /// 为 false（全新安装场景）时缺少 01 会作为错误阻止安装。
     /// </param>
-    public static PackageScanResult Scan(string directory, bool allowMissingBase = false)
+    /// <param name="archiveNames">一键升级固定的归档清单，手动扫描时为空。</param>
+    public static PackageScanResult Scan(string directory, bool allowMissingBase = false, IReadOnlySet<string>? archiveNames = null)
     {
         var result = new PackageScanResult();
 
@@ -55,6 +56,16 @@ public static partial class PackageScanner
         }
 
         var files = Directory.GetFiles(directory, "*.7z*", SearchOption.TopDirectoryOnly);
+        if (archiveNames is not null)
+        {
+            files = files.Where(file => archiveNames.Contains(Path.GetFileName(file))).ToArray();
+            var missing = archiveNames.Except(files.Select(Path.GetFileName), StringComparer.OrdinalIgnoreCase).ToList();
+            if (missing.Count > 0)
+            {
+                result.Errors.Add($"升级归档缺失：{string.Join("、", missing)}");
+                return result;
+            }
+        }
         if (files.Length == 0)
         {
             result.Errors.Add($"目录中未找到任何 Vanta 增量包（*.7z）：{directory}");

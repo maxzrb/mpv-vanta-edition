@@ -111,3 +111,13 @@ python -X utf8 tools/test-osd-shared-fonts-fate.py
 - 固定输入为 `samples/osd-shared-fonts.json`。真实 mpv 通过 IPC 播放纯色源、加载打包字体和中文字幕，再创建不同分辨率、绘制顺序的中文和图标图层。运行中切换字体目录，覆盖关闭首个图层、重建图层、切回原目录、移除图层和字幕保留。
 - `ref/osd-shared-fonts` 固定 10 张软件合成截图的 RGB24 SHA-256，以及两个目录的实际字体文件加载计数。像素参考取自改动前的 Windows 核心，字体使用随包文件，关闭系统回退并采用软件截图以隔离 GPU 和显示器差异。现有 FFmpeg 将截图解码为 RGB24。
 - 可用 `--mpv` 指定候选核心。结果保存于 `tmp/modernization/osd-shared-fonts-fate/`。源码补丁 `tools/patches/mpv/osd-shared-fonts.patch` 以 mpv `1eab28e7b5` 为基线。性能单独用实播测量，FATE 不依赖操作系统内存采样。
+
+## VantaInstaller 一键升级
+
+```powershell
+python -X utf8 tools/test-vanta-upgrade-fate.py
+```
+
+- 固定输入为 `samples/vanta-upgrade.json`，包含 v1.6.10 的公开资产摘要、02 和 03 的来源 Release，以及安装目录和下载缓存样本。
+- 参考输出为 `ref/vanta-upgrade`，逐项比较来源查询、待下载分卷、字节数和可安装的包编号。
+- 使用现有 .NET 回归入口运行实际升级规划器和包扫描器。用例离线执行，涵盖归档改名、修改单个分卷、未安装扩展、缺失运行时、来源不可用、解压中断和缓存残留。

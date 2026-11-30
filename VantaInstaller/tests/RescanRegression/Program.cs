@@ -18,8 +18,15 @@ using Vanta.Installer.Views;
 internal static class Program
 {
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args is ["--upgrade-fate", var sample])
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            UpgradeFate.RunAsync(sample).GetAwaiter().GetResult();
+            return 0;
+        }
+
         var app = new Vanta.Installer.App();
         app.InitializeComponent();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());

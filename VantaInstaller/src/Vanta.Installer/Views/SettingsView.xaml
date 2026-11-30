@@ -474,12 +474,12 @@
                     <StackPanel>
                         <TextBlock Text="一键升级" Style="{StaticResource CardTitleStyle}" />
                         <TextBlock Style="{StaticResource CardDescStyle}">
-                            自动下载最新版本的全部增量包到临时目录并执行覆盖升级（升级前自动备份配置，不改动文件关联）；已下载且大小一致的包自动跳过。未检测到 Vanta 安装或网络异常时回退上方手动流程。
+                            更新播放器和配置，已安装的 Extras 和 Faster-Whisper 仅在内容变化或需要修复时下载。升级前自动备份配置，保留文件关联。未检测到 Vanta 安装或无法获取最新版时，可使用上方手动流程。
                         </TextBlock>
                         <ui:Button Content="一键升级（自动下载并安装）" Appearance="Primary"
                                    Command="{Binding OneClickUpgradeCommand}"
                                    AutomationProperties.Name="一键升级"
-                                   ToolTip="下载最新全部增量包（ModelScope 优先）并自动执行覆盖升级"
+                                   ToolTip="按已安装组件下载所需包，优先使用 ModelScope"
                                    Padding="16,7" Margin="0,14,0,0" HorizontalAlignment="Left" />
                     </StackPanel>
                 </ui:Card>

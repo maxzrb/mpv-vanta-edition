@@ -1,0 +1,12 @@
+renamed-identical releases=1.6.0,1.5.7 download=01,04 bytes=152701098 install=01,04
+second-volume-changed releases=1.6.0,1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=01,02,04
+whisper-changed releases=1.6.0,1.5.7 download=01,03,04 bytes=1628703040 install=01,03,04
+mixed-installed-versions releases=1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=01,02,04
+private-placeholder releases=1.6.0 download=01,04 bytes=152701098 install=01,04
+missing-extras-runtime releases=1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=01,02,04
+unrecognized-extras-version releases=1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=01,02,04
+source-release-unavailable releases=1.6.0,1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=01,02,04
+interrupted-extraction releases=1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=01,02,04
+current-source releases=1.5.7 download=01,04 bytes=152701098 install=01,04
+incomplete-release invalid-volume-list
+incomplete-download releases=1.6.0,1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=missing-download

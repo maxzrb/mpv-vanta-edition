@@ -3,41 +3,28 @@ using System.IO;
 namespace Vanta.Core.Services;
 
 /// <summary>
-/// 一键升级增量包下载：把最新 Release 的全部压缩包资产（01~04，含 02 分卷）
-/// 按镜像顺序下载到指定目录，已存在且大小一致的自动跳过（支持 aria2 断点续传重试）。
+/// 按升级计划下载归档。已完成且大小一致的文件交由安装引擎校验 SHA-256。
 /// </summary>
 public static class UpgradePackageDownloader
 {
     /// <summary>
-    /// 取 Release 中全部增量包资产（文件名含 .7z 的资产，含分卷 .7z.001/.002，
-    /// 排除 VantaInstaller 自身 exe），按文件名排序保证 01→04 下载顺序。
-    /// </summary>
-    public static IReadOnlyList<UpdateService.ReleaseAsset> GetArchiveAssets(UpdateService.UpdateInfo info) =>
-        info.Assets
-            .Where(a => a.Name.Contains(".7z", StringComparison.OrdinalIgnoreCase)
-                        && !a.Name.StartsWith("VantaInstaller", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-    /// <summary>
-    /// 逐个下载全部增量包。单文件失败按镜像顺序自动降级（与安装器自更新一致：
+    /// 逐个下载计划中的归档。单文件失败按镜像顺序自动降级（与安装器自更新一致：
     /// ModelScope → GitHub 官方直连）；任一文件最终失败即抛出异常终止升级。
     /// </summary>
-    /// <param name="info">最新 Release 信息</param>
+    /// <param name="assets">计划中待安装的 Release 资产</param>
     /// <param name="targetDirectory">下载目标目录</param>
     /// <param name="mirrors">镜像降级顺序</param>
     /// <param name="log">日志回调（后台线程）</param>
     /// <param name="progress">进度回调：已完成文件数、总文件数、当前文件百分比（无活动文件时为 0）</param>
     /// <param name="ct">取消令牌</param>
-    public static async Task DownloadAllAsync(
-        UpdateService.UpdateInfo info,
+    public static async Task DownloadAsync(
+        IReadOnlyList<UpdateService.ReleaseAsset> assets,
         string targetDirectory,
         IReadOnlyList<DownloadMirror> mirrors,
         Action<string> log,
         Action<int, int, int> progress,
         CancellationToken ct = default)
     {
-        var assets = GetArchiveAssets(info);
         if (assets.Count == 0)
         {
             throw new InvalidOperationException("最新 Release 没有可下载的增量包资产。");
@@ -60,7 +47,7 @@ public static class UpgradePackageDownloader
                 var asset = assets[i];
                 var full = Path.Combine(targetDirectory, asset.Name);
 
-                if (File.Exists(full) && new FileInfo(full).Length == asset.Size)
+                if (File.Exists(full) && new FileInfo(full).Length == asset.Size && !File.Exists(full + ".aria2"))
                 {
                     log($"已存在且大小一致，跳过：{asset.Name}");
                     progress(i + 1, assets.Count, 0);
@@ -74,6 +61,10 @@ public static class UpgradePackageDownloader
                     mirrors,
                     asset.Name,
                     ct: ct);
+                if (new FileInfo(full).Length != asset.Size || File.Exists(full + ".aria2"))
+                {
+                    throw new IOException($"下载文件不完整：{asset.Name}");
+                }
                 log($"下载完成：{asset.Name}");
                 progress(i + 1, assets.Count, 0);
             }

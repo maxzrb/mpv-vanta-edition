@@ -53,7 +53,8 @@ public sealed class InstallEngine
 
             // 2. 扫描包
             // 升级场景允许缺少 01 Base：是否必须 Base 由下方按目标目录状态把关
-            var scan = PackageScanner.Scan(options.SourceDirectory, allowMissingBase: true);
+            var archiveNames = options.UpgradeAssets?.Select(asset => asset.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var scan = PackageScanner.Scan(options.SourceDirectory, allowMissingBase: true, archiveNames: archiveNames);
             foreach (var e in scan.Errors)
             {
                 AddLog($"[错误] {e}");
@@ -120,7 +121,8 @@ public sealed class InstallEngine
                 selected,
                 integrityVersion,
                 integrityProgress,
-                ct);
+                ct,
+                options.UpgradeAssets);
             if (!string.IsNullOrWhiteSpace(integrity.ReferenceError))
             {
                 AddLog($"[校验警告] {integrity.ReferenceError}");
@@ -222,7 +224,19 @@ public sealed class InstallEngine
                 _sevenZip.OutputReceived += OnOutput;
                 try
                 {
+                    // 覆盖解压可能先写入包说明，失败后用标记阻止下次误判为完整安装。
+                    var marker = pkg.Id is "00" or "02" or "03"
+                        ? UpgradePackagePlanner.ExtractionMarker(options.InstallDirectory, pkg.Id == "00" ? "02" : pkg.Id)
+                        : null;
+                    if (marker is not null)
+                    {
+                        File.WriteAllText(marker, string.Empty);
+                    }
                     await _sevenZip.ExtractAsync(pkg.EntryPath, options.InstallDirectory, ct);
+                    if (marker is not null)
+                    {
+                        File.Delete(marker);
+                    }
                 }
                 finally
                 {

@@ -1,3 +1,5 @@
+using Vanta.Core.Services;
+
 namespace Vanta.Core.Models;
 
 /// <summary>
@@ -23,6 +25,9 @@ public sealed class InstallOptions
     /// 为 null 时安装全部扫描到的包。
     /// </summary>
     public IReadOnlyCollection<string>? SelectedPackageKeys { get; init; }
+
+    /// <summary>一键升级的归档清单和摘要。手动安装继续扫描整个包目录。</summary>
+    public IReadOnlyList<UpdateService.ReleaseAsset>? UpgradeAssets { get; init; }
 
     /// <summary>
     /// 安装完成后要注册的文件关联入口（null/空=不注册）。

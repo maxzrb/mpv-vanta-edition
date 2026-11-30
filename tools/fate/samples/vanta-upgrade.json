@@ -1,0 +1,228 @@
+{
+  "latest": {
+    "latestVersion": "v1.6.10",
+    "releaseUrl": "",
+    "publishedAt": "",
+    "assets": [
+      {
+        "name": "VantaInstaller-win-x64-v0.3.14.exe",
+        "size": 69776451,
+        "sha256": "10754fa478c23390fc67f5b4fe7e1f9721ddc9c90c2ba5b31e11690bb9ca07a8"
+      },
+      {
+        "name": "04-mpv-config-v1.6.10.7z",
+        "size": 5388822,
+        "sha256": "ac1dd3f24eeae7cabfd21915ad5c1862bdc1136dae2d164dfe5ee6f173980044"
+      },
+      {
+        "name": "03-mpv-fasterwhisper-addon-v1.6.10.7z",
+        "size": 1476001942,
+        "sha256": "e139fb897c53b1610b62cd6a4c6a0e57c8d2544225005f720ec43fd1f927e2b2"
+      },
+      {
+        "name": "02-mpv-extras-v1.6.10.7z.002",
+        "size": 830172768,
+        "sha256": "8b3a5cb602e725155e082f8323e6a78721dfc765d66a64569e3da1680246b3f9"
+      },
+      {
+        "name": "02-mpv-extras-v1.6.10.7z.001",
+        "size": 1992294400,
+        "sha256": "ff2d0b0c3e70253aa23a9996f5c65602091100f472a3a79797388f3c3ded08f5"
+      },
+      {
+        "name": "01-mpv-base-v1.6.10.7z",
+        "size": 147312276,
+        "sha256": "d7c2d94e3385163f4b0b085191415a86d6275495238696c0e9aeb0a8d3162f62"
+      },
+      {
+        "name": "mpv-full-private-v1.6.10.7z",
+        "size": 3051697594
+      },
+      {
+        "name": "02-mpv-extras-v1.6.9.7z",
+        "size": 99
+      },
+      {
+        "name": "checksum-for.7z.txt",
+        "size": 99
+      }
+    ]
+  },
+  "sources": [
+    {
+      "latestVersion": "v1.6.0",
+      "releaseUrl": "",
+      "publishedAt": "",
+      "assets": [
+        {
+          "name": "02-mpv-extras-v1.6.0.7z.002",
+          "size": 830172768,
+          "sha256": "8b3a5cb602e725155e082f8323e6a78721dfc765d66a64569e3da1680246b3f9"
+        },
+        {
+          "name": "02-mpv-extras-v1.6.0.7z.001",
+          "size": 1992294400,
+          "sha256": "ff2d0b0c3e70253aa23a9996f5c65602091100f472a3a79797388f3c3ded08f5"
+        }
+      ]
+    },
+    {
+      "latestVersion": "v1.5.7",
+      "releaseUrl": "",
+      "publishedAt": "",
+      "assets": [
+        {
+          "name": "03-mpv-fasterwhisper-addon-v1.5.7.7z",
+          "size": 1476001942,
+          "sha256": "e139fb897c53b1610b62cd6a4c6a0e57c8d2544225005f720ec43fd1f927e2b2"
+        },
+        {
+          "name": "02-mpv-extras-v1.5.7.7z.001",
+          "size": 1992294400,
+          "sha256": "ad33febd5d0700dea50469ce3163eebd027c79d6c0f1321e83a9937a6d84fd63"
+        },
+        {
+          "name": "02-mpv-extras-v1.5.7.7z.002",
+          "size": 781564980,
+          "sha256": "3fd4be8f513771d5e0332346460daaae14cc6ce30332d40098563000ca62fca2"
+        }
+      ]
+    }
+  ],
+  "installed": [
+    {
+      "path": "portable_config/.vanta-version",
+      "content": "1.6.9"
+    },
+    {
+      "path": "EXTRAS-README.txt",
+      "content": "﻿MPV Vanta Edition 02 Extras v1.6.0\n"
+    },
+    {
+      "path": "VSPipe.exe",
+      "content": ""
+    },
+    {
+      "path": "python.exe",
+      "content": ""
+    },
+    {
+      "path": "vs-plugins/plugin.dll",
+      "content": ""
+    },
+    {
+      "path": "portable_config/shaders/shader.glsl",
+      "content": ""
+    },
+    {
+      "path": "README-FasterWhisper扩展包.txt",
+      "content": "MPV Faster-Whisper 扩展包 v1.5.7\n"
+    },
+    {
+      "path": "Faster-Whisper-XXL/faster-whisper-xxl.exe",
+      "content": ""
+    },
+    {
+      "path": "Faster-Whisper-XXL/ffmpeg.exe",
+      "content": ""
+    },
+    {
+      "path": "Faster-Whisper-XXL/_xxl_data/runtime.dll",
+      "content": ""
+    }
+  ],
+  "cache": [
+    "01-mpv-base-v1.6.9.7z",
+    "02-mpv-extras-v1.6.10.7z.002",
+    "mpv-full-private-v1.6.10.7z"
+  ],
+  "cases": [
+    {
+      "name": "renamed-identical"
+    },
+    {
+      "name": "second-volume-changed",
+      "changeDigest": "02-mpv-extras-v1.6.10.7z.002"
+    },
+    {
+      "name": "whisper-changed",
+      "changeDigest": "03-mpv-fasterwhisper-addon-v1.6.10.7z"
+    },
+    {
+      "name": "mixed-installed-versions",
+      "write": [
+        {
+          "path": "EXTRAS-README.txt",
+          "content": "MPV Vanta Edition 02 Extras v1.5.7\n"
+        }
+      ]
+    },
+    {
+      "name": "private-placeholder",
+      "omit": [
+        "README-FasterWhisper扩展包.txt",
+        "Faster-Whisper-XXL/faster-whisper-xxl.exe",
+        "Faster-Whisper-XXL/ffmpeg.exe",
+        "Faster-Whisper-XXL/_xxl_data/runtime.dll"
+      ],
+      "write": [
+        {
+          "path": "Faster-Whisper-XXL/03包解压后覆盖于此.txt",
+          "content": ""
+        }
+      ]
+    },
+    {
+      "name": "missing-extras-runtime",
+      "omit": [
+        "vs-plugins/plugin.dll"
+      ]
+    },
+    {
+      "name": "unrecognized-extras-version",
+      "write": [
+        {
+          "path": "EXTRAS-README.txt",
+          "content": "MPV Vanta Edition 02 Extras vlatest\n"
+        }
+      ]
+    },
+    {
+      "name": "source-release-unavailable",
+      "hideRelease": [
+        "1.6.0"
+      ]
+    },
+    {
+      "name": "interrupted-extraction",
+      "write": [
+        {
+          "path": ".vanta-incomplete-02",
+          "content": ""
+        },
+        {
+          "path": "EXTRAS-README.txt",
+          "content": "MPV Vanta Edition 02 Extras v1.6.10\n"
+        }
+      ]
+    },
+    {
+      "name": "current-source",
+      "write": [
+        {
+          "path": "EXTRAS-README.txt",
+          "content": "MPV Vanta Edition 02 Extras v1.6.10\n"
+        }
+      ]
+    },
+    {
+      "name": "incomplete-release",
+      "omitLatestAsset": "02-mpv-extras-v1.6.10.7z.001"
+    },
+    {
+      "name": "incomplete-download",
+      "changeDigest": "02-mpv-extras-v1.6.10.7z.002",
+      "omitDownload": "02-mpv-extras-v1.6.10.7z.001"
+    }
+  ]
+}

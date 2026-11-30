@@ -71,36 +71,9 @@ public partial class InstallViewModel : ObservableObject
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _logTimer.Tick += (_, _) => FlushLogBuffer();
         _logTimer.Start();
-    }
-
-    /// <summary>开始安装（由主按钮触发）</summary>
-    public async void StartInstall()
-    {
-        if (IsRunning || IsCompleted)
-        {
-            return;
-        }
-
-        IsRunning = true;
-        IsCompleted = false;
-        IsSuccess = false;
-        Percent = 0;
-        CurrentMessage = "正在准备…";
-        lock (_logLock)
-        {
-            _logBuffer.Clear();
-        }
-        LogText = string.Empty;
-        OnPropertyChanged(nameof(LogText));
 
         // 日志与进度事件（后台线程触发 → 调度到 UI 线程）
-        _engine.Log += line =>
-        {
-            lock (_logLock)
-            {
-                _logBuffer.AppendLine(line);
-            }
-        };
+        _engine.Log += AppendLog;
         _engine.PackageProgress += (file, pct) => DispatcherInvoke(() =>
         {
             CurrentFile = file;
@@ -112,28 +85,57 @@ public partial class InstallViewModel : ObservableObject
             Percent = MapPercent(pct);
             OnPropertyChanged(nameof(PercentText));
         });
+    }
+
+    public void Reset()
+    {
+        IsCompleted = false;
+        IsSuccess = false;
+        _session.InstallResult = null;
+        Percent = 0;
+        CurrentFile = string.Empty;
+        CurrentMessage = "准备就绪";
+        OnPropertyChanged(nameof(CanProceed));
+        OnPropertyChanged(nameof(PercentText));
+    }
+
+    /// <summary>开始安装或一键升级。</summary>
+    public async void StartInstall(UpdateService.UpdateInfo? release = null)
+    {
+        if (IsRunning || IsCompleted)
+        {
+            return;
+        }
+
+        IsRunning = true;
+        _phaseOffset = 0;
+        _phaseScale = 1;
+        CurrentMessage = "正在准备…";
+        lock (_logLock)
+        {
+            _logBuffer.Clear();
+        }
+        LogText = string.Empty;
+        OnPropertyChanged(nameof(LogText));
 
         try
         {
-            // 一键升级：先自动下载全部增量包到包目录（0~45%），再执行覆盖升级（45~100%）
-            if (_session.UpgradeReleaseInfo is { } release)
+            var sourceDirectory = _session.SourceDirectory;
+            var installDirectory = _session.InstallDirectory!;
+            IReadOnlyList<UpdateService.ReleaseAsset>? assets = null;
+            if (release is not null)
             {
-                _phaseOffset = 0;
+                CurrentMessage = "正在检查已安装组件…";
+                assets = await UpgradePackagePlanner.PlanAsync(release, installDirectory, AppendLog);
+                sourceDirectory = Path.Combine(Path.GetTempPath(), "VantaInstaller", "upgrade", release.LatestVersion);
                 _phaseScale = 0.45;
                 CurrentMessage = "正在下载增量包…";
 
-                var logSink = new Action<string>(line =>
-                {
-                    lock (_logLock)
-                    {
-                        _logBuffer.AppendLine(line);
-                    }
-                });
-                await UpgradePackageDownloader.DownloadAllAsync(
-                    release,
-                    _session.SourceDirectory!,
+                await UpgradePackageDownloader.DownloadAsync(
+                    assets,
+                    sourceDirectory,
                     UpgradePackageDownloader.DefaultMirrors(),
-                    logSink,
+                    AppendLog,
                     (done, total, pct) => DispatcherInvoke(() =>
                     {
                         var overall = (done + pct / 100.0) / Math.Max(total, 1);
@@ -143,7 +145,7 @@ public partial class InstallViewModel : ObservableObject
                             : $"增量包下载进度：{done}/{total}";
                         OnPropertyChanged(nameof(PercentText));
                     }));
-                logSink($"增量包下载完成，开始覆盖升级：{_session.InstallDirectory}");
+                AppendLog($"增量包下载完成，开始覆盖升级：{installDirectory}");
 
                 _phaseOffset = 45;
                 _phaseScale = 0.55;
@@ -151,16 +153,17 @@ public partial class InstallViewModel : ObservableObject
 
             var options = new InstallOptions
             {
-                SourceDirectory = _session.SourceDirectory!,
-                InstallDirectory = _session.InstallDirectory!,
-                SelectedPackageKeys = _session.SelectedPackageKeys,
-                RegisterAssociations = _session.RegisterAssociations,
+                SourceDirectory = sourceDirectory!,
+                InstallDirectory = installDirectory,
+                SelectedPackageKeys = release is null ? _session.SelectedPackageKeys : null,
+                RegisterAssociations = release is null ? _session.RegisterAssociations : null,
+                UpgradeAssets = assets,
                 ConfirmIntegrityRisksAsync = ConfirmIntegrityRisksAsync,
             };
 
             var progress = new Progress<InstallProgress>(p =>
             {
-                Percent = p.Percent;
+                Percent = MapPercent(p.Percent);
                 CurrentMessage = p.Message;
                 OnPropertyChanged(nameof(PercentText));
             });
@@ -177,10 +180,7 @@ public partial class InstallViewModel : ObservableObject
         {
             IsSuccess = false;
             CurrentMessage = $"安装异常：{ex.Message}";
-            lock (_logLock)
-            {
-                _logBuffer.AppendLine($"[异常] {ex.Message}");
-            }
+            AppendLog($"[异常] {ex.Message}");
             FlushLogBuffer();
         }
         finally
@@ -188,6 +188,14 @@ public partial class InstallViewModel : ObservableObject
             IsCompleted = true;
             IsRunning = false;
             OnPropertyChanged(nameof(CanProceed));
+        }
+    }
+
+    private void AppendLog(string line)
+    {
+        lock (_logLock)
+        {
+            _logBuffer.AppendLine(line);
         }
     }
 
