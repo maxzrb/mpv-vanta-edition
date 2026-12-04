@@ -474,7 +474,7 @@
                     <StackPanel>
                         <TextBlock Text="一键升级" Style="{StaticResource CardTitleStyle}" />
                         <TextBlock Style="{StaticResource CardDescStyle}">
-                            更新播放器和配置，已安装的 Extras 和 Faster-Whisper 仅在内容变化或需要修复时下载。升级前自动备份配置，保留文件关联。未检测到 Vanta 安装或无法获取最新版时，可使用上方手动流程。
+                            更新播放器和配置，按需升级已安装的 Extras 和语音字幕。03 Qwen 包含 CPU、显卡和 Intel NPU 后端。升级前自动备份配置，保留文件关联。
                         </TextBlock>
                         <ui:Button Content="一键升级（自动下载并安装）" Appearance="Primary"
                                    Command="{Binding OneClickUpgradeCommand}"

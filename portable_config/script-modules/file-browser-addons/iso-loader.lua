@@ -31,11 +31,4 @@ function isos:parse(directory, parse_state)
     return list, opts
 end
 
-mp.add_hook('on_load_fail', 50, function()
-    if mp.get_property('stream-open-filename') == 'bd://' then
-        msg.info('failed to load bluray-device, attempting dvd-device')
-        mp.set_property('stream-open-filename', 'dvd://')
-    end
-end)
-
 return isos

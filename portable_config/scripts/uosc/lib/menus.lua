@@ -52,7 +52,8 @@ mp.register_script_message('open-audio-passthrough-menu', function()
 		{value = 'dts', title = '仅 DTS 直通', hint = 'DTS / DTS-HD'},
 	}
 	local items = {
-		{title = '当前状态', hint = enabled and '已开启' or '自动解码', selectable = false, muted = true},
+		{title = '直通设置', hint = enabled and '已开启' or '自动解码', selectable = false, muted = true},
+		{title = '实际输出', hint = mp.get_property_native('user-data/audio-passthrough/output') or '等待音频输出', selectable = false, muted = true},
 		{title = '输出设备', hint = device, selectable = false, muted = true},
 		{title = '当前音轨', hint = audio, selectable = false, muted = true},
 	}
@@ -77,7 +78,12 @@ function toggle_menu_with_items(opts)
 	if Menu:is_open('menu') then
 		Menu:close()
 	else
-		open_command_menu({type = 'menu', items = get_menu_items(), search_submenus = true}, opts)
+		open_command_menu({
+			type = 'menu',
+			items = get_menu_items(),
+			search_submenus = true,
+			defer_submenu_widths = true,
+		}, opts)
 	end
 end
 
@@ -850,10 +856,13 @@ do
 			local title = ''
 
 			if comment then
-				local comments = split(comment, '#')
-				local titles = itable_filter(comments, is_uosc_menu_comment)
-				if titles and #titles > 0 then
-					title = titles[1]:match('^!%s*(.*)%s*') or titles[1]:match('^menu:%s*(.*)%s*')
+				-- 只扫描到第一个菜单标注，避免匹配普通长注释的每个起点。
+				for part in (comment .. '#'):gmatch('([^#]*)#') do
+					local label = part:match('^!%s*(.*)%s*') or part:match('^menu:%s*(.*)%s*')
+					if label then
+						title = label
+						break
+					end
 				end
 			end
 

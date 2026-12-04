@@ -1,0 +1,3155 @@
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -86,6 +86,7 @@ struct vd_lavc_params {
+     int skip_frame;
+     int framedrop;
+     int threads;
++    int dav1d_frame_delay;
+     bool bitexact;
+     bool old_x264;
+     bool apply_cropping;
+@@ -116,6 +117,7 @@ const struct m_sub_options vd_lavc_conf = {
+         {"vd-lavc-skipframe", OPT_DISCARD(skip_frame)},
+         {"vd-lavc-framedrop", OPT_DISCARD(framedrop)},
+         {"vd-lavc-threads", OPT_INT(threads), M_RANGE(0, DBL_MAX)},
++        {"vd-lavc-dav1d-frame-delay", OPT_INT(dav1d_frame_delay), M_RANGE(0, 256)},
+         {"vd-lavc-bitexact", OPT_BOOL(bitexact)},
+         {"vd-lavc-assume-old-x264", OPT_BOOL(old_x264)},
+         {"vd-lavc-check-hw-profile", OPT_BOOL(check_hw_profile)},
+@@ -860,6 +862,15 @@ static void init_avctx(struct mp_filter *vd)
+         break;
+     }
+ 
++    // 在首次打开 dav1d 时应用文件预算，硬解探测继续使用各后端自己的选项。
++    if (!ctx->use_hwdec && !strcmp(lavc_codec->name, "libdav1d") &&
++        lavc_param->dav1d_frame_delay > 0) {
++        int delay = lavc_param->dav1d_frame_delay;
++        if (av_opt_set_int(avctx->priv_data, "max_frame_delay", delay, 0) >= 0)
++            MP_VERBOSE(vd, "dav1d max_frame_delay=%d\n", delay);
++        else
++            MP_WARN(vd, "Could not set dav1d max_frame_delay=%d\n", delay);
++    }
+     mp_set_avopts(vd->log, avctx, lavc_param->avopts);
+ 
+     // Do this after the above avopt handling in case it changes values
+diff --git a/sub/osd_libass.c b/sub/osd_libass.c
+--- a/sub/osd_libass.c
++++ b/sub/osd_libass.c
+@@ -584,6 +584,7 @@ void osd_set_external(struct osd_state *osd, struct osd_external_ass *ov)
+     }
+ 
+     struct osd_external *entry = obj->externals[index];
++    obj->osd_changed = true;
+ 
+     if (!ov->format) {
+         if (!entry->ov.hidden) {
+@@ -696,6 +697,12 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
+         }
+     }
+ 
++    // 外部界面叠层始终以时间零渲染，仅在内容、顺序或窗口尺寸变化时重绘。
++    if (obj->type == OSDTYPE_EXTERNAL && obj->sub_packer &&
++        !obj->osd_changed && !obj->changed)
++        goto done;
++    obj->osd_changed = false;
++
+     if (!obj->sub_packer)
+         obj->sub_packer = mp_sub_packer_alloc(obj);
+ 
+diff --git a/meson.build b/meson.build
+index 0fd3704..dd7801e 100644
+--- a/meson.build
++++ b/meson.build
+@@ -271,6 +271,11 @@ sources = files(
+     'video/out/gpu_next/context.c',
+     'video/out/gpu_next/libmpv_gpu_next.c',
+     'video/out/gpu_next/video.c',
++    'video/out/gpu_next/cb1/cb1_hdr10_expert.c',
++    'video/out/gpu_next/cb1/cb1_dv_enhanced.c',
++    'video/out/gpu_next/cb1/dvbridge_creative.c',
++    'video/out/gpu_next/cb1/dvbridge_placebo.c',
++    'video/out/gpu_next/cb1/dvbridge_policy.c',
+ 
+     ## osdep
+     'osdep/io.c',
+diff --git a/filters/f_enhancement_pair.c b/filters/f_enhancement_pair.c
+index 7b74d10..c99a9d9 100644
+--- a/filters/f_enhancement_pair.c
++++ b/filters/f_enhancement_pair.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <libavutil/buffer.h>
++#include <libavutil/frame.h>
+ 
+ #include "common/common.h"
+ #include "common/msg.h"
+@@ -105,6 +106,20 @@ static void inherit_dovi_from_el(struct mp_image *bl, struct mp_image *el)
+     bl->dovi = av_buffer_ref(el->dovi);
+     if (!bl->dovi)
+         return;
++    // 即使用户关闭增强层画面，也保留这对同时间戳帧的原始动态元数据。
++    bool has_rpu = false;
++    for (int i = 0; i < bl->num_ff_side_data; i++)
++        has_rpu |= bl->ff_side_data[i].type == AV_FRAME_DATA_DOVI_METADATA;
++    for (int i = 0; !has_rpu && i < el->num_ff_side_data; i++) {
++        struct mp_ff_side_data sd = el->ff_side_data[i];
++        if (sd.type != AV_FRAME_DATA_DOVI_METADATA)
++            continue;
++        sd.buf = av_buffer_ref(sd.buf);
++        MP_HANDLE_OOM(sd.buf);
++        MP_TARRAY_APPEND(NULL, bl->ff_side_data, bl->num_ff_side_data, sd);
++        bl->params.rpu_from_el = true;
++        break;
++    }
+     bl->params.repr.dovi = (void *)bl->dovi->data;
+     bl->params.repr.sys = el->params.repr.sys;
+     bl->params.color.primaries = el->params.color.primaries;
+diff --git a/player/playloop.c b/player/playloop.c
+index 234574a..1a3fdf0 100644
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -34,6 +34,7 @@
+ #include "common/playlist.h"
+ #include "common/stats.h"
+ #include "demux/demux.h"
++#include "demux/stheader.h"
+ #include "demux/packet_pool.h"
+ #include "filters/f_decoder_wrapper.h"
+ #include "filters/filter_internal.h"
+@@ -354,6 +355,17 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
+ 
+     if (hr_seek) {
+         double hr_seek_offset = opts->hr_seek_demuxer_offset;
++        // 本地双层 TS 需从目标前的随机访问点解码，两轨才能在目标帧会合。
++        struct track *video = mpctx->current_track[0][STREAM_VIDEO];
++        if (!hr_seek_offset && !mpctx->demuxer->is_network && video &&
++            video->demuxer == mpctx->demuxer && mpctx->demuxer->filetype &&
++            strcmp(mpctx->demuxer->filetype, "mpegts") == 0 &&
++            sh_stream_dependent_sibling(video->stream)) {
++            struct m_config_option *co = m_config_get_co(mpctx->mconfig,
++                bstr0("hr-seek-demuxer-offset"));
++            if (!co->is_set_from_config && !co->is_set_from_cmdline && !co->is_set_locally)
++                hr_seek_offset = 1.0;
++        }
+         // Always try to compensate for possibly bad demuxers in "special"
+         // situations where we need more robustness from the hr-seek code, even
+         // if the user doesn't use --hr-seek-demuxer-offset.
+diff --git a/player/command.c b/player/command.c
+index 5d1a1d0..20caf4a 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -2145,6 +2145,15 @@ static int get_track_entry(int item, int action, void *arg, void *ctx)
+     }
+ 
+     struct sh_stream *sh = track->stream;
++    // 双轨杜比视界的配置记录可能只在隐藏的增强层上。
++    if (track->type == STREAM_VIDEO && !p.dovi) {
++        struct sh_stream *el = sh_stream_dependent_sibling(sh);
++        if (el && el->codec->dovi) {
++            p.dovi = true;
++            p.dv_profile = el->codec->dv_profile;
++            p.dv_level = el->codec->dv_level;
++        }
++    }
+ 
+     double par = 0.0;
+     if (p.dar_h && p.disp_w)
+@@ -2606,6 +2615,15 @@ static int property_imgparams(const struct mp_image_params *p, int action, void
+                             .unavailable = !p->hw_subfmt},
+         {"component-depth", SUB_PROP_INT(component_depth),
+                             .unavailable = !component_depth},
++        {"cb1-l8-present", SUB_PROP_BOOL(p->cb1_l8_present), .unavailable = !p->cb1_mapping},
++        {"cb1-l8-applied", SUB_PROP_BOOL(p->cb1_l8_applied), .unavailable = !p->cb1_mapping},
++        {"hq-source-peak", SUB_PROP_FLOAT(p->hq_source_peak), .unavailable = !p->hq_peak_origin},
++        {"hq-peak-origin", SUB_PROP_STR(p->hq_peak_origin), .unavailable = !p->hq_peak_origin},
++        {"cb1-fallback", SUB_PROP_STR(p->cb1_fallback), .unavailable = !p->cb1_fallback},
++        {"cb1-rpu-source",   SUB_PROP_STR(p->cb1_rpu_source),
++                            .unavailable = !p->cb1_rpu_source},
++        {"cb1-mapping",      SUB_PROP_STR(p->cb1_mapping),
++                            .unavailable = !p->cb1_mapping},
+         {"average-bpp",     SUB_PROP_INT(bpp),
+                             .unavailable = !bpp},
+         {"w",               SUB_PROP_INT(p->w)},
+diff --git a/video/mp_image.c b/video/mp_image.c
+index 1a93a05..1d9746e 100644
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -1068,6 +1068,8 @@ void mp_image_params_guess_csp(struct mp_image_params *params)
+ 
+     // If the signal peak is unknown, we're forced to pick the TRC's
+     // nominal range as the signal peak to prevent clipping
++    if (!params->color.hdr.max_luma)
++        params->inferred_mastering_peak = true;
+     pl_color_space_infer(&params->color);
+ 
+     if (!pl_color_space_is_hdr(&params->color)) {
+diff --git a/video/filter/vf_format.c b/video/filter/vf_format.c
+index 3eebe7b..6c562a2 100644
+--- a/video/filter/vf_format.c
++++ b/video/filter/vf_format.c
+@@ -94,8 +94,10 @@ static void set_params(struct vf_format_opts *p, struct mp_image_params *out,
+         out->transfer_orig = out->color.transfer;
+         out->sys_orig = out->repr.sys;
+     }
+-    if (p->sig_peak)
++    if (p->sig_peak) {
++        out->inferred_mastering_peak = false;
+         out->color.hdr = (struct pl_hdr_metadata){ .max_luma = p->sig_peak * MP_REF_WHITE };
++    }
+     if (p->light)
+         out->light = p->light;
+     if (p->chroma_location)
+@@ -212,8 +214,10 @@ static void vf_format_process(struct mp_filter *f)
+         if (priv->opts->min_luma)
+             img->params.color.hdr.min_luma = priv->opts->min_luma;
+ 
+-        if (priv->opts->max_luma)
++        if (priv->opts->max_luma) {
++            img->params.inferred_mastering_peak = false;
+             img->params.color.hdr.max_luma = priv->opts->max_luma;
++        }
+ 
+         if (priv->opts->max_cll)
+             img->params.color.hdr.max_cll = priv->opts->max_cll;
+diff --git a/video/mp_image.h b/video/mp_image.h
+index cabff89..465603b 100644
+--- a/video/mp_image.h
++++ b/video/mp_image.h
+@@ -44,6 +44,14 @@
+ struct mp_image_params {
+     enum mp_imgfmt imgfmt;      // pixel format
+     const char *imgfmt_name;    // pixel format name
++    bool rpu_from_el;  // 当前基础帧继承配对增强层的 RPU。
++    bool cb1_l8_present, cb1_l8_applied;
++    bool inferred_mastering_peak;
++    float hq_source_peak;
++    const char *hq_peak_origin;
++    const char *cb1_fallback;
++    const char *cb1_rpu_source;
++    const char *cb1_mapping;    // 最近一帧成功渲染的 CB1 路线，仅用于输出目标
+     enum mp_imgfmt hw_subfmt;   // underlying format for some hwaccel pixfmts
+     int w, h;                   // image dimensions
+     int p_w, p_h;               // define pixel aspect ratio (undefined: 0/0)
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+index 36b7adc..a5f84c2 100644
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -448,6 +448,8 @@ const struct m_sub_options gl_video_conf = {
+         {"target-trc", OPT_CHOICE_C(target_trc, pl_csp_trc_names)},
+         {"target-peak", OPT_CHOICE(target_peak, {"auto", 0}),
+             M_RANGE(10, 10000)},
++        {"cb1-hdr10", OPT_BOOL(cb1_hdr10)},
++        {"cb1-sdr", OPT_BOOL(cb1_sdr)},
+         {"hq-3fp-color", OPT_BOOL(hq_3fp_color)},
+         {"hq-3fp-sdr-peak", OPT_INT(hq_3fp_sdr_peak), M_RANGE(0, 10000)},
+         {"hdr-reference-white", OPT_CHOICE(hdr_reference_white, {"auto", 0}),
+diff --git a/video/out/gpu/video.h b/video/out/gpu/video.h
+index cd56966..6699413 100644
+--- a/video/out/gpu/video.h
++++ b/video/out/gpu/video.h
+@@ -140,6 +140,8 @@ struct gl_video_opts {
+     int target_prim;
+     int target_trc;
+     int target_peak;
++    bool cb1_hdr10;
++    bool cb1_sdr;
+     int hdr_reference_white;
+     int hq_3fp_sdr_peak;
+     bool hq_3fp_color;
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index cbf7d2c..7a64082 100644
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -29,6 +29,7 @@
+ #include <libplacebo/shaders/icc.h>
+ #include <libplacebo/utils/libav.h>
+ #include <libplacebo/utils/frame_queue.h>
++#include "cb1/cb1_hdr10_expert.h"
+ 
+ #include "video.h"
+ #include "context.h"
+@@ -995,6 +996,7 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
+         .rotation = par.rotate / 90,
+         .user_data = mpi,
+         .vanta_scene = fp->scene,
++        .vanta_inferred_mastering_peak = mpi->params.inferred_mastering_peak,
+     };
+ 
+     const struct gl_video_opts *opts = p->opts_cache->opts;
+@@ -1767,6 +1769,117 @@ void mppl_video_skip_frame(struct mppl_video *p, struct vo_frame *frame)
+ 
+ // Render a frame to a target. hint is the color space requested for the
+ // target when hinting is in use, NULL otherwise.
++static const AVBufferRef *cb1_frame_metadata(const struct mp_image *mpi)
++{
++    for (int i = 0; i < mpi->num_ff_side_data; i++) {
++        if (mpi->ff_side_data[i].type == AV_FRAME_DATA_DOVI_METADATA)
++            return mpi->ff_side_data[i].buf;
++    }
++    return NULL;
++}
++
++struct cb1_frame_plan {
++    struct pl_frame image;
++    struct cb1_hdr10_expert_plan hdr10;
++    struct dvbridge_color sdr_source;
++    const char *rpu_source;
++    const char *fallback;
++};
++
++static bool apply_cb1_linear_trim(pl_shader sh, const void *creative,
++                                  enum pl_color_primaries primaries)
++{
++    return cb1_hdr10_apply_trim(sh, creative, primaries);
++}
++
++static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image,
++                              struct pl_frame *target, struct pl_render_params *params,
++                              struct cb1_frame_plan *frame_plan)
++{
++    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const bool hdr10 = opts->cb1_hdr10 && target->color.transfer == PL_COLOR_TRC_PQ &&
++                       target->color.primaries == PL_COLOR_PRIM_BT_2020;
++    const bool bright = target->color.transfer == PL_COLOR_TRC_GAMMA22;
++    const bool sdr = opts->cb1_sdr && target->color.primaries == PL_COLOR_PRIM_BT_709 &&
++                     (bright || target->color.transfer == PL_COLOR_TRC_GAMMA24);
++    frame_plan->fallback = NULL;
++    if (!hdr10 && !sdr) return false;
++    if (!image) frame_plan->fallback = "mix";
++    else if (!image->repr.dovi) frame_plan->fallback = "no-dovi";
++    else if (image->num_overlays) frame_plan->fallback = "blend-subs";
++    else if (params->lut || image->lut || target->lut) frame_plan->fallback = "lut";
++    else if (image->profile.len || image->icc || target->icc || target->profile.len) frame_plan->fallback = "icc";
++    if (frame_plan->fallback) return false;
++    frame_plan->fallback = "metadata";
++
++    const struct mp_image *mpi = image->user_data;
++    const struct mp_image *el = image->enhancement_layer ? mpi->enhancement_layer : NULL;
++    const AVBufferRef *metadata = cb1_frame_metadata(mpi);
++    // 双轨原盘的 RPU 可以跟随增强层。仅在 BL 已继承同一个映射时读取。
++    frame_plan->rpu_source = metadata && !mpi->params.rpu_from_el ? "base" : "enhancement";
++    if (!metadata && el && mpi->dovi && el->dovi && mpi->dovi->data == el->dovi->data)
++        metadata = cb1_frame_metadata(el);
++    if (!metadata) {
++        frame_plan->fallback = "no-rpu";
++        return false;
++    }
++
++    frame_plan->image = *image;
++    if (sdr) {
++        struct dvbridge_color *mapped = &frame_plan->sdr_source;
++        struct dvbridge_sdr_profile profile = {
++            .preset = bright ? DVBRIDGE_SDR_BRIGHT : DVBRIDGE_SDR_REFERENCE,
++        };
++        double peak, gamma, black;
++        if (!dvbridge_sdr_target(&profile, &peak, &gamma, &black) ||
++            !dvbridge_map_color(mapped, metadata->data, metadata->size, el != NULL))
++            return false;
++
++        // 沿用输入帧的位深和范围，保留已配对的 FEL，只更新映射数据。
++        frame_plan->image.color = mapped->color;
++        frame_plan->image.repr.dovi = &mapped->dovi;
++        // 沿用普通 SDR 的有效黑位，自动黑位由同一渲染路径推导。
++        target->color.hdr.max_luma = peak;
++        params->color_map_params = &pl_color_map_default_params;
++        params->min_fbo_precision = 32;
++        params->peak_detect_params = NULL;
++        MP_TRACE(p, "CB1 SDR mapping: %.0f nit, gamma %.1f, L1=%d FEL=%d\n",
++                 peak, gamma, mapped->color.hdr.max_pq_y > 0, el != NULL);
++        return true;
++    }
++
++    struct cb1_hdr10_expert_plan *plan = &frame_plan->hdr10;
++    struct dvbridge_policy policy = {
++        .mode = DVBRIDGE_MODE_HDR10_EXPERT,
++        .tv = {.peak_nits = target->color.hdr.max_luma,
++               .panel = DVBRIDGE_PANEL_OLED, .gamut = DVBRIDGE_GAMUT_BT2020},
++        .expert_black_nits = target->color.hdr.min_luma,
++    };
++    if (!cb1_hdr10_expert_prepare(plan, &policy, metadata->data, metadata->size, el != NULL)) {
++        MP_TRACE(p, "CB1 Expert metadata or output profile rejected; using standard mapping\n");
++        return false;
++    }
++
++    params->cb1_linear_trim = apply_cb1_linear_trim;
++    params->cb1_trim_plan = plan;
++    if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4) {
++        MP_TRACE(p, "CB1 L8 peak=%.1f lower=%d upper=%d weight=%.6f\n",
++                 policy.tv.peak_nits, plan->creative.cm4_lower.target.display_index,
++                 plan->creative.cm4_upper.target.display_index, plan->creative.cm4_weight);
++    }
++    params->cb1_tone_map = &plan->tone;
++    memcpy(params->cb1_tone_shape, plan->tone_shape, sizeof(params->cb1_tone_shape));
++    params->peak_detect_params = NULL;
++    MP_TRACE(p, "CB1 HDR10 frame pts=%.6f el=%.6f rpu=%s chroma=%.3f saturation=%.3f\n",
++             mpi->pts, el ? el->pts : -1.0, frame_plan->rpu_source,
++             plan->creative.codes[3], plan->creative.codes[4]);
++    MP_TRACE(p, "CB1 Expert tone curve: %.1f nit, black %.6f nit, L1=%d L2-luma=%d FEL=%d\n",
++             policy.tv.peak_nits, policy.expert_black_nits,
++             !!(plan->creative.applied_levels & (1u << 1)),
++             !!(plan->tone_shape[0] || plan->tone_shape[1] || plan->tone_shape[2]), el != NULL);
++    return true;
++}
++
+ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+                              const struct pl_swapchain_frame *swframe, int fb_depth,
+                              const struct pl_color_space *hint,
+@@ -1945,9 +2058,16 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+             update_hook_opts_dynamic(p, p->hooks[i], frame->current);
+     }
+ 
+-    // Render frame
++    // 渲染当前解码帧的 CB1 曲线。插帧时由现有路径处理各帧混合。
+     stats_time_start(p->stats, "render");
+-    bool render_ok = pl_render_image_mix(p->rr, &mix, &target, &params);
++    // 续播时队列可同时包含两帧；单帧输出沿用 libplacebo 的最近帧选择。
++    const struct pl_frame *cb1_image = NULL;
++    if (mix.num_frames == 1 || (!params.frame_mixer && !params.frame_interp_params))
++        cb1_image = pl_frame_mix_nearest(&mix);
++    struct cb1_frame_plan cb1_plan;
++    bool cb1 = prepare_cb1_frame(p, cb1_image, &target, &params, &cb1_plan);
++    bool render_ok = cb1 ? pl_render_image(p->rr, &cb1_plan.image, &target, &params)
++                         : pl_render_image_mix(p->rr, &mix, &target, &params);
+     stats_time_end(p->stats, "render");
+     if (!render_ok) {
+         MP_ERR(p, "Failed rendering frame!\n");
+@@ -1957,7 +2077,12 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+     struct pl_frame ref_frame;
+     pl_frames_infer_mix(p->rr, &mix, &target, &ref_frame);
+ 
++    const char *peak_origin;
++    float source_peak = pl_vanta_rendered_peak(p->rr, &peak_origin);
+     *target_params = (struct mp_image_params){
++        .hq_source_peak = source_peak,
++        .hq_peak_origin = peak_origin,
++        .cb1_fallback = cb1 ? NULL : cb1_plan.fallback,
+         .imgfmt_name = swframe->fbo->params.format
+                         ? swframe->fbo->params.format->name : NULL,
+         .w = mp_rect_w(p->dst),
+@@ -1965,6 +2090,10 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+         .color = target.color,
+         .repr = target.repr,
+         .rotate = target.rotation,
++        .cb1_l8_present = cb1 && params.cb1_tone_map && cb1_plan.hdr10.has_l8,
++        .cb1_l8_applied = cb1 && params.cb1_tone_map && cb1_plan.hdr10.creative.backend == DVBRIDGE_CREATIVE_CM4,
++        .cb1_rpu_source = cb1 ? cb1_plan.rpu_source : NULL,
++        .cb1_mapping = cb1 ? (params.cb1_tone_map ? "hdr10" : "sdr") : NULL,
+     };
+ 
+     p->is_interpolated = pts_offset != 0 && mix.num_frames > 1;
+@@ -2211,7 +2340,9 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
+         image.num_overlays = 0;
+     }
+ 
+-    if (!pl_render_image(p->rr, &image, &target, &params)) {
++    struct cb1_frame_plan cb1_plan;
++    bool cb1 = args->scaled && prepare_cb1_frame(p, &image, &target, &params, &cb1_plan);
++    if (!pl_render_image(p->rr, cb1 ? &cb1_plan.image : &image, &target, &params)) {
+         MP_ERR(p, "Failed rendering frame!\n");
+         goto done;
+     }
+diff --git a/video/out/gpu_next/cb1/cb1_cmv40.h b/video/out/gpu_next/cb1/cb1_cmv40.h
+new file mode 100644
+index 0000000..8fd05ec
+--- /dev/null
++++ b/video/out/gpu_next/cb1/cb1_cmv40.h
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef CB1_CMV40_H
++#define CB1_CMV40_H
++#include <stdbool.h>
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct AVDOVIMetadata AVDOVIMetadata;
++
++enum cb1_cmv40_mode {
++    CB1_CMV40_DISABLED, CB1_CMV40_NO_L2, CB1_CMV40_ALWAYS, CB1_CMV40_AUTO, CB1_CMV40_AUTO2
++};
++enum cb1_cmv40_status {
++    CB1_CMV40_OFF, CB1_CMV40_EXISTING, CB1_CMV40_NOT_SELECTED,
++    CB1_CMV40_NEEDS_TV, CB1_CMV40_APPEND, CB1_CMV40_INVALID, CB1_CMV40_REJECTED
++};
++struct cb1_cmv40_options {
++    enum cb1_cmv40_mode mode;
++    unsigned trigger; /* 0: TV >= mastering peak; otherwise 1000/2000/4000/10000. */
++    unsigned headroom; /* Auto 2: 0..50 percent, Kodi default 20. */
++    double tv_peak;
++};
++
++enum cb1_cmv40_status cb1_cmv40_decide(const struct cb1_cmv40_options *options,
++    const AVDOVIMetadata *source,size_t bytes);
++/* A successful no-op returns a NULL copy. Source is never modified. */
++bool cb1_cmv40_output(const struct cb1_cmv40_options *options,
++    const AVDOVIMetadata *source,size_t bytes,bool disable_l2,
++    AVDOVIMetadata **copy,size_t *copy_bytes,enum cb1_cmv40_status *status);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/video/out/gpu_next/cb1/cb1_dv_enhanced.c b/video/out/gpu_next/cb1/cb1_dv_enhanced.c
+new file mode 100644
+index 0000000..b150b61
+--- /dev/null
++++ b/video/out/gpu_next/cb1/cb1_dv_enhanced.c
+@@ -0,0 +1,176 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "cb1_dv_enhanced.h"
++#include <math.h>
++#include <string.h>
++
++static double limit(double x,double lo,double hi) {return fmax(lo,fmin(hi,x));}
++static double smooth(double lo,double hi,double x)
++{ x=limit((x-lo)/(hi-lo),0,1);return x*x*(3-2*x); }
++static double pq(double nits)
++{
++    double v=pow(fmax(0,nits)/10000,2610.0/16384);
++    return pow((3424.0/4096+2413.0/128*v)/(1+2392.0/128*v),2523.0/32);
++}
++static double nits(double q)
++{
++    double v=pow(q,32.0/2523);
++    return 10000*pow(fmax(v-3424.0/4096,0)/(2413.0/128-2392.0/128*v),16384.0/2610);
++}
++static double lookup(const double *v,unsigned last,double x)
++{
++    x=limit(x,0,1)*last;unsigned i=(unsigned)x;
++    return i==last?v[last]:v[i]+(v[i+1]-v[i])*(x-i);
++}
++static enum cb1_dv_enhanced_status build(struct cb1_dv_enhanced_plan *p,
++    const struct cb1_dv_enhanced_source *s,const struct dvbridge_policy *policy,bool ai)
++{
++    if(!p)return CB1_DVE_INVALID;
++    *p=(struct cb1_dv_enhanced_plan){0};
++    if(!s || dvbridge_policy_validate(policy)!=DVBRIDGE_POLICY_VALID ||
++       policy->mode!=DVBRIDGE_MODE_ENHANCED_DV || !isfinite(s->master) ||
++       s->master<=10 || s->master>10000 || s->count>2 || (ai && (s->count || s->family)) ||
++       policy->tv.peak_nits<=10)return p->status;
++    p->policy=*policy;p->master=s->master;p->target=policy->tv.peak_nits;
++    p->envelope=fmax(p->master,p->target);p->family=s->family;p->count=s->count;
++    memcpy(p->analysis,s->analysis,sizeof(p->analysis));
++    p->status=CB1_DVE_IDENTITY;
++    bool guided=!ai && policy->adaptive!=DVBRIDGE_ADAPTIVE_A;
++    if(!ai && !guided && !s->count){p->reason=CB1_DVE_NO_CREATIVE;return p->status;}
++    if(!s->l1_present){p->reason=CB1_DVE_NO_ANALYSIS;return p->status;}
++    if(s->analysis[0]>s->analysis[2] || s->analysis[2]>s->analysis[1] ||
++       s->analysis[1]>4095)return p->status=CB1_DVE_INVALID;
++    bool scene_expansion=!ai || policy->adaptive!=DVBRIDGE_ADAPTIVE_A;
++    if(!scene_expansion && p->target<=p->master){p->reason=CB1_DVE_NO_HEADROOM;return p->status;}
++    double high=nits(s->analysis[1]/4095.0),mid=nits(s->analysis[2]/4095.0);
++    double amount=smooth(100,400,high)*(1-.5*smooth(.04,.30,mid/fmax(high,1e-9)));
++    double retention[257]={0},total_weight=0;
++    if(ai || (guided && !s->count))for(unsigned k=0;k<257;k++)retention[k]=1;
++    for(unsigned a=0;a<s->count;a++){
++        const struct dvbridge_cm4_anchor *anchor=&s->anchors[a];
++        double peak=nits(anchor->target.max_pq/4095.0),weight=s->weights[a];
++        if(!anchor->present || !isfinite(weight) || weight<0 || weight>1 || peak<=100 || peak>10000)
++            return p->status=CB1_DVE_INVALID;
++        struct dvbridge_creative_plan basis={.status=DVBRIDGE_CREATIVE_READY,.cm4=true,
++            .policy=*policy,.cm4_targets=DVBRIDGE_CM4_TARGETS_RESOLVED,
++            .cm4_lower=*anchor,.cm4_output=anchor->target};
++        basis.policy.tv.peak_nits=peak;
++        struct dvbridge_cm4_coefficients c;
++        if(!dvbridge_creative_cm4_coefficients(&c,&basis))return p->status=CB1_DVE_INVALID;
++        p->targets[a]=peak;p->weights[a]=weight;total_weight+=weight;
++        p->color[0]+=weight*fabs(log2(c.chroma_base));
++        p->color[1]+=weight*fabs(log2(c.saturation_gain));
++        for(unsigned k=0;k<65;k++){
++            double hue=-M_PI+2*M_PI*k/64,sum=0,v=0;
++            for(unsigned j=0;j<6;j++){
++                double w=exp(4*(cos(hue-c.hue_centres[j])-1));sum+=w;
++                v+=w*(fabs(log2(c.secondary_gain[j]))+fabs(c.secondary_rotation[j])/(M_PI/12));
++            }
++            p->color[k+2]+=weight*v/sum;
++        }
++        c.chroma_base=c.saturation_gain=1;c.detail_mix=0;
++        for(unsigned j=0;j<6;j++){c.secondary_gain[j]=1;c.secondary_rotation[j]=0;}
++        for(unsigned j=0;j<5;j++)basis.codes[j]=j<3?anchor->controls.primary[j]:2048;
++        for(unsigned k=0;k<257;k++){
++            double x=(10+(p->master-10)*k/256)/p->master,out[3];
++            bool ok=s->family==8?dvbridge_creative_cm4_apply(&c,(double[3]){x*peak,x*peak,x*peak},out):
++                dvbridge_creative_trim_rgb(&basis,(double[3]){x*peak,x*peak,x*peak},out);
++            if(!ok)return p->status=CB1_DVE_INVALID;
++            retention[k]+=weight*limit(out[0]/peak/fmax(x,1e-6),.5,1.15);
++        }
++    }
++    if(!ai && !(guided && !s->count) && fabs(total_weight-1)>1e-9)return p->status=CB1_DVE_INVALID;
++    p->color[66]=p->color[2];
++    double shape[257]={0},exponent=scene_expansion?2:3;
++    if(scene_expansion)exponent+=2*smooth(.04,.30,mid/fmax(high,1e-9));
++    for(unsigned k=1;k<257;k++)shape[k]=shape[k-1]+
++        (pow(k/256.0,exponent)-pow((k-1)/256.0,exponent))*(retention[k-1]+retention[k])*.5;
++    bool active=false;
++    double reference=fmin(p->master,fmax(100,high));
++    double normalization=scene_expansion?fmax(1e-9,lookup(shape,256,(reference-10)/(p->master-10))):fmax(1,shape[256]);
++    for(unsigned k=0;k<257;k++){
++        double u=k/256.0;
++        /* Expand scene highlights, not the entire mastering envelope. */
++        if(scene_expansion && p->target>reference)
++            p->extra[k]=smooth(100,400,high)*(p->target-reference)*fmin(1,shape[k]/normalization);
++        else if(p->target>p->master)p->extra[k]=amount*(p->target-p->master)*shape[k]/normalization;
++        if(scene_expansion)p->extra[k]+=(1-smooth(p->master,1.5*p->master,p->target))*amount*.12*
++            (p->master-10)*16*u*u*(1-u)*(1-u)*retention[k];
++        active|=p->extra[k]>0;
++    }
++    p->reason=active?CB1_DVE_ACTIVE:CB1_DVE_DARK_SCENE;
++    return p->status=active?CB1_DVE_READY:CB1_DVE_IDENTITY;
++}
++
++enum cb1_dv_enhanced_status cb1_dv_enhanced_build(struct cb1_dv_enhanced_plan *p,
++    const struct cb1_dv_enhanced_source *s,const struct dvbridge_policy *policy)
++{return build(p,s,policy,false);}
++
++enum cb1_dv_enhanced_status cb1_dv_enhanced_build_ai(struct cb1_dv_enhanced_plan *p,
++    const struct cb1_dv_enhanced_source *s,const struct dvbridge_policy *policy)
++{return build(p,s,policy,true);}
++
++bool cb1_dv_enhanced_pixel(const struct cb1_dv_enhanced_plan *p,const double rgb[3],double out[3])
++{
++    if(!p || !rgb || !out || p->status==CB1_DVE_INVALID)return false;
++    double y=0,peak=0;
++    const double luma[3]={.262700212011267,.677998071518871,.059301716469862};
++    for(unsigned j=0;j<3;j++){
++        if(!isfinite(rgb[j]) || rgb[j]<0 || rgb[j]>10000)return false;
++        y+=luma[j]*rgb[j];peak=fmax(peak,rgb[j]);
++    }
++    if(y>p->master+1e-7 || peak>p->envelope+1e-7)return false;
++    memcpy(out,rgb,3*sizeof(double));
++    if(p->status==CB1_DVE_IDENTITY || y<=10)return true;
++    double extra=lookup(p->extra,256,(y-10)/(p->master-10));
++    bool color=false;for(unsigned j=0;j<67;j++)color|=p->color[j]!=0;
++    if(color && !(rgb[0]==rgb[1] && rgb[1]==rgb[2])){
++        pl_matrix3x3 lms=pl_ipt_rgb2lms(pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020));
++        double v[3];for(unsigned j=0;j<3;j++)v[j]=pq(lms.m[j][0]*rgb[0]+lms.m[j][1]*rgb[1]+lms.m[j][2]*rgb[2]);
++        double i=.4*v[0]+.4*v[1]+.2*v[2],ct=4.455*v[0]-4.851*v[1]+.396*v[2],
++            cp=.8056*v[0]+.3572*v[1]-1.1628*v[2];
++        double gate=smooth(0,.15,i>0?hypot(ct,cp)/i:0),z=limit(i/pq(p->master),0,1);
++        double severity=p->color[0]*fabs(2*z-1)+p->color[1]+lookup(p->color+2,64,(atan2(cp,ct)+M_PI)/(2*M_PI));
++        extra*=fmax(.65,1/(1+.5*gate*severity));
++    }
++    double ceiling=p->count || p->policy.adaptive!=DVBRIDGE_ADAPTIVE_A?p->target:p->envelope;
++    double delta=extra/y,headroom=fmax(0,ceiling/peak-1),knee=.9*headroom,width=.1*headroom;
++    if(delta>knee){double tail=delta-knee;delta=knee+(width+tail>0?width*tail/(width+tail):0);}
++    for(unsigned j=0;j<3;j++)out[j]=rgb[j]*(1+delta);
++    return true;
++}
++
++bool cb1_dv_enhanced_analysis(const struct cb1_dv_enhanced_plan *p,uint16_t out[3])
++{
++    if(!p || !out || p->status==CB1_DVE_INVALID)return false;
++    for(unsigned i=0;i<3;i++){
++        double q=p->analysis[i]/4095.0,y=nits(q),expanded[3];out[i]=p->analysis[i];
++        if(y<=10 || y>p->master+1e-7)continue;
++        y=fmin(y,p->master);
++        if(!cb1_dv_enhanced_pixel(p,(double[3]){y,y,y},expanded))return false;
++        out[i]=(uint16_t)fmin(4095,out[i]+fmax(0,lround(4096*(pq(expanded[0])-q))));
++    }
++    out[2]=fmax(out[0],fmin(out[1],out[2]));
++    return out[0]<=out[1];
++}
++
++void cb1_dv_enhanced_transition(struct cb1_dv_enhanced_plan *p,
++    const struct cb1_dv_enhanced_plan *old,double dt,bool reset)
++{
++    if(!p || !old || reset || !isfinite(dt) || dt<0 || dt>1 ||
++       (p->policy.adaptive==DVBRIDGE_ADAPTIVE_A)!=(old->policy.adaptive==DVBRIDGE_ADAPTIVE_A) ||
++       p->status==CB1_DVE_INVALID || old->status==CB1_DVE_INVALID ||
++       (!p->count && p->policy.revision!=old->policy.revision) ||
++       p->policy.tv.gamut!=old->policy.tv.gamut || p->master!=old->master || p->target!=old->target ||
++       (p->reason!=CB1_DVE_ACTIVE && p->reason!=CB1_DVE_DARK_SCENE))return;
++    double change=0,maximum=0,sector=0;
++    for(unsigned k=0;k<257;k++){
++        change=fmax(change,fabs(p->extra[k]-old->extra[k]));maximum=fmax(maximum,fmax(p->extra[k],old->extra[k]));
++    }
++    for(unsigned k=2;k<67;k++)sector=fmax(sector,fabs(p->color[k]-old->color[k]));
++    change+=.5*(fabs(p->color[0]-old->color[0])+fabs(p->color[1]-old->color[1])+sector)*maximum;
++    double budget=.5*dt*fmax(fabs(p->target-p->master),.12*(p->master-10));
++    double alpha=fmin(1,budget/fmax(change,1e-12));bool active=false;
++    for(unsigned k=0;k<257;k++){p->extra[k]=old->extra[k]*(1-alpha)+p->extra[k]*alpha;active|=p->extra[k]>0;}
++    for(unsigned k=0;k<67;k++)p->color[k]=old->color[k]*(1-alpha)+p->color[k]*alpha;
++    p->status=active?CB1_DVE_READY:CB1_DVE_IDENTITY;
++}
+diff --git a/video/out/gpu_next/cb1/cb1_dv_enhanced.h b/video/out/gpu_next/cb1/cb1_dv_enhanced.h
+new file mode 100644
+index 0000000..9562e17
+--- /dev/null
++++ b/video/out/gpu_next/cb1/cb1_dv_enhanced.h
+@@ -0,0 +1,50 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef CB1_DV_ENHANCED_H
++#define CB1_DV_ENHANCED_H
++#include "dvbridge_creative.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define CB1_DVE_ALGORITHM "cb1-dve-pixel-v1"
++#define CB1_DVE_ANALYSIS "cb1-probe-lms-maxpq-v1"
++enum cb1_dv_enhanced_status { CB1_DVE_INVALID, CB1_DVE_IDENTITY, CB1_DVE_READY };
++enum cb1_dv_enhanced_reason {
++    CB1_DVE_ACTIVE, CB1_DVE_NO_CREATIVE, CB1_DVE_NO_ANALYSIS,
++    CB1_DVE_NO_HEADROOM, CB1_DVE_DARK_SCENE, CB1_DVE_SOURCE_BOUND
++};
++struct cb1_dv_enhanced_source {
++    double master;
++    uint16_t analysis[3]; /* Effective L1, after L3. */
++    bool l1_present;
++    unsigned family, count;
++    struct dvbridge_cm4_anchor anchors[2];
++    double weights[2];
++};
++struct cb1_dv_enhanced_plan {
++    enum cb1_dv_enhanced_status status;
++    enum cb1_dv_enhanced_reason reason;
++    struct dvbridge_policy policy;
++    double master, target, envelope, extra[257], color[67];
++    uint16_t analysis[3];
++    unsigned family, count;
++    double targets[2], weights[2];
++};
++bool dvbridge_creative_enhanced_source(struct cb1_dv_enhanced_source *,
++    const void *, size_t, const struct dvbridge_policy *);
++bool dvbridge_creative_enhanced_source_b(struct cb1_dv_enhanced_source *,
++    const void *, size_t, const struct dvbridge_policy *);
++enum cb1_dv_enhanced_status cb1_dv_enhanced_build(struct cb1_dv_enhanced_plan *,
++    const struct cb1_dv_enhanced_source *, const struct dvbridge_policy *);
++/* AI guidance has effective L1 but no authored creative anchors. */
++enum cb1_dv_enhanced_status cb1_dv_enhanced_build_ai(struct cb1_dv_enhanced_plan *,
++    const struct cb1_dv_enhanced_source *, const struct dvbridge_policy *);
++bool cb1_dv_enhanced_pixel(const struct cb1_dv_enhanced_plan *, const double[3], double[3]);
++/* Transform scene L1 through the same neutral-axis curve; preserve protected blacks. */
++bool cb1_dv_enhanced_analysis(const struct cb1_dv_enhanced_plan *, uint16_t[3]);
++void cb1_dv_enhanced_transition(struct cb1_dv_enhanced_plan *,
++    const struct cb1_dv_enhanced_plan *, double dt, bool reset);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/video/out/gpu_next/cb1/cb1_hdr10_expert.c b/video/out/gpu_next/cb1/cb1_hdr10_expert.c
+new file mode 100644
+index 0000000..562b085
+--- /dev/null
++++ b/video/out/gpu_next/cb1/cb1_hdr10_expert.c
+@@ -0,0 +1,288 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Public player-led policy, not the proprietary Dolby content mapper. */
++#include "cb1_hdr10_expert.h"
++#include <libplacebo/shaders/custom.h>
++#include <libavutil/dovi_meta.h>
++#include <math.h>
++
++static double nits(unsigned code)
++{
++    double v=pow(code/4095.0,32.0/2523);
++    return 10000*pow(fmax(v-3424.0/4096,0)/(2413.0/128-(2392.0/128)*v),16384.0/2610);
++}
++
++struct pl_raw_primaries cb1_display_primaries(const struct dvbridge_policy *policy)
++{
++    if(policy->lldv_edid_version){
++        const double *xy=policy->lldv_primaries;
++        return (struct pl_raw_primaries){.red={xy[0],xy[1]},.green={xy[2],xy[3]},
++            .blue={xy[4],xy[5]},.white={.3127,.3290}};
++    }
++    return *pl_raw_primaries_get(policy->tv.gamut==DVBRIDGE_GAMUT_BT709?PL_COLOR_PRIM_BT_709:
++        policy->tv.gamut==DVBRIDGE_GAMUT_P3_D65?PL_COLOR_PRIM_DISPLAY_P3:PL_COLOR_PRIM_BT_2020);
++}
++
++float cb1_hdr10_expert_ceiling(const struct dvbridge_policy *policy)
++{
++    double v=pow(policy->tv.peak_nits/10000,2610.0/16384);
++    double ceiling=pow((3424.0/4096+(2413.0/128)*v)/(1+(2392.0/128)*v),2523.0/32);
++    if(policy->expert_output_bits){
++        unsigned span=policy->expert_output_limited ? 219u<<(policy->expert_output_bits-8) :
++            (1u<<policy->expert_output_bits)-1;
++        ceiling=floor(span*ceiling)/span;
++    }
++    float result=ceiling;
++    return result>ceiling?nextafterf(result,0):result;
++}
++
++static void player_led_trims(struct dvbridge_creative_plan *p,
++                             struct dvbridge_cm4_coefficients *cm4)
++{
++    *cm4=(struct dvbridge_cm4_coefficients){0};
++    if(!dvbridge_creative_cm4_coefficients(cm4,p))return;
++    p->status=DVBRIDGE_CREATIVE_READY;
++    p->backend=DVBRIDGE_CREATIVE_CM4;
++    p->reason=cm4->detail_mix ? DVBRIDGE_CREATIVE_SPATIAL_UNQUALIFIED : DVBRIDGE_CREATIVE_OK;
++    p->applied_levels=(p->applied_levels&~(1u<<2))|(1u<<8);
++    p->l2_coverage.applied=0;
++    p->l2_coverage.preserved=p->l2_coverage.present;
++    /* Pointwise HDR controls: slope through saturation, mid contrast and clip. */
++    p->l8_coverage.applied=p->l8_coverage.present&0xdfu;
++    p->l8_coverage.preserved=p->l8_coverage.present&~p->l8_coverage.applied;
++    for(unsigned i=0;i<5;i++)p->codes[i]=2048;
++}
++
++static bool prepare(struct cb1_hdr10_expert_plan *out,struct dvbridge_cm4_coefficients *cm4,
++    const struct dvbridge_policy *policy,const void *metadata,size_t bytes,bool paired)
++{
++    if(!out || !policy || policy->mode!=DVBRIDGE_MODE_HDR10_EXPERT ||
++       dvbridge_policy_validate(policy)!=DVBRIDGE_POLICY_VALID)return false;
++    struct cb1_hdr10_expert_plan p={0};
++    enum dvbridge_creative_status status=dvbridge_creative_resolve(&p.creative,metadata,bytes,policy);
++    if(status==DVBRIDGE_CREATIVE_INVALID || status==DVBRIDGE_CREATIVE_UNSUPPORTED ||
++       !dvbridge_map_color(&p.source,metadata,bytes,paired))return false;
++    const AVDOVIColorMetadata *color=av_dovi_get_color(metadata);
++    const AVDOVIMetadata *m=metadata;
++    const AVDOVIDmData *l6=NULL;
++    for(int i=0;i<m->num_ext_blocks;i++){
++        const AVDOVIDmData *block=av_dovi_get_ext(m,i);
++        if(block->level!=6)continue;
++        if(l6 || !block->l6.max_luminance || block->l6.max_luminance>10000 ||
++           block->l6.min_luminance/10000.0>=block->l6.max_luminance)return false;
++        l6=block;
++    }
++    p.has_l8 = av_dovi_find_level(metadata, 8) != NULL;
++    const AVDOVIDmData *l1=av_dovi_find_level(metadata,1);
++    bool analysis=l1 && l1->l1.min_pq<=l1->l1.avg_pq &&
++        l1->l1.avg_pq<=l1->l1.max_pq && l1->l1.max_pq<=4095;
++    if(cm4 && p.creative.analysis_valid)analysis=true;
++    else{
++        p.creative.analysis[0]=analysis?l1->l1.min_pq:0;
++        p.creative.analysis[1]=analysis?l1->l1.max_pq:0;
++        p.creative.analysis[2]=analysis?l1->l1.avg_pq:0;
++        p.creative.analysis_valid=analysis;
++        if(!cm4)p.creative.l3_present=false;
++    }
++    unsigned maximum=analysis?p.creative.analysis[1]:color->source_max_pq;
++    p.creative.l1_present=analysis;
++    p.creative.applied_levels&=~((1u<<1)|(1u<<3)|(1u<<8));
++    if(analysis){
++        p.creative.applied_levels|=1u<<1;
++        if(p.creative.l3_present &&
++           (p.creative.analysis[1]!=l1->l1.max_pq || p.creative.analysis[2]!=l1->l1.avg_pq))
++            p.creative.applied_levels|=1u<<3;
++    }
++    if(cm4)player_led_trims(&p.creative,cm4);
++    for(unsigned i=0;i<3;i++)p.tone_shape[i]=(p.creative.codes[i]-2048)/2048;
++    if(!analysis)p.creative.reason=l1?DVBRIDGE_CREATIVE_STATIC_UNUSABLE_L1:DVBRIDGE_CREATIVE_STATIC_MISSING_L1;
++    else if(p.creative.reason==DVBRIDGE_CREATIVE_STATIC_UNUSABLE_L1 ||
++            p.creative.reason==DVBRIDGE_CREATIVE_STATIC_MISSING_L1)
++        p.creative.reason=!p.creative.anchor_present?DVBRIDGE_CREATIVE_NO_ANCHOR:
++            p.creative.cm4?DVBRIDGE_CREATIVE_CM4_RENDER_PARTIAL:DVBRIDGE_CREATIVE_OK;
++    double peak=policy->tv.peak_nits,black=policy->expert_black_nits;
++    float target_pq=pl_hdr_rescale(PL_HDR_NITS,PL_HDR_PQ,peak);
++    float black_pq=black?pl_hdr_rescale(PL_HDR_NITS,PL_HDR_PQ,black):0;
++    p.tone=(struct pl_tone_map_params){
++        .function=nits(maximum)<=peak?&pl_tone_map_clip:&pl_tone_map_st2094_10,
++        .constants={PL_TONE_MAP_CONSTANTS},.input_scaling=PL_HDR_PQ,.output_scaling=PL_HDR_PQ,
++        /* Both families map the same display-adapted domain. This is not
++         * authored source minimum metadata. As compression vanishes, the
++         * rational therefore tends to the same max(L,B) as native clip. */
++        .input_min=black_pq,.input_max=fmaxf(maximum/4095.0f,target_pq),
++        .input_avg=analysis?p.creative.analysis[2]/4095.0f:0,
++        .output_min=black_pq,
++        .output_max=target_pq,.lut_size=nits(maximum)<=peak?4096:1024};
++    p.source.color.hdr.min_luma=PL_COLOR_HDR_BLACK;
++    p.source.color.hdr.max_luma=l6?l6->l6.max_luminance:nits(color->source_max_pq);
++    p.source.color.hdr.max_pq_y=p.source.color.hdr.avg_pq_y=0;
++    p.source.color.hdr.max_cll=p.source.color.hdr.max_fall=0;
++    p.source.color.hdr.prim=p.creative.mastering_primaries_present?p.creative.mastering_primaries:
++        *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
++    enum pl_color_primaries prim=policy->tv.gamut==DVBRIDGE_GAMUT_BT709?PL_COLOR_PRIM_BT_709:
++        policy->tv.gamut==DVBRIDGE_GAMUT_P3_D65?PL_COLOR_PRIM_DISPLAY_P3:PL_COLOR_PRIM_BT_2020;
++    p.target=(struct pl_color_space){.primaries=prim,.transfer=PL_COLOR_TRC_LINEAR,
++        .hdr={.min_luma=PL_COLOR_HDR_BLACK,.max_luma=peak,.prim=cb1_display_primaries(policy)}};
++    /* Descriptor of the virtual rendering reference, not measured MaxCLL/FALL. */
++    p.signal=(struct dvbridge_hdr10_metadata){.max_luminance=(unsigned)ceil(peak),
++        .min_luminance=(unsigned)llround(black*10000)};
++    *out=p;out->source.repr.dovi=&out->source.dovi;
++    return true;
++}
++
++bool cb1_hdr10_expert_prepare(struct cb1_hdr10_expert_plan *out,
++    const struct dvbridge_policy *policy,const void *metadata,size_t bytes,bool paired)
++{
++    struct dvbridge_cm4_coefficients cm4 = {0};
++    if (!prepare(out, &cm4, policy, metadata, bytes, paired))
++        return false;
++    out->cm4 = cm4;
++    return true;
++}
++
++bool cb1_player_led_prepare(struct cb1_hdr10_expert_plan *out,
++    struct dvbridge_cm4_coefficients *cm4,const struct dvbridge_policy *policy,
++    const void *metadata,size_t bytes,bool paired)
++{
++    if(!cm4 || !policy)return false;
++    if(policy->mode!=DVBRIDGE_MODE_PLAYER_LED)
++        return prepare(out,cm4,policy,metadata,bytes,paired);
++    struct dvbridge_policy mapping=*policy;
++    mapping.mode=DVBRIDGE_MODE_HDR10_EXPERT;
++    return prepare(out,cm4,&mapping,metadata,bytes,paired);
++}
++
++bool cb1_hdr10_expert_trim(pl_shader shader,const struct dvbridge_creative_plan *plan,
++                          enum pl_color_primaries primaries)
++{
++    if(!shader || !plan || plan->policy.mode!=DVBRIDGE_MODE_HDR10_EXPERT ||
++       dvbridge_policy_validate(&plan->policy)!=DVBRIDGE_POLICY_VALID)return false;
++    float chroma[2]={plan->codes[3]/4096-.5,plan->codes[4]/4096-.5};
++    const struct pl_raw_primaries display=plan->policy.lldv_edid_version ?
++        cb1_display_primaries(&plan->policy) : *pl_raw_primaries_get(primaries);
++    pl_matrix3x3 xyz=pl_get_rgb2xyz_matrix(&display);
++    float luma[3]={xyz.m[1][0],xyz.m[1][1],xyz.m[1][2]};
++    float cap=plan->policy.tv.peak_nits/203;
++    if((double)cap*203>plan->policy.tv.peak_nits)cap=nextafterf(cap,0);
++    struct pl_shader_var vars[]={
++        {.var=pl_var_vec2("expert_chroma"),.data=chroma,.dynamic=true},
++        {.var=pl_var_vec3("expert_luma"),.data=luma,.dynamic=true},
++        {.var=pl_var_float("expert_cap"),.data=&cap,.dynamic=true}};
++    const bool chroma_active=plan->codes[4]!=2048;
++    struct pl_custom_shader trim={.input=PL_SHADER_SIG_COLOR,.output=PL_SHADER_SIG_COLOR,
++        .variables=vars,.num_variables=3,.description="Expert target-gamut chroma and output volume",
++        .prelude=chroma_active?"#define EXPERT_CHROMA\n":"",
++        .body=
++          "#ifdef EXPERT_CHROMA\n"
++          "color.rgb=clamp(color.rgb,0.0,expert_cap);\n"
++          "vec3 rgb=color.rgb;float Y=dot(rgb,expert_luma);\n"
++          "if(Y>0.0){for(int c=0;c<3;c++){if(rgb[c]>0.0)"
++          "color.rgb[c]*=pow((1.0+expert_chroma.x)*rgb[c]/Y,expert_chroma.y);}}\n"
++          "#endif\n"
++          "color.rgb=clamp(color.rgb,0.0,expert_cap);\n"};
++    return pl_shader_custom(shader,&trim);
++}
++
++static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *c)
++{
++    if(!sh || !c || !isfinite(c->peak_nits) || c->peak_nits<=0 || c->peak_nits>10000 ||
++       !(c->chroma_base>0) || !(c->saturation_gain>0) || !(c->mid_exponent>0))return false;
++    float sop[4]={c->sop[0],c->sop[1],c->sop[2],c->peak_nits};
++    float shape[4]={c->mid_exponent,c->clip_strength,log2(c->chroma_base),log2(c->saturation_gain)};
++    int secondary_active=0;
++    float luma[3],forward[9],inverse[9],residual[9],centres[6],gains[6],turns[6];
++    float flags[4]={c->sop[0]!=1 || c->sop[1]!=0 || c->sop[2]!=1,
++        c->mid_exponent!=1,c->clip_strength!=0,c->chroma_base!=1 || c->saturation_gain!=1};
++    for(int i=0;i<3;i++){
++        luma[i]=c->luma[i];
++        for(int j=0;j<3;j++){
++            forward[j*3+i]=c->rgb_to_lms[i*3+j];inverse[j*3+i]=c->lms_to_rgb[i*3+j];
++            double v=0;for(int k=0;k<3;k++)v+=c->lms_to_rgb[i*3+k]*c->rgb_to_lms[k*3+j];
++            residual[j*3+i]=v-(i==j);
++        }
++    }
++    for(int i=0;i<6;i++){
++        if(!(c->secondary_gain[i]>0))return false;
++        centres[i]=c->hue_centres[i];gains[i]=log(c->secondary_gain[i]);turns[i]=c->secondary_rotation[i];
++        secondary_active|=c->secondary_gain[i]!=1 || turns[i]!=0;
++        flags[3]=flags[3] || secondary_active;
++    }
++    const float *fields[]={sop,shape,luma,forward,inverse,residual,centres,gains,turns};
++    const unsigned counts[]={4,4,3,9,9,9,6,6,6};
++    for(unsigned i=0;i<9;i++)for(unsigned j=0;j<counts[i];j++)if(!isfinite(fields[i][j]))return false;
++    if(!flags[0] && !flags[1] && !flags[2] && !flags[3])return true;
++    struct pl_shader_var vars[]={
++        {.var=pl_var_vec4("cm4_sop"),.data=sop,.dynamic=true},
++        {.var=pl_var_vec4("cm4_shape"),.data=shape,.dynamic=true},
++        {.var=pl_var_vec4("cm4_flags"),.data=flags,.dynamic=true},
++        {.var=pl_var_vec3("cm4_luma"),.data=luma,.dynamic=true},
++        {.var=pl_var_mat3("cm4_rgb_lms"),.data=forward,.dynamic=true},
++        {.var=pl_var_mat3("cm4_lms_rgb"),.data=inverse,.dynamic=true},
++        {.var=pl_var_mat3("cm4_basis_residual"),.data=residual,.dynamic=true},
++        {.var=pl_var_vec3("cm4_centres_a"),.data=centres,.dynamic=true},
++        {.var=pl_var_vec3("cm4_centres_b"),.data=centres+3,.dynamic=true},
++        {.var=pl_var_vec3("cm4_gains_a"),.data=gains,.dynamic=true},
++        {.var=pl_var_vec3("cm4_gains_b"),.data=gains+3,.dynamic=true},
++        {.var=pl_var_vec3("cm4_turns_a"),.data=turns,.dynamic=true},
++        {.var=pl_var_vec3("cm4_turns_b"),.data=turns+3,.dynamic=true},
++        {.var=pl_var_int("cm4_secondary_active"),.data=&secondary_active,.dynamic=true}};
++    const struct pl_custom_shader trim={.input=PL_SHADER_SIG_COLOR,.output=PL_SHADER_SIG_COLOR,
++        .variables=vars,.num_variables=14,.description="Independent CB1 CM4 linear-nits controls",
++        /* Relative ST.2084 evaluation retains small chromatic differences. */
++        .header="#if __VERSION__ >= 400 || (defined(GL_ES) && __VERSION__ >= 320)\n#define CB1_CM4_FMA fma\n#else\n#define CB1_CM4_FMA(a,b,c) ((a)*(b)+(c))\n#endif\n"
++            "vec3 cb1_cm4_log1p(vec3 x){vec3 v=x*(vec3(1.0)-x*(vec3(0.5)-x*(vec3(1.0/3.0)-x*(vec3(0.25)-x*(vec3(0.2)-x*(vec3(1.0/6.0)-x*(vec3(1.0/7.0)-x/8.0)))))));"
++            "if(all(lessThanEqual(abs(x),vec3(0.125))))return v;"
++            "return mix(v,log(max(vec3(1.0)+x,vec3(1e-30))),greaterThan(abs(x),vec3(0.125)));}\n"
++            "vec3 cb1_cm4_expm1(vec3 x){vec3 v=x*(vec3(1.0)+x*(vec3(0.5)+x*(vec3(1.0/6.0)+x*(vec3(1.0/24.0)+x*(vec3(1.0/120.0)+x*(vec3(1.0/720.0)+x*(vec3(1.0/5040.0)+x/40320.0)))))));"
++            "if(all(lessThanEqual(abs(x),vec3(0.25))))return v;"
++            "return mix(v,exp(x)-vec3(1.0),greaterThan(abs(x),vec3(0.25)));}\n"
++            "vec3 cb1_cm4_pq_u(vec3 n){vec3 v=pow(max(n,0.0)/10000.0,vec3(2610.0/16384.0));"
++            "return (21.0/128.0)*(vec3(1.0)-v)/CB1_CM4_FMA(vec3(2392.0/128.0),v,vec3(1.0));}\n"
++            "vec3 cb1_cm4_pq(vec3 n){vec3 u=cb1_cm4_pq_u(n);return exp((2523.0/32.0)*cb1_cm4_log1p(-u));}\n"
++            "vec3 cb1_cm4_ipt(vec3 rgb,out vec3 lms,out vec3 q,out vec3 u){lms=CB1_CM4_FMA(cm4_rgb_lms[2],vec3(rgb.b),CB1_CM4_FMA(cm4_rgb_lms[1],vec3(rgb.g),cm4_rgb_lms[0]*rgb.r));u=cb1_cm4_pq_u(lms);"
++            "float g=exp((2523.0/32.0)*cb1_cm4_log1p(vec3(-u.g)).x);"
++            "vec3 delta=g*cb1_cm4_expm1((2523.0/32.0)*cb1_cm4_log1p((vec3(u.g)-u)/(1.0-u.g)));"
++            "q=vec3(g)+delta;return vec3(g+0.4*delta.r+0.2*delta.b,4.455*delta.r+0.396*delta.b,0.8056*delta.r-1.1628*delta.b);}\n"
++            /* Apply the colour delta around the input, not a large neutral RGB sum. */
++            "vec3 cb1_cm4_rgb(vec3 rgb,vec2 change,vec3 n,vec3 q,vec3 w){"
++            "vec3 d=vec3(dot(change,vec2(0.0975689,0.205226)),dot(change,vec2(-0.113876,0.133217)),dot(change,vec2(0.0326151,-0.676887)));"
++            "d+=vec3(dot(q,vec3(-4.849e-7,-6.7e-9,4.916e-7)),dot(q,vec3(2.0352e-6,-2.4116e-6,3.764e-7)),dot(q,vec3(1.033e-7,1.135e-7,-2.168e-7)));"
++            "d=clamp(d,vec3(1e-30)-q,vec3(1.0)-q);"
++            "vec3 dw=-(vec3(1.0)-w)*cb1_cm4_expm1((32.0/2523.0)*cb1_cm4_log1p(d/q));"
++            "float a=21.0/128.0,b=2392.0/128.0;"
++            "vec3 delta=n*cb1_cm4_expm1((16384.0/2610.0)*(cb1_cm4_log1p(-dw/max(vec3(a)-w,vec3(1e-30)))-cb1_cm4_log1p(b*dw/(vec3(a)+b*w))));"
++            "return CB1_CM4_FMA(cm4_lms_rgb[2],vec3(delta.b),CB1_CM4_FMA(cm4_lms_rgb[1],vec3(delta.g),CB1_CM4_FMA(cm4_lms_rgb[0],vec3(delta.r),rgb+cm4_basis_residual*rgb)));}\n",
++        .body="{vec3 rgb=color.rgb*203.0;float peak=cm4_sop.w;\n"
++            "if(cm4_flags.x!=0.0){vec3 x=clamp(rgb/peak*cm4_sop.x+cm4_sop.y,0.0,1.0);"
++            "if(cm4_sop.z!=1.0)x=pow(x,vec3(cm4_sop.z));rgb=peak*x;}\n"
++            "if(cm4_flags.y!=0.0 || cm4_flags.z!=0.0){\n"
++            "bool gray=rgb.r==rgb.g && rgb.g==rgb.b;\n"
++            "if(cm4_flags.y!=0.0){float Y=gray?rgb.r:dot(rgb,cm4_luma);"
++            "if(Y>0.0){float x=clamp(Y/peak,0.0,1.0);"
++            "float a=pow(x,cm4_shape.x),b=pow(1.0-x,cm4_shape.x),v=peak*a/(a+b);rgb=gray?vec3(v):rgb*(v/Y);}}\n"
++            "if(cm4_flags.z!=0.0){float Y=gray?rgb.r:dot(rgb,cm4_luma);"
++            "if(Y>0.0){float x=clamp(Y/peak,0.0,1.0),t=clamp((x-0.5)/0.5,0.0,1.0);"
++            "float v=peak*clamp(x+cm4_shape.y*x*t*t*(3.0-2.0*t),0.0,1.0);rgb=gray?vec3(v):rgb*(v/Y);}}}\n"
++            "if(cm4_flags.w!=0.0 && max(rgb.r,max(rgb.g,rgb.b))-min(rgb.r,min(rgb.g,rgb.b))>1e-12){\n"
++            "vec3 lms,q,u;vec3 ipt=cb1_cm4_ipt(rgb,lms,q,u);vec2 authored=ipt.yz;\n"
++            "if(length(ipt.yz)>=1e-7){float z=clamp(ipt.x/cb1_cm4_pq(vec3(peak)).x,0.0,1.0);"
++            "float primary_log=log(2.0)*(cm4_shape.w+cm4_shape.z*(2.0*z-1.0));float g=0.0,turn=0.0;"
++            "if(cm4_secondary_active!=0){float h=atan(ipt.z,ipt.y);\n"
++            "float centres[6]=float[6](cm4_centres_a.x,cm4_centres_a.y,cm4_centres_a.z,cm4_centres_b.x,cm4_centres_b.y,cm4_centres_b.z);\n"
++            "float gains[6]=float[6](cm4_gains_a.x,cm4_gains_a.y,cm4_gains_a.z,cm4_gains_b.x,cm4_gains_b.y,cm4_gains_b.z);\n"
++            "float turns[6]=float[6](cm4_turns_a.x,cm4_turns_a.y,cm4_turns_a.z,cm4_turns_b.x,cm4_turns_b.y,cm4_turns_b.z);\n"
++            "float sum=0.0;for(int i=0;i<6;i++){float w=exp(4.0*(cos(h-centres[i])-1.0));sum+=w;g+=w*gains[i];turn+=w*turns[i];}g/=sum;turn/=sum;}\n"
++            /* Evaluate the adjustment directly; subtracting rotated IPT loses dark-channel precision. */
++            "float gm=cb1_cm4_expm1(vec3(primary_log+g)).x,scale=gm+1.0;"
++            "float sn=scale*sin(turn),half_sin=sin(turn*0.5),cc=CB1_CM4_FMA(scale,-2.0*half_sin*half_sin,gm);"
++            "vec2 change=vec2(CB1_CM4_FMA(cc,authored.x,-sn*authored.y),CB1_CM4_FMA(cc,authored.y,sn*authored.x));\n"
++            "rgb=cb1_cm4_rgb(rgb,change,lms,q,u);}}color.rgb=rgb/203.0;}\n"};
++    return pl_shader_custom(sh,&trim);
++}
++
++bool cb1_hdr10_apply_trim(pl_shader sh, const struct cb1_hdr10_expert_plan *plan,
++                          enum pl_color_primaries primaries)
++{
++    if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4 && !cb1_cm4_shader(sh, &plan->cm4))
++        return false;
++    return cb1_hdr10_expert_trim(sh, &plan->creative, primaries);
++}
+diff --git a/video/out/gpu_next/cb1/cb1_hdr10_expert.h b/video/out/gpu_next/cb1/cb1_hdr10_expert.h
+new file mode 100644
+index 0000000..26d2806
+--- /dev/null
++++ b/video/out/gpu_next/cb1/cb1_hdr10_expert.h
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef CB1_HDR10_EXPERT_H
++#define CB1_HDR10_EXPERT_H
++#include "dvbridge_creative.h"
++#include "dvbridge_placebo.h"
++#include <libplacebo/tone_mapping.h>
++#include <libplacebo/shaders/colorspace.h>
++
++/* Frame-owned value plan. Source DOVI points into this owner, never a caller's
++ * temporary metadata. Scalar scene data is not relabelled as CIE-Y metadata. */
++struct cb1_hdr10_expert_plan {
++    struct dvbridge_color source;
++    struct pl_color_space target;
++    struct dvbridge_hdr10_metadata signal;
++    struct dvbridge_creative_plan creative;
++    struct pl_tone_map_params tone;
++    float tone_shape[3];
++    bool has_l8;
++    struct dvbridge_cm4_coefficients cm4;
++};
++bool cb1_hdr10_expert_prepare(struct cb1_hdr10_expert_plan *out,
++    const struct dvbridge_policy *policy,const void *metadata,size_t bytes,bool paired);
++/* Offline display target uses the Expert policy's luminance and gamut fields. */
++bool cb1_player_led_prepare(struct cb1_hdr10_expert_plan *out,
++    struct dvbridge_cm4_coefficients *cm4,const struct dvbridge_policy *policy,
++    const void *metadata,size_t bytes,bool paired);
++/* Finite validated Expert policy only. Native output/range is not a user trim. */
++float cb1_hdr10_expert_ceiling(const struct dvbridge_policy *policy);
++struct pl_raw_primaries cb1_display_primaries(const struct dvbridge_policy *policy);
++/* Linear target RGB chroma only; luminance trims execute in the tone LUT. */
++bool cb1_hdr10_expert_trim(pl_shader shader,const struct dvbridge_creative_plan *plan,
++                          enum pl_color_primaries primaries);
++bool cb1_hdr10_apply_trim(pl_shader sh, const struct cb1_hdr10_expert_plan *plan,
++                          enum pl_color_primaries primaries);
++#endif
+diff --git a/video/out/gpu_next/cb1/cb1_master_ipt.h b/video/out/gpu_next/cb1/cb1_master_ipt.h
+new file mode 100644
+index 0000000..b796fbc
+--- /dev/null
++++ b/video/out/gpu_next/cb1/cb1_master_ipt.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef CB1_MASTER_IPT_H
++#define CB1_MASTER_IPT_H
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <libplacebo/gpu.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define CB1_MASTER_IPT_API 2
++/* Quantized IPT-PQc2 TV-led decode convention, shared with the serializer. */
++extern const int16_t cb1_ipt_output_ycc[9], cb1_ipt_output_lms[9];
++struct cb1_master_ipt {
++    double decode[9], linear[9], encode[9], offset[3]; /* row-major */
++};
++bool cb1_master_ipt_prepare(struct cb1_master_ipt *out,const void *metadata,size_t bytes);
++/* Input reconstructed codes / 4096. Output I, P+0.5, T+0.5, before clipping. */
++void cb1_master_ipt_convert(const struct cb1_master_ipt *,const double in[3],double out[3]);
++/* FP32 tables generated in double; explicit interpolation avoids sampler precision. */
++bool cb1_master_ipt_tables(pl_gpu gpu,pl_tex tables[2],bool compact);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/video/out/gpu_next/cb1/cb1_trim_math.h b/video/out/gpu_next/cb1/cb1_trim_math.h
+new file mode 100644
+index 0000000..8b8e2e1
+--- /dev/null
++++ b/video/out/gpu_next/cb1/cb1_trim_math.h
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Scalar numerical contract: docs/ALGORITHMS.md, CM2.9.
++ * Input control words and PQ anchor positions are not luminance samples.
++ */
++#ifndef CB1_TRIM_MATH_H
++#define CB1_TRIM_MATH_H
++#include <math.h>
++#include <stdbool.h>
++#include <stddef.h>
++
++static inline void cb1_trim_decode(double decoded[5],const double words[5])
++{
++    const double bias[5]={.5,-.5,.5,-.5,-.5};
++    for(unsigned i=0;i<5;i++)decoded[i]=words[i]/4096+bias[i];
++}
++
++static inline double cb1_trim_weight(double position,double low,double high)
++{
++    if(high<=low)return position>low?1:0;
++    return fmax(0,fmin(1,(position-low)/(high-low)));
++}
++
++static inline void cb1_trim_blend(double *out,const double *low,const double *high,
++                                  size_t count,double weight)
++{
++    for(size_t i=0;i<count;i++)out[i]=low[i]+weight*(high[i]-low[i]);
++}
++
++static inline bool cb1_trim_rgb(double out[3],const double input[3],double peak,
++                                const double words[5])
++{
++    double coefficients[5],signal[3],luma=0;
++    const double weights[3]={.22897,.69174,.07929};
++    cb1_trim_decode(coefficients,words);
++    for(unsigned i=0;i<3;i++){
++        if(!isfinite(input[i]))return false;
++        double level=input[i]/peak*coefficients[0]+coefficients[1];
++        signal[i]=peak*pow(fmax(0,fmin(1,level)),coefficients[2]);
++        luma+=weights[i]*signal[i];
++    }
++    for(unsigned i=0;i<3;i++){
++        out[i]=signal[i];
++        if(coefficients[4]!=0 && luma>0 && signal[i]>0)
++            out[i]*=pow((1+coefficients[3])*signal[i]/luma,coefficients[4]);
++    }
++    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
++}
++#endif
+diff --git a/video/out/gpu_next/cb1/dvbridge_creative.c b/video/out/gpu_next/cb1/dvbridge_creative.c
+new file mode 100644
+index 0000000..4cc2fdb
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_creative.c
+@@ -0,0 +1,961 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Original CM4/resolver/fitter and replacement scalar trim kernels.
++ * Historical adaptations and replacement scope: docs/GPL2-MIGRATION.md. */
++#include "dvbridge_creative.h"
++#include "cb1_hdr10_expert.h"
++#include "cb1_dv_enhanced.h"
++#include "dvbridge_metadata.h"
++#include "cb1_trim_math.h"
++#include <libavutil/mem.h>
++#include <stdlib.h>
++#include <time.h>
++
++static uint64_t source_hash(const void *data,size_t bytes)
++{
++    const uint8_t *p=data;uint64_t h=UINT64_C(14695981039346656037);
++    for(size_t i=0;i<bytes;i++){h^=p[i];h*=UINT64_C(1099511628211);}return h;
++}
++static double pq(double nits)
++{
++    double v=pow(nits/10000.0,2610.0/16384.0);
++    return 4095*pow((3424.0/4096.0+2413.0/128.0*v)/(1+2392.0/128.0*v),2523.0/32.0);
++}
++static void controls(double out[5],const AVDOVIDmData *e)
++{
++    out[0]=e->l2.trim_slope;out[1]=e->l2.trim_offset;out[2]=e->l2.trim_power;
++    out[3]=e->l2.trim_chroma_weight;out[4]=e->l2.trim_saturation_gain;
++}
++static void l2_detail_resolve(struct dvbridge_creative_plan *p,
++    const AVDOVIDmData *lower,const AVDOVIDmData *upper)
++{
++    if(!lower && !upper)return;
++    struct dvbridge_l2_detail *d=&p->l2_detail;
++    const AVDOVIDmData *a=lower?lower:upper,*b=upper?upper:a;
++    *d=(struct dvbridge_l2_detail){.level=2,.num_anchors=1,
++        .codes={a->l2.ms_weight},.target_pq={a->l2.target_max_pq}};
++    bool bracketed=lower && upper;
++    if(bracketed && a!=b){
++        d->upper_weight=cb1_trim_weight(p->target_pq,a->l2.target_max_pq,b->l2.target_max_pq);
++        d->num_anchors=2;d->codes[1]=b->l2.ms_weight;d->target_pq[1]=b->l2.target_max_pq;
++    }
++    if(d->codes[0]==-1 && (d->num_anchors==1 || d->codes[1]==-1))
++        d->state=DVBRIDGE_DETAIL_SENTINEL;
++    else if(!bracketed || d->codes[0]==-1 || (d->num_anchors==2 && d->codes[1]==-1))
++        d->state=DVBRIDGE_DETAIL_UNRESOLVED;
++    else{
++        d->state=DVBRIDGE_DETAIL_NUMERIC;d->code=d->codes[0];
++        if(d->num_anchors==2)d->code+=d->upper_weight*(d->codes[1]-d->codes[0]);
++    }
++}
++static unsigned wire_word(const uint8_t *wire)
++{
++    return (unsigned)wire[0]<<8 | wire[1];
++}
++
++static bool cm4_controls(const AVDOVIDmData *e,struct dvbridge_cm4_controls *out)
++{
++    uint8_t wire[32];
++    if(dvbridge_cm4_wire(8,e->dvbridge_original_bytes,e->dvbridge_original_length,wire)<0 ||
++       e->l8.target_display_index!=wire[0])return false;
++    const unsigned parsed[]={e->l8.trim_slope,e->l8.trim_offset,e->l8.trim_power,
++        e->l8.trim_chroma_weight,e->l8.trim_saturation_gain,e->l8.ms_weight};
++    *out=(struct dvbridge_cm4_controls){.present_fields=DVBRIDGE_CM4_PRIMARY};
++    for(int i=0;i<6;i++){
++        out->primary[i]=wire_word(wire+1+i*2);
++        if(parsed[i]!=out->primary[i])return false;
++    }
++    unsigned length=e->dvbridge_original_length;
++    if(length>=12){
++        out->present_fields|=DVBRIDGE_CM4_MID_CONTRAST;
++        out->mid_contrast=wire_word(wire+13);
++        if(e->l8.target_mid_contrast!=out->mid_contrast)return false;
++    }
++    if(length>=13){
++        out->present_fields|=DVBRIDGE_CM4_CLIP_TRIM;
++        out->clip_trim=wire_word(wire+15);
++        if(e->l8.clip_trim!=out->clip_trim)return false;
++    }
++    if(length>=19){
++        out->present_fields|=DVBRIDGE_CM4_SATURATION;
++        memcpy(out->saturation,wire+17,6);
++        if(memcmp(out->saturation,e->l8.saturation_vector_field,6))return false;
++    }
++    if(length>=25){
++        out->present_fields|=DVBRIDGE_CM4_HUE;
++        memcpy(out->hue,wire+23,6);
++        if(memcmp(out->hue,e->l8.hue_vector_field,6))return false;
++    }
++    return true;
++}
++
++/* Public target IDs describe peak, gamut and EOTF, not a measured black level.
++ * Dolby professional-support target table, 2024-02-27; see CREATIVE-MAPPING.md. */
++static bool cm4_preset(unsigned index,struct dvbridge_cm4_target *out)
++{
++    static const struct {unsigned index,nits;enum pl_color_primaries prim;
++        enum pl_color_transfer trc;} targets[]={
++        {1,100,PL_COLOR_PRIM_BT_709,PL_COLOR_TRC_BT_1886},
++        {16,48,PL_COLOR_PRIM_DISPLAY_P3,PL_COLOR_TRC_GAMMA26},
++        {18,48,PL_COLOR_PRIM_DCI_P3,PL_COLOR_TRC_GAMMA26},
++        {21,48,PL_COLOR_PRIM_DISPLAY_P3,PL_COLOR_TRC_GAMMA26},
++        {27,600,PL_COLOR_PRIM_DISPLAY_P3,PL_COLOR_TRC_PQ},
++        {28,600,PL_COLOR_PRIM_BT_2020,PL_COLOR_TRC_PQ},
++        {37,2000,PL_COLOR_PRIM_DISPLAY_P3,PL_COLOR_TRC_PQ},
++        {38,2000,PL_COLOR_PRIM_BT_2020,PL_COLOR_TRC_PQ},
++        {42,108,PL_COLOR_PRIM_DISPLAY_P3,PL_COLOR_TRC_PQ},
++        {48,1000,PL_COLOR_PRIM_DISPLAY_P3,PL_COLOR_TRC_PQ},
++        {49,1000,PL_COLOR_PRIM_BT_2020,PL_COLOR_TRC_PQ}
++    };
++    for(size_t i=0;i<sizeof(targets)/sizeof(targets[0]);i++)if(index==targets[i].index){
++        *out=(struct dvbridge_cm4_target){.display_index=index,
++            .max_pq=(uint16_t)floor(pq(targets[i].nits)+.5),
++            .primaries=*pl_raw_primaries_get(targets[i].prim),
++            .transfer=targets[i].trc,.origin=DVBRIDGE_CM4_PRESET};
++        if(index==16)out->primaries.white=pl_raw_primaries_get(PL_COLOR_PRIM_ACES_AP0)->white;
++        return true;
++    }
++    return false;
++}
++
++/* -1 malformed, 0 unknown primary index, 1 target bounds/gamut resolved. */
++static int cm4_custom_target(const AVDOVIDmData *e,struct dvbridge_cm4_target *out)
++{
++    uint8_t wire[32];struct dvbridge_cm4_target preset;
++    if(dvbridge_cm4_wire(10,e->dvbridge_original_bytes,e->dvbridge_original_length,wire)<0)
++        return -1;
++    unsigned index=wire[0],maximum=wire_word(wire+1),minimum=wire_word(wire+3),primary=wire[5];
++    if(index!=e->l10.target_display_index || maximum!=e->l10.target_max_pq ||
++       minimum!=e->l10.target_min_pq || primary!=e->l10.target_primary_index ||
++       maximum<=minimum || cm4_preset(index,&preset))return -1;
++    *out=(struct dvbridge_cm4_target){.display_index=index,.min_pq=minimum,.max_pq=maximum,
++        .transfer=PL_COLOR_TRC_UNKNOWN,.origin=DVBRIDGE_CM4_CUSTOM,.min_pq_present=true};
++    if(primary<3){
++        static const enum pl_color_primaries prim[]={PL_COLOR_PRIM_DISPLAY_P3,
++            PL_COLOR_PRIM_BT_709,PL_COLOR_PRIM_BT_2020};
++        out->primaries=*pl_raw_primaries_get(prim[primary]);
++    }else if(primary==255){
++        const AVColorPrimariesDesc *parsed=&e->l10.target_display_primaries;
++        const AVCIExy *xy[]={&parsed->prim.r,&parsed->prim.g,&parsed->prim.b,&parsed->wp};
++        struct pl_cie_xy *dest[]={&out->primaries.red,&out->primaries.green,
++            &out->primaries.blue,&out->primaries.white};
++        for(int i=0;i<4;i++){
++            unsigned ux=wire_word(wire+6+i*4),uy=wire_word(wire+8+i*4);
++            int x=ux>=32768?(int)ux-65536:(int)ux,y=uy>=32768?(int)uy-65536:(int)uy;
++            if(xy[i]->x.den<=0 || xy[i]->y.den<=0 ||
++               (int64_t)xy[i]->x.num*32767!=(int64_t)x*xy[i]->x.den ||
++               (int64_t)xy[i]->y.num*32767!=(int64_t)y*xy[i]->y.den)return -1;
++            dest[i]->x=x/32767.0;dest[i]->y=y/32767.0;
++        }
++        if(!pl_primaries_valid(&out->primaries))return -1;
++    }else return 0;
++    return 1;
++}
++
++static bool cm4_same_gamut(const struct pl_raw_primaries *a,const struct pl_raw_primaries *b)
++{
++    const struct pl_cie_xy *left[]={&a->red,&a->green,&a->blue,&a->white};
++    const struct pl_cie_xy *right[]={&b->red,&b->green,&b->blue,&b->white};
++    for(int i=0;i<4;i++)if(lround(left[i]->x*32767)!=lround(right[i]->x*32767) ||
++        lround(left[i]->y*32767)!=lround(right[i]->y*32767))return false;
++    return true;
++}
++
++static bool cm4_targets(const AVDOVIMetadata *m,struct dvbridge_creative_plan *p)
++{
++    bool seen8[256]={0},seen10[256]={0},unknown=false,has_controls=false;
++    bool lower_ambiguous=false,upper_ambiguous=false;
++    static const enum pl_color_primaries output_prim[]={
++        [DVBRIDGE_GAMUT_BT709]=PL_COLOR_PRIM_BT_709,
++        [DVBRIDGE_GAMUT_P3_D65]=PL_COLOR_PRIM_DISPLAY_P3,
++        [DVBRIDGE_GAMUT_BT2020]=PL_COLOR_PRIM_BT_2020};
++    p->cm4_output=(struct dvbridge_cm4_target){.max_pq=(uint16_t)floor(p->target_pq+.5),
++        .primaries=*pl_raw_primaries_get(output_prim[p->policy.tv.gamut]),
++        .transfer=PL_COLOR_TRC_PQ,.origin=DVBRIDGE_CM4_MANUAL};
++    const struct pl_raw_primaries display=p->policy.lldv_edid_version ?
++        cb1_display_primaries(&p->policy) : p->cm4_output.primaries;
++    int best_gamut=0;
++    for(int i=0;i<m->num_ext_blocks;i++){
++        const AVDOVIDmData *e=av_dovi_get_ext(m,i);
++        if(e->level!=10)continue;
++        struct dvbridge_cm4_target target;
++        if(cm4_custom_target(e,&target)<0 || seen10[e->l10.target_display_index])return false;
++        seen10[e->l10.target_display_index]=true;
++    }
++    for(int i=0;i<m->num_ext_blocks;i++){
++        const AVDOVIDmData *e=av_dovi_get_ext(m,i);
++        if(e->level!=8)continue;
++        struct dvbridge_cm4_anchor a={.present=true};has_controls=true;
++        if(!cm4_controls(e,&a.controls) || seen8[e->l8.target_display_index])return false;
++        seen8[e->l8.target_display_index]=true;
++        bool resolved=cm4_preset(e->l8.target_display_index,&a.target);
++        if(!resolved)for(int j=0;j<m->num_ext_blocks;j++){
++            const AVDOVIDmData *t=av_dovi_get_ext(m,j);
++            if(t->level==10 && t->l10.target_display_index==e->l8.target_display_index)
++                resolved=cm4_custom_target(t,&a.target)==1;
++        }
++        if(!resolved){unknown=true;continue;}
++        if(a.target.transfer!=PL_COLOR_TRC_UNKNOWN && a.target.transfer!=p->cm4_output.transfer)continue;
++        int gamut=cm4_same_gamut(&a.target.primaries,&display)?3:0;
++        if(!gamut && p->policy.lldv_edid_version){
++            if(cm4_same_gamut(&a.target.primaries,pl_raw_primaries_get(PL_COLOR_PRIM_DISPLAY_P3)))gamut=2;
++            else if(cm4_same_gamut(&a.target.primaries,pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020)))gamut=1;
++        }
++        if(!gamut || gamut<best_gamut)continue;
++        if(gamut>best_gamut){
++            best_gamut=gamut;
++            p->cm4_output.primaries=a.target.primaries;
++            p->cm4_lower=p->cm4_upper=(struct dvbridge_cm4_anchor){0};
++            upper_ambiguous=lower_ambiguous=false;
++        }
++        if(a.target.max_pq<=p->cm4_output.max_pq){
++            if(!p->cm4_lower.present || a.target.max_pq>p->cm4_lower.target.max_pq){
++                p->cm4_lower=a;lower_ambiguous=false;
++            }else if(a.target.max_pq==p->cm4_lower.target.max_pq)lower_ambiguous=true;
++        }
++        if(a.target.max_pq>=p->cm4_output.max_pq){
++            if(!p->cm4_upper.present || a.target.max_pq<p->cm4_upper.target.max_pq){
++                p->cm4_upper=a;upper_ambiguous=false;
++            }else if(a.target.max_pq==p->cm4_upper.target.max_pq)upper_ambiguous=true;
++        }
++    }
++    bool unknown_blocks_selection=unknown && (p->policy.mode!=DVBRIDGE_MODE_HDR10_EXPERT ||
++        (!p->cm4_lower.present && !p->cm4_upper.present));
++    p->cm4_targets=!has_controls?DVBRIDGE_CM4_NO_CONTROLS:unknown_blocks_selection?DVBRIDGE_CM4_UNKNOWN_TARGET:
++        lower_ambiguous || upper_ambiguous || (!p->cm4_lower.present && !p->cm4_upper.present)?
++        DVBRIDGE_CM4_INCOMPATIBLE_TARGETS:DVBRIDGE_CM4_TARGETS_RESOLVED;
++    if(p->cm4_targets!=DVBRIDGE_CM4_TARGETS_RESOLVED){
++        p->cm4_lower=p->cm4_upper=(struct dvbridge_cm4_anchor){0};
++    }else if(p->cm4_lower.present && p->cm4_upper.present &&
++             p->cm4_upper.target.max_pq>p->cm4_lower.target.max_pq){
++        p->cm4_weight=(double)(p->cm4_output.max_pq-p->cm4_lower.target.max_pq)/
++            (p->cm4_upper.target.max_pq-p->cm4_lower.target.max_pq);
++    }
++    return true;
++}
++
++static double bound(double v) {return fmax(0,fmin(1,v));}
++static void matrix_rgb(const double matrix[9],const double in[3],double out[3])
++{
++    double v[3];
++    for(int i=0;i<3;i++)v[i]=matrix[i*3]*in[0]+matrix[i*3+1]*in[1]+matrix[i*3+2]*in[2];
++    memcpy(out,v,sizeof(v));
++}
++static double cm4_eotf(double q)
++{
++    double v=pow(bound(q),32.0/2523);
++    return 10000*pow(fmax(v-3424.0/4096,0)/(2413.0/128-2392.0/128*v),16384.0/2610);
++}
++/* Public IPTPQc4 matrices from pinned libplacebo colorspace.c. */
++static const double cm4_ipt[9]={.4,.4,.2,4.455,-4.851,.396,.8056,.3572,-1.1628};
++static const double cm4_ipt_inverse[9]={1,.0975689,.205226,1,-.113876,.133217,1,.0326151,-.676887};
++static void cm4_to_ipt(const struct dvbridge_cm4_coefficients *c,const double rgb[3],double ipt[3])
++{
++    double lms[3];matrix_rgb(c->rgb_to_lms,rgb,lms);
++    for(int i=0;i<3;i++)lms[i]=pq(fmax(0,lms[i]))/4095;
++    matrix_rgb(cm4_ipt,lms,ipt);
++}
++static void cm4_from_ipt(const struct dvbridge_cm4_coefficients *c,const double ipt[3],double rgb[3])
++{
++    double lms[3];matrix_rgb(cm4_ipt_inverse,ipt,lms);
++    for(int i=0;i<3;i++)lms[i]=cm4_eotf(lms[i]);
++    matrix_rgb(c->lms_to_rgb,lms,rgb);
++}
++static bool cm4_decode(struct dvbridge_cm4_coefficients *c,const struct dvbridge_cm4_controls *raw)
++{
++    *c=(struct dvbridge_cm4_coefficients){.sop={1,0,1},.chroma_base=1,
++        .saturation_gain=1,.mid_exponent=1};
++    for(int i=0;i<6;i++)c->secondary_gain[i]=1;
++    if(raw->present_fields&~31u)return false;
++    if(raw->present_fields&DVBRIDGE_CM4_PRIMARY){
++        for(int i=0;i<6;i++)if(raw->primary[i]>4095)return false;
++        double words[5],decoded[5];for(unsigned i=0;i<5;i++)words[i]=raw->primary[i];
++        cb1_trim_decode(decoded,words);memcpy(c->sop,decoded,sizeof(c->sop));
++        c->chroma_base=exp2(((double)raw->primary[3]-2048)/4096);
++        c->saturation_gain=exp2(((double)raw->primary[4]-2048)/4096);
++        c->detail_mix=.30*((double)raw->primary[5]-2048)/2048;c->present=63;
++    }
++    if(raw->present_fields&DVBRIDGE_CM4_MID_CONTRAST){
++        if(raw->mid_contrast>4095)return false;
++        c->mid_exponent=exp2(((double)raw->mid_contrast-2048)/2048);c->present|=1u<<6;
++    }
++    if(raw->present_fields&DVBRIDGE_CM4_CLIP_TRIM){
++        if(raw->clip_trim>4095)return false;
++        c->clip_strength=.25*((double)raw->clip_trim-2048)/2048;c->present|=1u<<7;
++    }
++    for(int i=0;i<6;i++){
++        if(raw->present_fields&DVBRIDGE_CM4_SATURATION){
++            c->secondary_gain[i]=exp2(((double)raw->saturation[i]-128)/256);c->present|=1u<<8;
++        }
++        if(raw->present_fields&DVBRIDGE_CM4_HUE){
++            c->secondary_rotation[i]=(3.14159265358979323846/12)*((double)raw->hue[i]-128)/128;
++            c->present|=1u<<9;
++        }
++    }
++    return true;
++}
++bool dvbridge_creative_cm4_coefficients(struct dvbridge_cm4_coefficients *out,
++    const struct dvbridge_creative_plan *p)
++{
++    if(!out || !p || p->status==DVBRIDGE_CREATIVE_INVALID || !p->cm4 ||
++       p->cm4_targets!=DVBRIDGE_CM4_TARGETS_RESOLVED ||
++       !isfinite(p->policy.tv.peak_nits) || p->policy.tv.peak_nits<=0 ||
++       p->policy.tv.peak_nits>10000 || !isfinite(p->cm4_weight) ||
++       p->cm4_weight<0 || p->cm4_weight>1)return false;
++    const struct dvbridge_cm4_anchor *a=p->cm4_lower.present?&p->cm4_lower:&p->cm4_upper;
++    const struct dvbridge_cm4_anchor *b=p->cm4_upper.present?&p->cm4_upper:a;
++    if(!a->present || !b->present)return false;
++    const struct pl_raw_primaries *prim=&p->cm4_output.primaries;
++    const struct pl_cie_xy *xy[]={&prim->red,&prim->green,&prim->blue,&prim->white,
++        &a->target.primaries.red,&a->target.primaries.green,&a->target.primaries.blue,&a->target.primaries.white,
++        &b->target.primaries.red,&b->target.primaries.green,&b->target.primaries.blue,&b->target.primaries.white};
++    for(int i=0;i<12;i++)if(!isfinite(xy[i]->x) || !isfinite(xy[i]->y))return false;
++    if(!pl_primaries_valid(prim) || !cm4_same_gamut(prim,&a->target.primaries) ||
++       !cm4_same_gamut(prim,&b->target.primaries) ||
++       (a->target.transfer!=PL_COLOR_TRC_UNKNOWN && a->target.transfer!=PL_COLOR_TRC_PQ) ||
++       (b->target.transfer!=PL_COLOR_TRC_UNKNOWN && b->target.transfer!=PL_COLOR_TRC_PQ))return false;
++    struct dvbridge_cm4_coefficients c,d;
++    if(!cm4_decode(&c,&a->controls) || !cm4_decode(&d,&b->controls))return false;
++    double w=p->cm4_lower.present && p->cm4_upper.present?p->cm4_weight:0;
++#define BLEND(field) c.field+=(d.field-c.field)*w
++    for(int i=0;i<3;i++)BLEND(sop[i]);
++    BLEND(chroma_base);BLEND(saturation_gain);BLEND(mid_exponent);BLEND(clip_strength);BLEND(detail_mix);
++    for(int i=0;i<6;i++){BLEND(secondary_gain[i]);BLEND(secondary_rotation[i]);}
++#undef BLEND
++    c.one_anchor=c.present^d.present;c.present|=d.present;c.peak_nits=p->policy.tv.peak_nits;
++    pl_matrix3x3 forward=pl_ipt_rgb2lms(prim),inverse=pl_ipt_lms2rgb(prim),xyz=pl_get_rgb2xyz_matrix(prim);
++    double sum=(double)xyz.m[1][0]+xyz.m[1][1]+xyz.m[1][2];
++    if(!isfinite(sum) || sum<=0)return false;
++    for(int i=0;i<3;i++){
++        c.luma[i]=xyz.m[1][i]/sum;
++        for(int j=0;j<3;j++){
++            c.rgb_to_lms[i*3+j]=forward.m[i][j];c.lms_to_rgb[i*3+j]=inverse.m[i][j];
++            if(!isfinite(c.rgb_to_lms[i*3+j]) || !isfinite(c.lms_to_rgb[i*3+j]))return false;
++        }
++    }
++    if(p->policy.mode==DVBRIDGE_MODE_HDR10_EXPERT){
++        /* Dolby secondary six-vector trims target SDR, not HDR10 output. */
++        for(int i=0;i<6;i++){c.secondary_gain[i]=1;c.secondary_rotation[i]=0;}
++    }else{
++        const double vertices[6][3]={{1,0,0},{1,1,0},{0,1,0},{0,1,1},{0,0,1},{1,0,1}};
++        for(int i=0;i<6;i++){
++            double rgb[3],ipt[3];for(int j=0;j<3;j++)rgb[j]=vertices[i][j]*c.peak_nits/4;
++            cm4_to_ipt(&c,rgb,ipt);c.hue_centres[i]=atan2(ipt[2],ipt[1]);
++        }
++    }
++    *out=c;return true;
++}
++bool dvbridge_creative_cm4_apply(const struct dvbridge_cm4_coefficients *c,const double input[3],double out[3])
++{
++    double rgb[3],y=0,peak=c->peak_nits;bool gray;
++    for(int i=0;i<3;i++){
++        if(!isfinite(input[i]))return false;
++        rgb[i]=c->sop[0]==1 && c->sop[1]==0 && c->sop[2]==1?input[i]:
++            peak*pow(bound(input[i]/peak*c->sop[0]+c->sop[1]),c->sop[2]);
++        y+=rgb[i]*c->luma[i];
++    }
++    gray=rgb[0]==rgb[1] && rgb[1]==rgb[2];
++    if(gray)y=rgb[0];
++    if(y>0 && c->mid_exponent!=1){
++        double x=bound(y/peak),a=pow(x,c->mid_exponent),b=pow(1-x,c->mid_exponent),mapped=peak*a/(a+b);
++        for(int i=0;i<3;i++)rgb[i]=gray?mapped:rgb[i]*mapped/y;
++    }
++    y=0;for(int i=0;i<3;i++)y+=rgb[i]*c->luma[i];if(gray)y=rgb[0];
++    if(y>0 && c->clip_strength!=0){
++        double x=bound(y/peak),t=bound((x-.5)/.5),mapped=peak*bound(x+c->clip_strength*x*t*t*(3-2*t));
++        for(int i=0;i<3;i++)rgb[i]=gray?mapped:rgb[i]*mapped/y;
++    }
++    bool colour=c->chroma_base!=1 || c->saturation_gain!=1;
++    for(int i=0;i<6;i++)colour|=c->secondary_gain[i]!=1 || c->secondary_rotation[i]!=0;
++    if(colour && fmax(fmax(rgb[0],rgb[1]),rgb[2])-fmin(fmin(rgb[0],rgb[1]),rgb[2])>1e-12){
++        double ipt[3];cm4_to_ipt(c,rgb,ipt);
++        if(hypot(ipt[1],ipt[2])>=1e-7){
++            double z=bound(ipt[0]/(pq(peak)/4095));
++            double gain=c->saturation_gain*pow(c->chroma_base,2*z-1);
++            ipt[1]*=gain;ipt[2]*=gain;
++            double hue=atan2(ipt[2],ipt[1]),weights[6],sum=0,log_gain=0,turn=0;
++            for(int i=0;i<6;i++){weights[i]=exp(4*(cos(hue-c->hue_centres[i])-1));sum+=weights[i];}
++            for(int i=0;i<6;i++){log_gain+=weights[i]/sum*log(c->secondary_gain[i]);turn+=weights[i]/sum*c->secondary_rotation[i];}
++            double ct=ipt[1],cp=ipt[2];gain=exp(log_gain);
++            ipt[1]=gain*(cos(turn)*ct-sin(turn)*cp);ipt[2]=gain*(sin(turn)*ct+cos(turn)*cp);
++            cm4_from_ipt(c,ipt,rgb);
++        }
++    }
++    for(int i=0;i<3;i++)if(!isfinite(rgb[i]))return false;
++    memcpy(out,rgb,sizeof(rgb));return true;
++}
++bool dvbridge_creative_cm4_trim_rgb(const struct dvbridge_creative_plan *p,const double input[3],double out[3])
++{
++    struct dvbridge_cm4_coefficients c;
++    return input && out && dvbridge_creative_cm4_coefficients(&c,p) && dvbridge_creative_cm4_apply(&c,input,out);
++}
++struct trim_fit {
++    struct dvbridge_cm4_coefficients c;
++    struct dvbridge_creative_plan l2;
++    unsigned source[5];
++    double influence, anchor_peak, source_peak, baseline_error;
++    bool cm4;
++    double gray_input[257], gray_source[257], gray_goal[257];
++    double colour_input[24][3], colour_goal[24][3], colour_rgb_goal[24][3];
++};
++
++static double enhanced_nits(double value,double source_peak,double target_peak)
++{
++    double x=bound(value/source_peak),gate=bound(value);
++    gate=gate*gate*(3-2*gate);
++    double highlight=bound((x-.25)/.75);highlight=highlight*highlight*(3-2*highlight);
++    double mapped=value*(1+fmax(0,target_peak/source_peak-1)*highlight*gate);
++    x=bound(value/fmin(source_peak,target_peak));
++    return mapped*(1+.15*gate*4*x*(1-x));
++}
++
++static bool control_response(const struct trim_fit *f,const double words[5],
++                         const double input[3],double out[3])
++{
++    if(!f->cm4){
++        struct dvbridge_creative_plan p=f->l2;
++        for(int i=0;i<5;i++)p.codes[i]+=f->influence*(words[i]-f->source[i]);
++        return dvbridge_creative_trim_rgb(&p,input,out);
++    }
++    struct dvbridge_cm4_coefficients c=f->c;
++    for(int i=0;i<3;i++)c.sop[i]+=f->influence*(words[i]-f->source[i])/4096;
++    c.chroma_base+=f->influence*(exp2((words[3]-2048)/4096)-exp2(((double)f->source[3]-2048)/4096));
++    c.saturation_gain+=f->influence*(exp2((words[4]-2048)/4096)-exp2(((double)f->source[4]-2048)/4096));
++    return dvbridge_creative_cm4_apply(&c,input,out);
++}
++
++static bool fit_response(const struct trim_fit *f,const unsigned words[5],
++                         const double input[3],double out[3])
++{
++    double decoded[5];for(int i=0;i<5;i++)decoded[i]=words[i];
++    return control_response(f,decoded,input,out);
++}
++
++static bool fit_samples(struct trim_fit *f,double source_peak)
++{
++    f->source_peak=source_peak;
++    /* Inputs are already content-mapped, not reconstructed source pixels. */
++    double q=pq(fmin(source_peak,f->c.peak_nits))/4095;
++    for(int i=0;i<257;i++){
++        double in=cm4_eotf(q*i/256),rgb[3];f->gray_input[i]=in;
++        if(!fit_response(f,f->source,(double[3]){in,in,in},rgb))return false;
++        f->gray_source[i]=pq(fmax(0,rgb[0]))/4095;
++        double goal=enhanced_nits(rgb[0],source_peak,f->c.peak_nits);
++        if(rgb[0]>0)goal=fmin(goal,fmax(rgb[0],f->c.peak_nits));
++        f->gray_goal[i]=pq(fmax(0,goal))/4095;
++    }
++    static const double vertices[6][3]={{1,0,0},{1,1,0},{0,1,0},{0,1,1},{0,0,1},{1,0,1}};
++    for(int i=0;i<(f->cm4?24:18);i++){
++        double value=cm4_eotf(q*(.1+.4*(i%3))),rgb[3],goal[3],y=0;
++        if(i<18)for(int j=0;j<3;j++)f->colour_input[i][j]=value*vertices[i/3][j];
++        else{
++            /* Mixed near-black colours expose errors hidden by gamut vertices. */
++            static const unsigned channels[6][3]={{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
++            double peak=fmin(source_peak,f->c.peak_nits);
++            const double low[3]={fmin(10,peak*.01),fmin(1,peak*.001),0};
++            for(int j=0;j<3;j++)f->colour_input[i][j]=low[channels[i-18][j]];
++        }
++        if(!fit_response(f,f->source,f->colour_input[i],rgb))return false;
++        for(int j=0;j<3;j++)y+=rgb[j]*f->c.luma[j];
++        double mapped=enhanced_nits(y,source_peak,f->c.peak_nits);
++        double maximum=fmax(fmax(rgb[0],rgb[1]),rgb[2]);
++        if(maximum>0)mapped=fmin(mapped,y*fmax(1,f->c.peak_nits/maximum));
++        for(int j=0;j<3;j++)goal[j]=y>0?rgb[j]*mapped/y:rgb[j];
++        cm4_to_ipt(&f->c,goal,f->colour_goal[i]);
++        memcpy(f->colour_rgb_goal[i],goal,sizeof(goal));
++    }
++    return true;
++}
++
++static bool validate_words(const struct trim_fit *f,const unsigned words[5],
++                           struct dvbridge_creative_edit_report *report)
++{
++    report->candidate_evaluations++;
++    double last=0;
++    for(int i=0;i<257;i++){
++        double in=f->gray_input[i],rgb[3];
++        if(!fit_response(f,words,(double[3]){in,in,in},rgb))return false;
++        double q=pq(fmax(0,rgb[0]))/4095;
++        if(i==0){
++            bool source_lift=f->gray_source[0]>pq(0)/4095+1e-12;
++            if(source_lift!=(q>pq(0)/4095+1e-12))return false;
++            if(fabs(q-f->gray_source[0])>2e-5)return false;
++        }else{
++            if(q<last-1e-12)return false;
++            if(fabs(f->gray_source[i]-f->gray_source[i-1])<=1e-12 && fabs(q-last)>2e-5)return false;
++            if(f->gray_source[i]-f->gray_source[i-1]>2e-5 && q-last<=1e-12)return false;
++        }
++        if(in<=1 && fabs(q-f->gray_source[i])>2.0/1024)return false;
++        if(q<f->gray_source[i]-2e-5)return false;
++        last=q;double err=fabs(q-f->gray_goal[i]);
++        report->maximum_pq_error=fmax(report->maximum_pq_error,err);
++        /* Exact gray remains achromatic; matrix residuals are not creative chroma. */
++        if(fmax(fmax(rgb[0],rgb[1]),rgb[2])-fmin(fmin(rgb[0],rgb[1]),rgb[2])>1e-12){
++            double ipt[3];cm4_to_ipt(&f->c,rgb,ipt);
++            if(hypot(ipt[1],ipt[2])>1e-7)return false;
++        }
++    }
++    for(int i=0;i<(f->cm4?24:18);i++){
++        double rgb[3],ipt[3];if(!fit_response(f,words,f->colour_input[i],rgb))return false;
++        if(i>=18)for(int j=0;j<3;j++)report->maximum_pq_error=fmax(report->maximum_pq_error,
++            fabs(pq(fmax(0,rgb[j]))/4095-pq(fmax(0,f->colour_rgb_goal[i][j]))/4095));
++        cm4_to_ipt(&f->c,rgb,ipt);
++        report->maximum_pq_error=fmax(report->maximum_pq_error,fabs(ipt[0]-f->colour_goal[i][0]));
++        double a=hypot(ipt[1],ipt[2]),b=hypot(f->colour_goal[i][1],f->colour_goal[i][2]);
++        if(b<=1e-7){if(a>1e-7)return false;continue;}
++        report->maximum_relative_chroma_error=fmax(report->maximum_relative_chroma_error,fabs(a-b)/b);
++        double angle=fabs(remainder(atan2(ipt[2],ipt[1])-atan2(f->colour_goal[i][2],f->colour_goal[i][1]),2*3.14159265358979323846));
++        report->maximum_hue_error=fmax(report->maximum_hue_error,angle*180/3.14159265358979323846);
++    }
++    return true;
++}
++
++static double fit_error(const struct trim_fit *f,const unsigned words[5])
++{
++    double error=0,last=0;
++    /* Search and validation use the same shadow and clipping constraints. */
++    for(int i=0;i<257;i++){
++        double in=f->gray_input[i],rgb[3];
++        if(!fit_response(f,words,(double[3]){in,in,in},rgb))return INFINITY;
++        double q=pq(fmax(0,rgb[0]))/4095,d=(q-f->gray_goal[i])*1024/2;
++        if((i==0 && (fabs(q-f->gray_source[i])>2e-5 ||
++            (f->gray_source[0]>pq(0)/4095+1e-12)!=(q>pq(0)/4095+1e-12))) ||
++           (in<=1 && fabs(q-f->gray_source[i])>2.0/1024) ||
++           (q<f->gray_source[i]-2e-5) ||
++           (i && (q<last-1e-12 ||
++            (fabs(f->gray_source[i]-f->gray_source[i-1])<=1e-12 && fabs(q-last)>2e-5) ||
++            (f->gray_source[i]-f->gray_source[i-1]>2e-5 && q-last<=1e-12))))return INFINITY;
++        last=q;
++        error=fmax(error,d*d);
++    }
++    for(int i=0;i<(f->cm4?24:18);i++){
++        double rgb[3],ipt[3];if(!fit_response(f,words,f->colour_input[i],rgb))return INFINITY;
++        if(i>=18)for(int j=0;j<3;j++){
++            double d=(pq(fmax(0,rgb[j]))-pq(fmax(0,f->colour_rgb_goal[i][j])))/4095*1024/2;
++            error=fmax(error,d*d);
++        }
++        cm4_to_ipt(&f->c,rgb,ipt);
++        double chroma=hypot(f->colour_goal[i][1],f->colour_goal[i][2]);
++        for(int j=0;j<3;j++){
++            double scale=j?fmax(1e-7,chroma)*.02:2.0/1024;
++            double d=(ipt[j]-f->colour_goal[i][j])/scale;error=fmax(error,d*d);
++        }
++    }
++    return error;
++}
++
++static bool accept_fit(const struct trim_fit *f,const unsigned words[5],double error,
++                       unsigned evaluations,struct dvbridge_creative_edit_report *report)
++{
++    /* Require an actual reduction towards the objective, not just edited words. */
++    if(!(error<=1 && (f->baseline_error<=1e-18 ||
++        (error<=f->baseline_error*.8 && memcmp(words,f->source,sizeof(f->source))))))return false;
++    struct dvbridge_creative_edit_report accepted=*report;
++    if(!validate_words(f,words,&accepted) || accepted.maximum_pq_error>2.0/1024 ||
++       accepted.maximum_relative_chroma_error>.02 || accepted.maximum_hue_error>.5)return false;
++    accepted.candidate_evaluations+=evaluations;*report=accepted;return true;
++}
++
++static bool fit_words(struct trim_fit *f,unsigned words[5],struct dvbridge_creative_edit_report *report)
++{
++    memcpy(words,f->source,sizeof(f->source));
++    double best=fit_error(f,words);f->baseline_error=best;unsigned evaluations=1;
++    report->reference_error_before=fmax(report->reference_error_before,sqrt(best));
++    /* Stop only after full validation of an identity or a modified solution. */
++    if(accept_fit(f,words,best,evaluations,report)){
++        report->reference_error_after=fmax(report->reference_error_after,sqrt(best));return true;
++    }
++    /* Bounded search over existing controls, evaluated in the resolved domain. */
++    for(unsigned pass=0;pass<2;pass++)for(unsigned step=256;step;step/=2){
++        for(int j=0;j<5;j++){
++            unsigned selected=words[j],trial[5];
++            for(int direction=-1;direction<=1;direction+=2){
++                int value=(int)words[j]+direction*(int)step;
++                if(value<0 || value>4095 || abs(value-(int)f->source[j])>512)continue;
++                memcpy(trial,words,sizeof(trial));trial[j]=value;
++                double error=fit_error(f,trial);evaluations++;
++                if(error<best){best=error;selected=value;}
++            }
++            words[j]=selected;
++        }
++        if(accept_fit(f,words,best,evaluations,report)){
++            report->reference_error_after=fmax(report->reference_error_after,sqrt(best));return true;
++        }
++    }
++    report->candidate_evaluations+=evaluations;
++    report->reference_error_after=fmax(report->reference_error_after,sqrt(best));
++    return false;
++}
++
++static void write_l8_words(AVDOVIDmData *e,const unsigned words[5])
++{
++    e->l8.trim_slope=words[0];e->l8.trim_offset=words[1];e->l8.trim_power=words[2];
++    e->l8.trim_chroma_weight=words[3];e->l8.trim_saturation_gain=words[4];
++    for(int i=0;i<5;i++)for(unsigned bit=0;bit<12;bit++){
++        unsigned pos=8+12*i+bit;uint8_t mask=1u<<(7-pos%8);
++        e->dvbridge_original_bytes[pos/8]=(e->dvbridge_original_bytes[pos/8]&~mask) |
++            (((words[i]>>(11-bit))&1)?mask:0);
++    }
++}
++
++static bool fit_anchor(struct trim_fit *f,const struct dvbridge_creative_plan *p,
++                       const AVDOVIMetadata *m,const AVDOVIDmData *e)
++{
++    struct dvbridge_creative_plan basis=*p;struct dvbridge_cm4_anchor a={.present=true};
++    f->cm4=e->level==8;
++    if(f->cm4){
++        if(!cm4_controls(e,&a.controls))return false;
++        bool resolved=cm4_preset(e->l8.target_display_index,&a.target);
++        if(!resolved)for(int i=0;i<m->num_ext_blocks;i++){
++            const AVDOVIDmData *t=av_dovi_get_ext(m,i);
++            if(t->level==10 && t->l10.target_display_index==e->l8.target_display_index)
++                resolved=cm4_custom_target(t,&a.target)==1;
++        }
++        /* L10 resolves absolute bounds/gamut, not a display EOTF. */
++        if(!resolved)return false;
++        for(int i=0;i<5;i++)f->source[i]=a.controls.primary[i];
++        f->anchor_peak=cm4_eotf(a.target.max_pq/4095.0);
++        /* Known SDR/different-gamut anchors remain intact and have no HDR influence. */
++        if((a.target.transfer!=PL_COLOR_TRC_PQ && a.target.transfer!=PL_COLOR_TRC_UNKNOWN) ||
++           !dvbridge_creative_cm4_coefficients(&f->c,p))return true;
++        bool lower=p->cm4_lower.present && p->cm4_lower.target.display_index==a.target.display_index;
++        bool upper=p->cm4_upper.present && p->cm4_upper.target.display_index==a.target.display_index;
++        f->influence=lower && upper?1:lower?(p->cm4_upper.present?1-p->cm4_weight:1):
++            upper?(p->cm4_lower.present?p->cm4_weight:1):0;
++        return true;
++    }else{
++        a.target=(struct dvbridge_cm4_target){.max_pq=e->l2.target_max_pq,
++            .primaries=*pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020),.transfer=PL_COLOR_TRC_PQ};
++        a.controls.present_fields=DVBRIDGE_CM4_PRIMARY;
++        for(int i=0;i<6;i++)a.controls.primary[i]=2048;
++        double raw[5];controls(raw,e);for(int i=0;i<5;i++)f->source[i]=raw[i];
++        f->anchor_peak=cm4_eotf(a.target.max_pq/4095.0);
++        const AVDOVIDmData *lower=NULL,*upper=NULL;
++        for(int i=0;i<m->num_ext_blocks;i++){
++            const AVDOVIDmData *t=av_dovi_get_ext(m,i);if(t->level!=2)continue;
++            if(t->l2.target_max_pq<=p->target_pq && (!lower || t->l2.target_max_pq>lower->l2.target_max_pq))lower=t;
++            if(t->l2.target_max_pq>=p->target_pq && (!upper || t->l2.target_max_pq<upper->l2.target_max_pq))upper=t;
++        }
++        if(!lower)lower=upper;
++        double q1=lower?lower->l2.target_max_pq:0,q2=upper?upper->l2.target_max_pq:p->master_pq;
++        double w=cb1_trim_weight(p->target_pq,q1,q2);
++        f->influence=(lower==e?1-w:0)+(upper==e?w:0);
++    }
++    basis.cm4=true;basis.cm4_targets=DVBRIDGE_CM4_TARGETS_RESOLVED;basis.cm4_output=a.target;
++    basis.cm4_lower=a;basis.cm4_upper=(struct dvbridge_cm4_anchor){0};basis.cm4_weight=0;
++    /* Coefficients provide the target colour basis; L2 uses the resolved codes. */
++    f->l2=*p;
++    return dvbridge_creative_cm4_coefficients(&f->c,&basis);
++}
++
++enum dvbridge_creative_status dvbridge_creative_resolve(struct dvbridge_creative_plan *out,
++    const void *metadata,size_t bytes,const struct dvbridge_policy *policy)
++{
++    if(!out)return DVBRIDGE_CREATIVE_INVALID;
++    *out=(struct dvbridge_creative_plan){.status=DVBRIDGE_CREATIVE_INVALID};
++    if(!metadata || (uintptr_t)metadata%_Alignof(AVDOVIMetadata) ||
++       !dvbridge_metadata_bounds(metadata,bytes) ||
++       dvbridge_policy_validate(policy)!=DVBRIDGE_POLICY_VALID ||
++       (policy->mode!=DVBRIDGE_MODE_HDR10_EXPERT && policy->mode!=DVBRIDGE_MODE_ENHANCED_DV))
++        return out->status;
++    struct dvbridge_creative_plan p={.policy=*policy,.source_bytes=bytes,
++        .source_hash=source_hash(metadata,bytes),.target_pq=pq(policy->tv.peak_nits)};
++    const AVDOVIMetadata *m=metadata;const AVDOVIColorMetadata *c=av_dovi_get_color(m);
++    if(c->source_min_pq>=c->source_max_pq || c->source_max_pq>4095)return out->status;
++    p.master_pq=c->source_max_pq;
++    const AVDOVIDmData *l1=NULL,*l3=NULL,*l9=NULL,*lower=NULL,*upper=NULL;
++    double low[5],high[5];bool spatial=false;
++    for(int i=0;i<5;i++)p.codes[i]=2048;
++    for(int i=0;i<m->num_ext_blocks;i++){
++        const AVDOVIDmData *e=av_dovi_get_ext(m,i);
++        if(e->level<32)p.preserved_levels|=1u<<e->level;
++        if(e->level==1){if(l1)return out->status;l1=e;}
++        if(e->level==3){if(l3)return out->status;l3=e;}
++        if(e->level==9){if(l9)return out->status;l9=e;}
++        if(e->level==3 || (e->level>=8 && e->level<=11) || e->level==254)p.cm4=true;
++        if(e->level==3 || (e->level>=8 && e->level<=11) || e->level==254){
++            uint8_t wire[32];
++            if(e->dvbridge_raw_magic!=0x41424456 ||
++               dvbridge_cm4_wire(e->level,e->dvbridge_original_bytes,e->dvbridge_original_length,wire)<0)
++                return out->status;
++            if(e->level==3){
++                unsigned values[3]={e->l3.min_pq_offset,e->l3.max_pq_offset,e->l3.avg_pq_offset};
++                for(int j=0;j<3;j++)if(values[j]!=((unsigned)wire[j*2]<<8|wire[j*2+1]))return out->status;
++            }
++        }
++        if(e->level!=2)continue;
++        double codes[5];controls(codes,e);
++        if(!e->l2.target_max_pq || e->l2.target_max_pq>4095 || e->l2.ms_weight < -1 || e->l2.ms_weight>4095)
++            return out->status;
++        for(int j=0;j<5;j++)if(codes[j]>4095)return out->status;
++        for(int j=0;j<i;j++){
++            const AVDOVIDmData *prior=av_dovi_get_ext(m,j);
++            if(prior->level==2 && prior->l2.target_max_pq==e->l2.target_max_pq)return out->status;
++        }
++        spatial|=e->l2.ms_weight!=-1;
++        if(e->l2.target_max_pq<=p.target_pq && (!lower || e->l2.target_max_pq>lower->l2.target_max_pq))lower=e;
++        if(e->l2.target_max_pq>=p.target_pq && (!upper || e->l2.target_max_pq<upper->l2.target_max_pq))upper=e;
++    }
++    if(p.cm4 && !cm4_targets(m,&p))return out->status;
++    if(l9){
++        unsigned index=l9->dvbridge_original_bytes[0];
++        if(index!=l9->l9.source_primary_index)return out->status;
++        if(index<3){
++            static const enum pl_color_primaries prim[]={PL_COLOR_PRIM_DISPLAY_P3,
++                PL_COLOR_PRIM_BT_709,PL_COLOR_PRIM_BT_2020};
++            p.mastering_primaries=*pl_raw_primaries_get(prim[index]);
++            p.mastering_primaries_present=true;
++        }else if(index==255){
++            const AVColorPrimariesDesc *parsed=&l9->l9.source_display_primaries;
++            const AVCIExy *source[]={&parsed->prim.r,&parsed->prim.g,&parsed->prim.b,&parsed->wp};
++            struct pl_cie_xy *xy[]={&p.mastering_primaries.red,&p.mastering_primaries.green,
++                &p.mastering_primaries.blue,&p.mastering_primaries.white};
++            for(int i=0;i<4;i++){
++                const uint8_t *raw=l9->dvbridge_original_bytes+1+i*4;
++                unsigned x=(unsigned)raw[0]<<8|raw[1],y=(unsigned)raw[2]<<8|raw[3];
++                int sx=x>=32768?(int)x-65536:(int)x,sy=y>=32768?(int)y-65536:(int)y;
++                if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT &&
++                   (source[i]->x.den<=0 || source[i]->y.den<=0 ||
++                    (int64_t)source[i]->x.num*32767!=(int64_t)sx*source[i]->x.den ||
++                    (int64_t)source[i]->y.num*32767!=(int64_t)sy*source[i]->y.den)){
++                    out->reason=DVBRIDGE_CREATIVE_MASTERING_INCONSISTENT;return out->status;
++                }
++                xy[i]->x=(x>=32768?(int)x-65536:(int)x)/32767.0;
++                xy[i]->y=(y>=32768?(int)y-65536:(int)y)/32767.0;
++            }
++            if(!pl_primaries_valid(&p.mastering_primaries))return out->status;
++            p.mastering_primaries_present=true;
++        }else if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT){
++            p.status=DVBRIDGE_CREATIVE_UNSUPPORTED;
++            p.reason=DVBRIDGE_CREATIVE_MASTERING_UNSUPPORTED;
++            *out=p;return p.status;
++        }
++    }
++    if(l1){
++        double effective[3]={l1->l1.min_pq,l1->l1.max_pq,l1->l1.avg_pq};
++        /* L3 is signed normalized PQ; L1 uses full-range 12-bit PQ. */
++        if(l3){effective[0]+=((int)l3->l3.min_pq_offset-2048)*(4095.0/2048.0);
++            effective[1]+=((int)l3->l3.max_pq_offset-2048)*(4095.0/2048.0);
++            effective[2]+=((int)l3->l3.avg_pq_offset-2048)*(4095.0/2048.0);}
++        bool invalid=effective[0]<0 || effective[0]>effective[2] || effective[2]>effective[1] || effective[1]>4095;
++        if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT)
++            invalid|=l1->l1.min_pq>l1->l1.avg_pq || l1->l1.avg_pq>l1->l1.max_pq || l1->l1.max_pq>4095;
++        if(invalid){
++            if(policy->mode!=DVBRIDGE_MODE_HDR10_EXPERT)return out->status;
++            /* Unusable scene statistics do not invalidate reconstruction or trims. */
++            for(int j=0;j<3;j++)effective[j]=0;
++        }
++        for(int j=0;j<3;j++)p.analysis[j]=(uint16_t)floor(effective[j]+.5);
++        p.analysis_valid=!invalid;
++        p.l1_present=policy->mode!=DVBRIDGE_MODE_HDR10_EXPERT || p.analysis[1]>0;
++        p.l3_present=l3!=NULL;
++    }
++    if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT){
++        l2_detail_resolve(&p,lower,upper);
++        spatial=p.l2_detail.state==DVBRIDGE_DETAIL_NUMERIC ||
++            p.l2_detail.state==DVBRIDGE_DETAIL_UNRESOLVED;
++    }
++    p.anchor_present=lower || upper;
++    if(lower || upper){
++        if(!lower)lower=upper;
++        controls(low,lower);
++        double q1=lower->l2.target_max_pq,q2;
++        if(upper){controls(high,upper);q2=upper->l2.target_max_pq;}
++        else {for(int j=0;j<5;j++)high[j]=2048;q2=p.master_pq;}
++        cb1_trim_blend(p.codes,low,high,5,cb1_trim_weight(p.target_pq,q1,q2));
++    }
++    p.backend=p.anchor_present?(p.cm4?DVBRIDGE_CREATIVE_CM29_COMPATIBILITY:DVBRIDGE_CREATIVE_CM29):DVBRIDGE_CREATIVE_NONE;
++    p.reason=!p.anchor_present?DVBRIDGE_CREATIVE_NO_ANCHOR:p.cm4?DVBRIDGE_CREATIVE_CM4_RENDER_PARTIAL:
++        spatial?DVBRIDGE_CREATIVE_SPATIAL_UNQUALIFIED:DVBRIDGE_CREATIVE_OK;
++    if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT && !p.l1_present)
++        p.reason=l1?DVBRIDGE_CREATIVE_STATIC_UNUSABLE_L1:DVBRIDGE_CREATIVE_STATIC_MISSING_L1;
++    p.status=p.anchor_present?DVBRIDGE_CREATIVE_READY:DVBRIDGE_CREATIVE_NEUTRAL;
++    if(policy->mode==DVBRIDGE_MODE_ENHANCED_DV && p.cm4){
++        p.backend=DVBRIDGE_CREATIVE_PRESERVE_CM4;p.reason=DVBRIDGE_CREATIVE_CM4_EDIT_UNQUALIFIED;
++        p.status=DVBRIDGE_CREATIVE_UNSUPPORTED;
++    }else if(p.anchor_present)p.applied_levels|=1u<<2;
++    if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT){
++        if(p.l1_present)p.applied_levels|=1u<<1;
++        if(p.l3_present && p.l1_present)p.applied_levels|=1u<<3;
++        if(p.mastering_primaries_present)p.applied_levels|=1u<<9;
++    }
++    p.l2_coverage.present=p.anchor_present?
++        (policy->mode==DVBRIDGE_MODE_HDR10_EXPERT?63u:31u):0;
++    if(p.applied_levels&(1u<<2))p.l2_coverage.applied=p.l2_coverage.present&31u;
++    p.l2_coverage.preserved=p.l2_coverage.present&~p.l2_coverage.applied;
++    struct dvbridge_cm4_coefficients decoded;
++    if(dvbridge_creative_cm4_coefficients(&decoded,&p)){
++        p.l8_coverage.present=p.l8_coverage.preserved=decoded.present;
++        p.l8_coverage.one_anchor=decoded.one_anchor;
++    }
++    *out=p;return p.status;
++}
++
++double dvbridge_creative_scene_weight(const struct dvbridge_creative_plan *p)
++{
++    if(!p->l1_present)return 1;
++    if(!p->analysis[1])return 0;
++    double t=bound((cm4_eotf(p->analysis[2]/4095.0)/cm4_eotf(p->analysis[1]/4095.0)-.1)/.4);
++    return 1-.5*t*t*(3-2*t);
++}
++
++bool dvbridge_creative_enhanced_source(struct cb1_dv_enhanced_source *out,
++    const void *metadata,size_t bytes,const struct dvbridge_policy *policy)
++{
++    if(!out)return false;
++    *out=(struct cb1_dv_enhanced_source){0};
++    struct dvbridge_creative_plan p;
++    if(!policy || policy->mode!=DVBRIDGE_MODE_ENHANCED_DV ||
++       dvbridge_creative_resolve(&p,metadata,bytes,policy)==DVBRIDGE_CREATIVE_INVALID)return false;
++    out->master=cm4_eotf(p.master_pq/4095);out->l1_present=p.l1_present;
++    memcpy(out->analysis,p.analysis,sizeof(out->analysis));
++    const AVDOVIMetadata *m=metadata;
++    struct dvbridge_cm4_anchor lower={0},upper={0};
++    enum pl_color_primaries gamut=policy->tv.gamut==DVBRIDGE_GAMUT_BT709?PL_COLOR_PRIM_BT_709:
++        policy->tv.gamut==DVBRIDGE_GAMUT_P3_D65?PL_COLOR_PRIM_DISPLAY_P3:PL_COLOR_PRIM_BT_2020;
++    /* Resolve L8 independently: an unknown extra does not erase usable anchors. */
++    for(int family=8;family>=2;family-=6){
++        for(int i=0;i<m->num_ext_blocks;i++){
++            const AVDOVIDmData *e=av_dovi_get_ext(m,i);
++            if(e->level!=family)continue;
++            struct dvbridge_cm4_anchor a={.present=true};
++            if(family==8){
++                if(!cm4_controls(e,&a.controls))return false;
++                bool resolved=cm4_preset(e->l8.target_display_index,&a.target);
++                if(!resolved)for(int j=0;j<m->num_ext_blocks;j++){
++                    const AVDOVIDmData *t=av_dovi_get_ext(m,j);
++                    if(t->level==10 && t->l10.target_display_index==e->l8.target_display_index)
++                        resolved=cm4_custom_target(t,&a.target)==1;
++                }
++                if(!resolved)continue;
++            }else{
++                a.target=(struct dvbridge_cm4_target){.max_pq=e->l2.target_max_pq,
++                    .primaries=*pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020),.transfer=PL_COLOR_TRC_PQ};
++                a.controls.present_fields=DVBRIDGE_CM4_PRIMARY;
++                double raw[5];controls(raw,e);
++                for(unsigned j=0;j<5;j++)a.controls.primary[j]=raw[j];
++                a.controls.primary[5]=2048;
++            }
++            struct dvbridge_cm4_coefficients check;
++            if(!cm4_decode(&check,&a.controls))return false;
++            /* L2 has no authored gamut; only explicit L8 targets can mismatch. */
++            if((a.target.transfer!=PL_COLOR_TRC_UNKNOWN && a.target.transfer!=PL_COLOR_TRC_PQ) ||
++               cm4_eotf(a.target.max_pq/4095.0)<=100 ||
++               (family==8 && !cm4_same_gamut(&a.target.primaries,pl_raw_primaries_get(gamut))))continue;
++            if(a.target.max_pq<=p.target_pq){
++                if(lower.present && a.target.max_pq==lower.target.max_pq)return false;
++                if(!lower.present || a.target.max_pq>lower.target.max_pq)lower=a;
++            }
++            if(a.target.max_pq>=p.target_pq){
++                if(upper.present && a.target.max_pq==upper.target.max_pq)return false;
++                if(!upper.present || a.target.max_pq<upper.target.max_pq)upper=a;
++            }
++        }
++        if(!lower.present && !upper.present)continue;
++        out->family=family;
++        out->anchors[0]=lower.present?lower:upper;out->count=1;out->weights[0]=1;
++        if(lower.present && upper.present && lower.target.max_pq!=upper.target.max_pq){
++            out->count=2;out->anchors[1]=upper;
++            out->weights[1]=bound((p.target_pq-lower.target.max_pq)/(upper.target.max_pq-lower.target.max_pq));
++            out->weights[0]=1-out->weights[1];
++        }
++        break;
++    }
++    return true;
++}
++
++bool dvbridge_creative_enhanced_source_b(struct cb1_dv_enhanced_source *out,
++    const void *metadata,size_t bytes,const struct dvbridge_policy *policy)
++{
++    if(!dvbridge_creative_enhanced_source(out,metadata,bytes,policy))return false;
++    if(out->family==8)return true;
++    /* Resolve a trim in its declared gamut; do not reinterpret its coefficients. */
++    const enum dvbridge_gamut gamuts[]={DVBRIDGE_GAMUT_P3_D65,DVBRIDGE_GAMUT_BT2020,DVBRIDGE_GAMUT_BT709};
++    for(unsigned i=0;i<3;i++){
++        if(gamuts[i]==policy->tv.gamut)continue;
++        struct dvbridge_policy alternate=*policy;alternate.tv.gamut=gamuts[i];
++        struct cb1_dv_enhanced_source candidate;
++        if(!dvbridge_creative_enhanced_source(&candidate,metadata,bytes,&alternate))return false;
++        if(candidate.family==8){*out=candidate;break;}
++    }
++    return true;
++}
++
++enum dvbridge_creative_status dvbridge_creative_edit(void **output,size_t *output_bytes,
++    const void *metadata,size_t bytes,const struct dvbridge_creative_plan *p,
++    struct dvbridge_creative_edit_report *report)
++{
++    struct dvbridge_creative_edit_report local={.status=DVBRIDGE_CREATIVE_INVALID};
++    if(!report)report=&local;*report=local;
++    if(!output || !output_bytes)return DVBRIDGE_CREATIVE_INVALID;
++    *output=NULL;*output_bytes=0;
++    if(!p || p->status==DVBRIDGE_CREATIVE_INVALID || p->policy.mode!=DVBRIDGE_MODE_ENHANCED_DV ||
++       !metadata || (uintptr_t)metadata%_Alignof(AVDOVIMetadata) ||
++       !dvbridge_metadata_bounds(metadata,bytes) || bytes!=p->source_bytes ||
++       source_hash(metadata,bytes)!=p->source_hash ||
++       dvbridge_policy_validate(&p->policy)!=DVBRIDGE_POLICY_VALID)return DVBRIDGE_CREATIVE_INVALID;
++    AVDOVIMetadata *m=av_memdup(metadata,bytes);if(!m)return DVBRIDGE_CREATIVE_INVALID;
++    struct timespec start,end;bool timed=clock_gettime(CLOCK_MONOTONIC,&start)==0;
++    bool changed=false,rejected=false,unresolved=false;
++    double source_peak=cm4_eotf(p->master_pq/4095);
++    double scene=dvbridge_creative_scene_weight(p);
++    int selected[2]={-1,-1};double influence[2]={0,0},anchor_peak[2]={0,0};
++    bool present[2]={false,false};
++    /* Resolve every family before mutation; compatibility cannot hide an unknown L8. */
++    for(int i=0;i<m->num_ext_blocks;i++){
++        AVDOVIDmData *e=av_dovi_get_ext(m,i);if(e->level!=2 && e->level!=8)continue;
++        unsigned family=e->level==8;present[family]=true;
++        struct trim_fit f={0};
++        struct dvbridge_creative_coverage *coverage=e->level==8?&report->l8_coverage:&report->l2_coverage;
++        if(e->level==8){
++            struct dvbridge_cm4_controls raw;struct dvbridge_cm4_coefficients decoded;
++            if(!cm4_controls(e,&raw) || !cm4_decode(&decoded,&raw)){av_free(m);return report->status;}
++            coverage->present|=decoded.present;
++        }else coverage->present|=31;
++        if(!fit_anchor(&f,p,m,e)){unresolved=true;continue;}
++        if(f.influence>0 && (f.influence>influence[family] ||
++           (f.influence==influence[family] && f.anchor_peak>anchor_peak[family]))){
++            selected[family]=i;influence[family]=f.influence;anchor_peak[family]=f.anchor_peak;
++        }
++    }
++    bool identity=scene==0;
++    if(!unresolved && !identity)for(unsigned family=0;family<2;family++){
++        if(!present[family])continue;
++        int i=selected[family];
++        if(i<0){rejected=true;break;}
++        AVDOVIDmData *e=av_dovi_get_ext(m,i);if(e->level!=2 && e->level!=8)continue;
++        struct trim_fit f={0};unsigned words[5];
++        if(!fit_anchor(&f,p,m,e) || !fit_samples(&f,source_peak) || !fit_words(&f,words,report)){
++            rejected=true;break;
++        }
++        struct dvbridge_creative_coverage *coverage=e->level==8?&report->l8_coverage:&report->l2_coverage;
++        for(int j=0;j<5;j++)if(words[j]!=f.source[j]){changed=true;coverage->edited|=1u<<j;}
++        if(e->level==8){
++            write_l8_words(e,words);struct dvbridge_cm4_controls check;
++            if(!cm4_controls(e,&check)){av_free(m);return report->status;}
++        }else{
++            e->l2.trim_slope=words[0];e->l2.trim_offset=words[1];e->l2.trim_power=words[2];
++            e->l2.trim_chroma_weight=words[3];e->l2.trim_saturation_gain=words[4];
++        }
++    }
++    if(rejected || unresolved){
++        memcpy(m,metadata,bytes);report->l2_coverage.edited=report->l8_coverage.edited=0;
++        report->status=DVBRIDGE_CREATIVE_UNSUPPORTED;
++        report->reason=unresolved?DVBRIDGE_CREATIVE_EDIT_TARGET_UNRESOLVED:DVBRIDGE_CREATIVE_EDIT_NOT_REPRESENTABLE;
++    }else{
++        report->status=changed?DVBRIDGE_CREATIVE_READY:DVBRIDGE_CREATIVE_NEUTRAL;
++        if(!present[0] && !present[1])report->reason=DVBRIDGE_CREATIVE_NO_ANCHOR;
++    }
++    report->l2_coverage.preserved=report->l2_coverage.present&~report->l2_coverage.edited;
++    report->l8_coverage.preserved=report->l8_coverage.present&~report->l8_coverage.edited;
++    report->l8_coverage.one_anchor=p->l8_coverage.one_anchor;
++    if(timed && clock_gettime(CLOCK_MONOTONIC,&end)==0)
++        report->fit_ns=(uint64_t)(end.tv_sec-start.tv_sec)*1000000000+end.tv_nsec-start.tv_nsec;
++    *output=m;*output_bytes=bytes;
++    return report->status;
++}
++
++bool dvbridge_creative_trim_rgb(const struct dvbridge_creative_plan *p,const double input[3],double out[3])
++{
++    if(!p || !input || !out || p->status==DVBRIDGE_CREATIVE_INVALID || p->policy.tv.peak_nits<=0)return false;
++    return cb1_trim_rgb(out,input,p->policy.tv.peak_nits,p->codes);
++}
+diff --git a/video/out/gpu_next/cb1/dvbridge_creative.h b/video/out/gpu_next/cb1/dvbridge_creative.h
+new file mode 100644
+index 0000000..bb9ddc8
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_creative.h
+@@ -0,0 +1,142 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef DVBRIDGE_CREATIVE_H
++#define DVBRIDGE_CREATIVE_H
++#include <stddef.h>
++#include <stdint.h>
++#include <stdbool.h>
++#include <libplacebo/colorspace.h>
++#include "cb1_cmv40.h"
++#include "dvbridge_policy.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum dvbridge_creative_status {
++    DVBRIDGE_CREATIVE_INVALID, DVBRIDGE_CREATIVE_UNSUPPORTED,
++    DVBRIDGE_CREATIVE_NEUTRAL, DVBRIDGE_CREATIVE_READY
++};
++enum dvbridge_creative_backend {
++    DVBRIDGE_CREATIVE_NONE, DVBRIDGE_CREATIVE_CM29,
++    DVBRIDGE_CREATIVE_CM29_COMPATIBILITY, DVBRIDGE_CREATIVE_PRESERVE_CM4,
++    DVBRIDGE_CREATIVE_CM4 /* Independent scalar/spatial contract. */
++};
++enum dvbridge_creative_reason {
++    DVBRIDGE_CREATIVE_OK, DVBRIDGE_CREATIVE_NO_ANCHOR,
++    DVBRIDGE_CREATIVE_CM4_EDIT_UNQUALIFIED, DVBRIDGE_CREATIVE_CM4_RENDER_PARTIAL,
++    DVBRIDGE_CREATIVE_SPATIAL_UNQUALIFIED, DVBRIDGE_CREATIVE_DETAIL_NO_COMPRESSION,
++    DVBRIDGE_CREATIVE_EDIT_NOT_REPRESENTABLE, DVBRIDGE_CREATIVE_EDIT_TARGET_UNRESOLVED,
++    DVBRIDGE_CREATIVE_MASTERING_UNSUPPORTED, DVBRIDGE_CREATIVE_MASTERING_INCONSISTENT,
++    DVBRIDGE_CREATIVE_STATIC_MISSING_L1, DVBRIDGE_CREATIVE_STATIC_UNUSABLE_L1
++};
++enum dvbridge_cm4_target_origin {
++    DVBRIDGE_CM4_PRESET, DVBRIDGE_CM4_CUSTOM, DVBRIDGE_CM4_MANUAL
++};
++enum dvbridge_cm4_target_status {
++    DVBRIDGE_CM4_NO_CONTROLS, DVBRIDGE_CM4_TARGETS_RESOLVED,
++    DVBRIDGE_CM4_UNKNOWN_TARGET, DVBRIDGE_CM4_INCOMPATIBLE_TARGETS
++};
++enum dvbridge_cm4_presence {
++    DVBRIDGE_CM4_PRIMARY=1u, DVBRIDGE_CM4_MID_CONTRAST=2u,
++    DVBRIDGE_CM4_CLIP_TRIM=4u, DVBRIDGE_CM4_SATURATION=8u,
++    DVBRIDGE_CM4_HUE=16u
++};
++struct dvbridge_cm4_target {
++    uint8_t display_index;
++    uint16_t min_pq, max_pq;
++    struct pl_raw_primaries primaries;
++    enum pl_color_transfer transfer;
++    enum dvbridge_cm4_target_origin origin;
++    bool min_pq_present; /* Preset/manual black level is not inferred. */
++};
++struct dvbridge_cm4_controls {
++    uint16_t primary[6]; /* Slope, offset, power, chroma, saturation, ms. */
++    uint16_t mid_contrast, clip_trim;
++    uint8_t saturation[6], hue[6];
++    uint32_t present_fields;
++};
++struct dvbridge_cm4_anchor {
++    struct dvbridge_cm4_target target;
++    struct dvbridge_cm4_controls controls;
++    bool present;
++};
++#define DVBRIDGE_CM4_SCALAR_API 1
++struct dvbridge_creative_coverage {
++    uint32_t present, applied, preserved, edited, one_anchor;
++};
++#define DVBRIDGE_CM4_ALGORITHM "cb1-cm4-v1"
++#define DVBRIDGE_DV_ENHANCED_ALGORITHM "cb1-dve-v7"
++struct dvbridge_creative_edit_report {
++    enum dvbridge_creative_status status;
++    enum dvbridge_creative_reason reason;
++    struct dvbridge_creative_coverage l2_coverage, l8_coverage;
++    double maximum_pq_error, maximum_relative_chroma_error, maximum_hue_error;
++    /* Worst normalized search score; acceptance also checks chroma/hue guards. */
++    double reference_error_before, reference_error_after;
++    uint32_t candidate_evaluations;
++    uint64_t fit_ns;
++    bool cache_hit;
++};
++/* Decoded multipliers, absolute-linear basis and bounded signed adjustments. */
++struct dvbridge_cm4_coefficients {
++    double peak_nits, sop[3], chroma_base, saturation_gain, mid_exponent;
++    double clip_strength, detail_mix, secondary_gain[6], secondary_rotation[6];
++    double luma[3], hue_centres[6], rgb_to_lms[9], lms_to_rgb[9];
++    uint32_t present, one_anchor;
++};
++#define DVBRIDGE_L2_DETAIL_API 1
++enum dvbridge_detail_state {
++    DVBRIDGE_DETAIL_ABSENT, DVBRIDGE_DETAIL_SENTINEL,
++    DVBRIDGE_DETAIL_NUMERIC, DVBRIDGE_DETAIL_UNRESOLVED
++};
++/* Expert metadata resolution only: no qualified MS-to-spatial operator.
++ * NUMERIC resolves a code, not a native strength; SENTINEL retains -1.
++ * Endpoints are real selected anchors only, never a synthesized master. */
++struct dvbridge_l2_detail {
++    enum dvbridge_detail_state state;
++    uint8_t level, num_anchors;
++    int16_t codes[2];
++    uint16_t target_pq[2];
++    double upper_weight, code; /* Independent CB1 PQ interpolation, if NUMERIC. */
++    bool executed; /* False while the spatial operator remains unqualified. */
++};
++struct dvbridge_creative_plan {
++    enum dvbridge_creative_status status;
++    enum dvbridge_creative_backend backend;
++    enum dvbridge_creative_reason reason;
++    struct dvbridge_policy policy;
++    uint16_t analysis[3]; /* Effective L1 min,max,avg, with L3 applied once. */
++    double target_pq, master_pq, codes[5]; /* SOP, chroma, saturation, 12-bit code domain. */
++    struct pl_raw_primaries mastering_primaries;
++    uint32_t applied_levels, preserved_levels;
++    uint64_t source_hash;
++    size_t source_bytes;
++    bool cm4, l1_present, l3_present, anchor_present, mastering_primaries_present;
++    bool analysis_valid; /* Effective L1 is usable, including an all-zero scene. */
++    struct dvbridge_cm4_anchor cm4_lower, cm4_upper;
++    struct dvbridge_cm4_target cm4_output;
++    enum dvbridge_cm4_target_status cm4_targets;
++    double cm4_weight; /* Bounded PQ distance between matching target anchors. */
++    struct dvbridge_creative_coverage l2_coverage, l8_coverage;
++    struct dvbridge_l2_detail l2_detail; /* Expert only; other modes retain zero. */
++    enum cb1_cmv40_status cmv40_status; /* Offline player-led metadata decision. */
++};
++enum dvbridge_creative_status dvbridge_creative_resolve(struct dvbridge_creative_plan *out,
++    const void *metadata, size_t bytes, const struct dvbridge_policy *policy);
++/* Output is a new av_malloc buffer. Caller releases it with av_free. */
++enum dvbridge_creative_status dvbridge_creative_edit(void **output, size_t *output_bytes,
++    const void *metadata, size_t bytes, const struct dvbridge_creative_plan *plan,
++    struct dvbridge_creative_edit_report *report);
++double dvbridge_creative_scene_weight(const struct dvbridge_creative_plan *plan);
++/* Trim-only scalar reference, absolute linear nits before output gamut mapping. */
++bool dvbridge_creative_trim_rgb(const struct dvbridge_creative_plan *plan,
++    const double input[3], double output[3]);
++bool dvbridge_creative_cm4_coefficients(struct dvbridge_cm4_coefficients *out,
++    const struct dvbridge_creative_plan *plan);
++/* Internal decoded-coefficient sampler; coefficients come from the resolver. */
++bool dvbridge_creative_cm4_apply(const struct dvbridge_cm4_coefficients *, const double[3], double[3]);
++bool dvbridge_creative_cm4_trim_rgb(const struct dvbridge_creative_plan *plan,
++    const double input[3], double output[3]);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/video/out/gpu_next/cb1/dvbridge_metadata.h b/video/out/gpu_next/cb1/dvbridge_metadata.h
+new file mode 100644
+index 0000000..f8875fc
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_metadata.h
+@@ -0,0 +1,316 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Metadata wire format: ETSI GS CCM 001 V1.1.1, clauses 6.2 and 6.3.
++ * FFmpeg supplies the metadata layout, byte-order accessors and CRC primitive.
++ * See docs/GPL2-MIGRATION.md for replacement provenance and compatibility.
++ */
++#ifndef MPV_DVBRIDGE_DV_H
++#define MPV_DVBRIDGE_DV_H
++#include <stdint.h>
++#include <stdbool.h>
++#include <string.h>
++#include <stdlib.h>
++#include <math.h>
++#include <stdio.h>
++#include <limits.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#include <libavutil/dovi_meta.h>
++#include <libavutil/intreadwrite.h>
++#include <libavutil/bswap.h>
++#include <libavutil/crc.h>
++#ifdef __cplusplus
++}
++#endif
++#include "dvbridge_metadata_bounds.h"
++#include "mpv_dvbridge_cm4.h"
++#include "cb1_master_ipt.h"
++
++static const int16_t dvbridge_output_ycc[9]={9574,0,13802,9574,-1540,-5348,9574,17610,0};
++static const uint16_t dvbridge_output_lms[9]={7222,8771,390,2654,12430,1300,0,422,15962};
++#define DVBRIDGE_SOURCE_TRANSPORT 1
++
++/* Public state layout retained for the player's transactional frame owner. */
++struct dvbridge_dv {
++    uint8_t payload[512],previous[512];
++    unsigned size,previous_size,id;
++    uint32_t packets[640],count;
++    uint64_t frames,changes;
++    double last_pts;
++    int source_w,source_h,dest_x,dest_y,dest_w,dest_h;
++    int target_w,target_h;
++    bool fel_verified,source_transport,profile5_transport,ipt_transport;
++    unsigned compatibility_omissions;
++};
++
++static inline bool dvbridge_dv_wire_rational(AVRational value,int64_t scale,int64_t low,int64_t high)
++{
++    if(value.den<=0)return false;
++    int64_t numerator=(int64_t)value.num*scale;
++    return numerator%value.den==0 && numerator/value.den>=low && numerator/value.den<=high;
++}
++
++static inline bool dvbridge_dv_profile5(const AVDOVIMetadata *metadata)
++{
++    const AVDOVIRpuDataHeader *header=av_dovi_get_header(metadata);
++    return header->vdr_rpu_profile==0 && header->bl_video_full_range_flag;
++}
++
++static inline bool cb1_wire_signal_space(const AVDOVIMetadata *metadata,bool ipt)
++{
++    const AVDOVIColorMetadata *color=av_dovi_get_color(metadata);
++    return av_dovi_get_header(metadata)->vdr_bit_depth==12 && color->signal_bit_depth==12 &&
++        color->signal_color_space==(ipt?2:0) && color->signal_full_range_flag==1 &&
++        color->signal_eotf==65535 && color->signal_eotf_param0==0 &&
++        color->signal_eotf_param1==0 && color->signal_eotf_param2==0;
++}
++
++static inline bool cb1_wire_signal(const AVDOVIMetadata *metadata)
++{
++    return cb1_wire_signal_space(metadata,false);
++}
++
++static inline bool cb1_wire_offsets_space(const AVDOVIColorMetadata *color,bool ipt)
++{
++    for(unsigned channel=0;channel<3;channel++){
++        AVRational value=color->ycc_to_rgb_offset[channel];
++        if(value.den<=0 || (ipt && !channel?value.num!=0:
++            (int64_t)value.num*(channel?2:16)!=value.den))return false;
++    }
++    return true;
++}
++
++static inline bool cb1_wire_offsets(const AVDOVIColorMetadata *color)
++{
++    return cb1_wire_offsets_space(color,false);
++}
++
++static inline bool dvbridge_dv_source_transport_valid(const AVDOVIMetadata *metadata,bool ipt)
++{
++    const AVDOVIColorMetadata *color=av_dovi_get_color(metadata);
++    if(!cb1_wire_signal_space(metadata,ipt) || color->signal_chroma_format ||
++       !cb1_wire_offsets_space(color,ipt))return false;
++    const AVRational *matrix[2]={color->ycc_to_rgb_matrix,color->rgb_to_lms_matrix};
++    for(unsigned index=0;index<2;index++){
++        double values[9];
++        for(unsigned element=0;element<9;element++){
++            AVRational value=matrix[index][element];
++            if(!dvbridge_dv_wire_rational(value,index?16384:8192,INT16_MIN,INT16_MAX))return false;
++            values[element]=(double)value.num/value.den;
++        }
++        double a=values[4]*values[8]-values[5]*values[7];
++        double b=values[3]*values[8]-values[5]*values[6];
++        double c=values[3]*values[7]-values[4]*values[6];
++        double determinant=values[0]*a-values[1]*b+values[2]*c;
++        if(!isfinite(determinant) || fabs(determinant)<1e-8)return false;
++    }
++    return true;
++}
++
++static inline bool dvbridge_dv_source_transport(const AVDOVIMetadata *metadata)
++{
++    return dvbridge_dv_source_transport_valid(metadata,false);
++}
++
++/* Exact Master P5 IPT carrier; Standard alone uses characterized Fast reshaping. */
++static inline bool dvbridge_dv_profile5_transport(const AVDOVIMetadata *metadata)
++{
++    const AVDOVIRpuDataHeader *header=av_dovi_get_header(metadata);
++    return dvbridge_dv_profile5(metadata) && header->bl_bit_depth==10 &&
++        header->disable_residual_flag && dvbridge_dv_source_transport_valid(metadata,true);
++}
++
++static inline bool dvbridge_dv_source_matches_output(const AVDOVIMetadata *metadata)
++{
++    if(!cb1_wire_signal(metadata))return false;
++    const AVDOVIColorMetadata *color=av_dovi_get_color(metadata);
++    for(unsigned element=0;element<9;element++){
++        AVRational ycc=color->ycc_to_rgb_matrix[element],lms=color->rgb_to_lms_matrix[element];
++        if(ycc.den<=0 || lms.den<=0 ||
++           (int64_t)ycc.num*8192!=(int64_t)dvbridge_output_ycc[element]*ycc.den ||
++           (int64_t)lms.num*16384!=(int64_t)dvbridge_output_lms[element]*lms.den)return false;
++    }
++    return cb1_wire_offsets(color);
++}
++
++static inline bool dvbridge_dv_bounds(const AVDOVIMetadata *metadata,size_t bytes)
++{
++    return dvbridge_metadata_bounds(metadata,bytes) && metadata->num_ext_blocks>0;
++}
++
++static inline bool dvbridge_dv_geometry(struct dvbridge_dv *state,int w,int h,int x,int y,int dw,int dh)
++{
++    int ow=state->target_w?state->target_w:3840,oh=state->target_h?state->target_h:2160;
++    if(w<=0 || h<=0 || w>3840 || h>2160 || dw<=0 || dh<=0 || x<0 || y<0 ||
++       ow<=0 || oh<=0 || dw>ow || dh>oh || x>ow-dw || y>oh-dh || (x&1) || (dw&1) ||
++       fabs((double)dw*h/w-dh)>1.01)return false;
++    state->source_w=w;state->source_h=h;state->dest_x=x;state->dest_y=y;state->dest_w=dw;state->dest_h=dh;
++    return true;
++}
++
++static inline bool dvbridge_dv_area(struct dvbridge_dv *state,unsigned left,unsigned right,
++                                   unsigned top,unsigned bottom,unsigned out[4])
++{
++    unsigned w=state->source_w?state->source_w:3840,h=state->source_h?state->source_h:2160;
++    unsigned ow=state->target_w?state->target_w:3840,oh=state->target_h?state->target_h:2160;
++    int dw=state->dest_w?state->dest_w:ow,dh=state->dest_h?state->dest_h:oh;
++    if(left>=w || right>=w-left || top>=h || bottom>=h-top)return false;
++    out[0]=state->dest_x+lround((double)left*dw/w);
++    out[1]=ow-state->dest_x-dw+lround((double)right*dw/w);
++    out[2]=state->dest_y+lround((double)top*dh/h);
++    out[3]=oh-state->dest_y-dh+lround((double)bottom*dh/h);
++    return out[0]+out[1]<ow && out[2]+out[3]<oh;
++}
++
++static inline void dvbridge_dv_u16(struct dvbridge_dv *state,unsigned value)
++{
++    AV_WB16(state->payload+state->size,value);state->size+=2;
++}
++static inline void dvbridge_dv_u32(struct dvbridge_dv *state,unsigned value)
++{
++    AV_WB32(state->payload+state->size,value);state->size+=4;
++}
++static inline uint32_t dvbridge_dv_crc(const uint8_t *data,size_t size)
++{
++    return av_bswap32(av_crc(av_crc_get_table(AV_CRC_32_IEEE),UINT32_MAX,data,size));
++}
++
++struct cb1_wire_block {const AVDOVIDmData *data;unsigned rank,index;};
++static inline int cb1_wire_block_compare(const void *first,const void *second)
++{
++    const struct cb1_wire_block *a=(const struct cb1_wire_block *)first,*b=(const struct cb1_wire_block *)second;
++    if(a->rank!=b->rank)return a->rank>b->rank?1:-1;
++    return (a->index>b->index)-(a->index<b->index);
++}
++
++static inline bool cb1_wire_append(struct dvbridge_dv *state,unsigned level,const uint8_t *bytes,unsigned count)
++{
++    if(count>sizeof(state->payload)-5 || state->size>sizeof(state->payload)-5-count)return false;
++    dvbridge_dv_u32(state,count);state->payload[state->size++]=level;
++    memcpy(state->payload+state->size,bytes,count);state->size+=count;
++    state->payload[70]++;
++    return true;
++}
++
++/* Failed operations have no output payload. The owner commits only success. */
++static inline bool dvbridge_dv_metadata_output(struct dvbridge_dv *state,const AVDOVIMetadata *metadata,
++                                              double pts,const unsigned margins[4],bool force_refresh)
++{
++    if(!metadata || !isfinite(pts))return false;
++    const AVDOVIRpuDataHeader *header=av_dovi_get_header(metadata);
++    const AVDOVIColorMetadata *color=av_dovi_get_color(metadata);
++    if((header->disable_residual_flag!=1 && !state->fel_verified && !dvbridge_dv_is_mel(metadata)) ||
++       color->signal_eotf!=65535 || (color->signal_color_space!=0 && color->signal_color_space!=2) ||
++       color->signal_eotf_param0 || color->signal_eotf_param1 || color->signal_eotf_param2 ||
++       color->source_min_pq>color->source_max_pq || color->source_max_pq>4095 ||
++       metadata->num_ext_blocks<=0 || metadata->num_ext_blocks>AV_DOVI_MAX_EXT_BLOCKS ||
++       (state->source_transport && !(state->profile5_transport?
++           dvbridge_dv_profile5_transport(metadata):dvbridge_dv_source_transport(metadata))) ||
++       (state->ipt_transport && (state->source_transport || !dvbridge_dv_source_transport(metadata))))return false;
++    uint8_t base[71]={0};
++    bool repeat=state->frames && pts==state->last_pts;
++    bool discontinuity=!state->frames || pts<state->last_pts || pts-state->last_pts>0.1;
++    base[1]=force_refresh?1:repeat?state->previous[1]:discontinuity?1:color->scene_refresh_flag;
++    for(unsigned element=0;element<9;element++){
++        AVRational a=color->ycc_to_rgb_matrix[element],b=color->rgb_to_lms_matrix[element];
++        unsigned ycc=state->source_transport?(uint16_t)((int64_t)a.num*8192/a.den):
++            (uint16_t)(state->ipt_transport?cb1_ipt_output_ycc[element]:dvbridge_output_ycc[element]);
++        unsigned lms=state->source_transport?(uint16_t)((int64_t)b.num*16384/b.den):
++            (uint16_t)(state->ipt_transport?cb1_ipt_output_lms[element]:dvbridge_output_lms[element]);
++        AV_WB16(base+2+element*2,ycc);AV_WB16(base+32+element*2,lms);
++    }
++    AV_WB32(base+20,state->profile5_transport || state->ipt_transport?0:16777216);AV_WB32(base+24,134217728);AV_WB32(base+28,134217728);
++    AV_WB16(base+50,65535);base[60]=12;base[61]=state->profile5_transport || state->ipt_transport?2:0;base[62]=1;base[63]=1;
++    AV_WB16(base+64,color->source_min_pq);AV_WB16(base+66,color->source_max_pq);
++    AV_WB16(base+68,state->source_transport || state->ipt_transport?color->source_diagonal:42);
++    memcpy(state->payload,base,sizeof(base));state->size=sizeof(base);
++    struct cb1_wire_block blocks[AV_DOVI_MAX_EXT_BLOCKS];
++    for(int index=0;index<metadata->num_ext_blocks;index++){
++        const AVDOVIDmData *data=av_dovi_get_ext(metadata,index);
++        unsigned level=data->level;
++        unsigned rank=level+((level==3 || (level>=8 && level<=11) || level==254)?256:0);
++        blocks[index]=(struct cb1_wire_block){data,rank,(unsigned)index};
++    }
++    qsort(blocks,metadata->num_ext_blocks,sizeof(*blocks),cb1_wire_block_compare);
++    unsigned l1_count=0,l5_count=0,targets[AV_DOVI_MAX_EXT_BLOCKS],target_count=0;
++    for(int index=0;index<metadata->num_ext_blocks;index++){
++        const AVDOVIDmData *data=blocks[index].data;
++        unsigned values[7],words=0;uint8_t bytes[32];
++        switch(data->level){
++        case 1:
++            if(l5_count)return false;
++            l1_count++;words=3;
++            values[0]=data->l1.min_pq;values[1]=data->l1.max_pq;values[2]=data->l1.avg_pq;
++            if(values[0]>values[2] || values[2]>values[1])return false;
++            break;
++        case 2:
++            if(l5_count)return false;
++            words=7;values[0]=data->l2.target_max_pq;values[1]=data->l2.trim_slope;
++            values[2]=data->l2.trim_offset;values[3]=data->l2.trim_power;
++            values[4]=data->l2.trim_chroma_weight;values[5]=data->l2.trim_saturation_gain;
++            values[6]=(uint16_t)data->l2.ms_weight;
++            for(unsigned t=0;t<target_count;t++)if(targets[t]==values[0])return false;
++            targets[target_count++]=values[0];break;
++        case 5:
++            if(l1_count!=1 || l5_count++)return false;
++            words=4;memcpy(values,margins,4*sizeof(*margins));break;
++        case 6:continue;
++        case 3:case 4:case 8:case 9:case 10:case 11:case 254:{
++            if(data->dvbridge_raw_magic!=0x41424456)return false;
++            int length=dvbridge_cm4_wire(data->level,data->dvbridge_original_bytes,data->dvbridge_original_length,bytes);
++            if(length<0){
++                fprintf(stderr,"DVBRIDGE_CM4_REJECT level=%d length=%u\n",data->level,data->dvbridge_original_length);
++                return false;
++            }
++            if(!cb1_wire_append(state,data->level,bytes,(unsigned)length))return false;
++            continue;
++        }
++        default:
++            fprintf(stderr,"DVBRIDGE_DV_UNSUPPORTED_METADATA level=%d\n",data->level);return false;
++        }
++        for(unsigned word=0;word<words;word++){
++            if(values[word]>4095 && !(data->level==2 && word==6 && values[word]==65535))return false;
++            AV_WB16(bytes+word*2,values[word]);
++        }
++        if(!cb1_wire_append(state,data->level,bytes,words*2))return false;
++    }
++    if(l1_count!=1)return false;
++    /* An RPU without L5 states no active area, and none is invented for it: a
++     * full-raster L5 it never carried makes a display apply positive L2 lift to
++     * the whole frame, letterbox bars included. Borders added by the player's
++     * own placement are still described. */
++    if(!l5_count && (margins[0] || margins[1] || margins[2] || margins[3])){
++        uint8_t bytes[8];for(unsigned i=0;i<4;i++)AV_WB16(bytes+i*2,margins[i]);
++        if(!cb1_wire_append(state,5,bytes,sizeof(bytes)))return false;
++    }
++    if(state->payload[70]>AV_DOVI_MAX_EXT_BLOCKS)return false;
++    if(state->frames && (state->previous_size!=state->size || memcmp(state->previous,state->payload,state->size))){
++        state->id=(state->id+1)&15;state->changes++;
++    }
++    memcpy(state->previous,state->payload,state->size);state->previous_size=state->size;
++    state->count=1+(state->size>119?(state->size-119+120)/121:0);
++    if(state->count>5)return false;
++    memset(state->packets,0,sizeof(state->packets));
++    unsigned consumed=0;
++    for(unsigned index=0;index<state->count;index++){
++        uint8_t packet[128]={0};
++        unsigned type=state->count==1?0:index==0?1:index+1==state->count?3:2;
++        packet[0]=type<<6;packet[1]=(state->id<<4)|state->id;
++        unsigned start=index?3:5,room=124-start;
++        unsigned remaining=state->size-consumed,take=remaining<room?remaining:room;
++        if(!index)AV_WB16(packet+3,state->size);
++        memcpy(packet+start,state->payload+consumed,take);consumed+=take;
++        AV_WB32(packet+124,dvbridge_dv_crc(packet,124));
++        if(dvbridge_dv_crc(packet,sizeof(packet)))return false;
++        for(unsigned byte=0;byte<sizeof(packet);byte++)state->packets[index*128+byte]=packet[byte];
++    }
++    state->last_pts=pts;state->frames++;
++    return true;
++}
++
++static inline bool dvbridge_dv_metadata(struct dvbridge_dv *state,const AVDOVIMetadata *metadata,
++                                       double pts,const unsigned margins[4])
++{
++    return dvbridge_dv_metadata_output(state,metadata,pts,margins,false);
++}
++#endif
+diff --git a/video/out/gpu_next/cb1/dvbridge_metadata_bounds.h b/video/out/gpu_next/cb1/dvbridge_metadata_bounds.h
+new file mode 100644
+index 0000000..2807d51
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_metadata_bounds.h
+@@ -0,0 +1,71 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef DVBRIDGE_METADATA_BOUNDS_H
++#define DVBRIDGE_METADATA_BOUNDS_H
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#include <libavutil/dovi_meta.h>
++#ifdef __cplusplus
++}
++#define DVBRIDGE_META_ALIGN(T) alignof(T)
++#else
++#define DVBRIDGE_META_ALIGN(T) _Alignof(T)
++#endif
++
++/* Validate the matched FFmpeg storage layout before using its offset accessors.
++ * No pointed-to region is read here; transport eligibility is a separate check. */
++static inline bool dvbridge_metadata_bounds(const void *metadata, size_t bytes)
++{
++    if (!metadata || bytes < sizeof(AVDOVIMetadata) ||
++        (uintptr_t)metadata % DVBRIDGE_META_ALIGN(AVDOVIMetadata))
++        return false;
++    const AVDOVIMetadata *m = (const AVDOVIMetadata *)metadata;
++    if (m->num_ext_blocks < 0 || m->num_ext_blocks > AV_DOVI_MAX_EXT_BLOCKS)
++        return false;
++    const size_t offsets[] = {
++        m->header_offset, m->mapping_offset, m->color_offset, m->ext_block_offset
++    };
++    const size_t sizes[] = {
++        sizeof(AVDOVIRpuDataHeader), sizeof(AVDOVIDataMapping),
++        sizeof(AVDOVIColorMetadata), sizeof(AVDOVIDmData)
++    };
++    const size_t alignments[] = {
++        DVBRIDGE_META_ALIGN(AVDOVIRpuDataHeader), DVBRIDGE_META_ALIGN(AVDOVIDataMapping),
++        DVBRIDGE_META_ALIGN(AVDOVIColorMetadata), DVBRIDGE_META_ALIGN(AVDOVIDmData)
++    };
++    unsigned regions = m->num_ext_blocks ? 4 : 3;
++    for (unsigned i = 0; i < regions; ++i) {
++        size_t offset = offsets[i];
++        if (offset < sizeof(*m) || offset > bytes || offset % alignments[i] ||
++            sizes[i] > bytes - offset)
++            return false;
++    }
++    if (!m->num_ext_blocks)
++        return true;
++    size_t stride = m->ext_block_size;
++    return stride >= sizeof(AVDOVIDmData) && stride % DVBRIDGE_META_ALIGN(AVDOVIDmData) == 0 &&
++           (size_t)m->num_ext_blocks <= (bytes - m->ext_block_offset) / stride;
++}
++#undef DVBRIDGE_META_ALIGN
++
++static inline bool dvbridge_dv_is_mel(const AVDOVIMetadata *metadata)
++{
++    if (!metadata) return false;
++    const AVDOVIRpuDataHeader *header = av_dovi_get_header(metadata);
++    const AVDOVIDataMapping *mapping = av_dovi_get_mapping(metadata);
++    if (header->disable_residual_flag || header->coef_log2_denom > 32 ||
++        mapping->nlq_method_idc != AV_DOVI_NLQ_LINEAR_DZ)
++        return false;
++    const uint64_t maximum = UINT64_C(1) << header->coef_log2_denom;
++    for (unsigned channel = 0; channel < 3; ++channel) {
++        const AVDOVINLQParams *nlq = &mapping->nlq[channel];
++        if (nlq->nlq_offset || nlq->vdr_in_max != maximum ||
++            nlq->linear_deadzone_slope || nlq->linear_deadzone_threshold)
++            return false;
++    }
++    return true;
++}
++#endif
+diff --git a/video/out/gpu_next/cb1/dvbridge_placebo.c b/video/out/gpu_next/cb1/dvbridge_placebo.c
+new file mode 100644
+index 0000000..390d596
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_placebo.c
+@@ -0,0 +1,181 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Validate parsed Dolby Vision metadata before handing reshaping parameters to libplacebo. */
++#include "dvbridge_placebo.h"
++#include "cb1_hdr10_expert.h"
++#include "dvbridge_metadata.h"
++#include "dvbridge_creative.h"
++#include <libplacebo/utils/libav.h>
++#include <math.h>
++
++enum pl_chroma_location dvbridge_map_chroma(enum AVChromaLocation location)
++{
++    return pl_chroma_from_av(location);
++}
++
++bool dvbridge_hdr10_target(struct pl_color_space *out, const void *metadata, size_t bytes)
++{
++    if (!out || !metadata || (uintptr_t)metadata % _Alignof(AVDOVIMetadata) ||
++        !dvbridge_metadata_bounds(metadata, bytes))
++        return false;
++    const AVDOVIColorMetadata *color = av_dovi_get_color(metadata);
++    const AVDOVIDmData *l6 = av_dovi_find_level(metadata, 6);
++    float peak = l6 && l6->l6.max_luminance > 0 && l6->l6.max_luminance <= 10000
++        ? l6->l6.max_luminance : 0;
++    if (!peak && color->source_max_pq > 0 && color->source_max_pq <= 4095)
++        peak = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, color->source_max_pq / 4095.0f);
++    if (!isfinite(peak) || peak < 1 || peak > 10000)
++        return false;
++    *out = (struct pl_color_space){
++        .primaries = PL_COLOR_PRIM_BT_2020, .transfer = PL_COLOR_TRC_PQ,
++        .hdr = {.min_luma = PL_COLOR_HDR_BLACK, .max_luma = peak},
++    };
++    return true;
++}
++
++bool dvbridge_get_hdr10_metadata(struct dvbridge_hdr10_metadata *out,
++                                const void *metadata, size_t bytes)
++{
++    if (!out || !metadata || (uintptr_t)metadata % _Alignof(AVDOVIMetadata) ||
++        !dvbridge_metadata_bounds(metadata, bytes))
++        return false;
++    *out = (struct dvbridge_hdr10_metadata){0};
++    struct pl_color_space target;
++    if (!dvbridge_hdr10_target(&target, metadata, bytes))
++        return false;
++    out->max_luminance = (unsigned)ceilf(target.hdr.max_luma);
++    const AVDOVIDmData *l6 = av_dovi_find_level(metadata, 6);
++    if (l6 && l6->l6.max_luminance > 0 && l6->l6.max_luminance <= 10000) {
++        out->level6 = true;
++    }
++    /* Source CLL/FALL do not measure the tone-mapped output. Zero means unknown. */
++    return true;
++}
++
++bool dvbridge_hdr10_session_init(struct dvbridge_hdr10_session *out,
++                                 const void *metadata, size_t bytes)
++{
++    struct dvbridge_color mapped;
++    struct dvbridge_hdr10_session candidate = {0};
++    if (!out || !dvbridge_map_color(&mapped, metadata, bytes, true) ||
++        !dvbridge_hdr10_target(&candidate.target, metadata, bytes) ||
++        !dvbridge_get_hdr10_metadata(&candidate.output, metadata, bytes))
++        return false;
++    *out = candidate;
++    return true;
++}
++
++bool dvbridge_map_color(struct dvbridge_color *out, const void *metadata,
++                       size_t bytes, bool enhancement_layer_paired)
++{
++    if (!out || !metadata || (uintptr_t)metadata % _Alignof(AVDOVIMetadata))
++        return false;
++    const AVDOVIMetadata *m = metadata;
++    if (!dvbridge_metadata_bounds(m, bytes))
++        return false;
++    const AVDOVIRpuDataHeader *h = av_dovi_get_header(m);
++    const AVDOVIDataMapping *map = av_dovi_get_mapping(m);
++    const AVDOVIColorMetadata *color = av_dovi_get_color(m);
++    if ((h->disable_residual_flag != 0 && h->disable_residual_flag != 1) ||
++        color->signal_eotf != 65535 ||
++        (color->signal_color_space != 0 && color->signal_color_space != 2) ||
++        color->signal_eotf_param0 || color->signal_eotf_param1 || color->signal_eotf_param2 ||
++        color->source_min_pq > color->source_max_pq || color->source_max_pq > 4095)
++        return false;
++    if (h->bl_bit_depth < 8 || h->bl_bit_depth > 16 || h->coef_log2_denom > 30)
++        return false;
++    if (!h->disable_residual_flag &&
++        (h->el_bit_depth < 8 || h->el_bit_depth > 16 ||
++         map->nlq_method_idc != AV_DOVI_NLQ_LINEAR_DZ))
++        return false;
++    for (int c = 0; c < 3; ++c) {
++        const AVDOVIReshapingCurve *curve = &map->curves[c];
++        if (curve->num_pivots < 2 || curve->num_pivots > 9)
++            return false;
++        if (!color->ycc_to_rgb_offset[c].den)
++            return false;
++        for (int p = 0; p < curve->num_pivots; ++p) {
++            if (curve->pivots[p] >= (1u << h->bl_bit_depth) ||
++                (p && curve->pivots[p] < curve->pivots[p - 1]))
++                return false;
++        }
++        for (int p = 0; p + 1 < curve->num_pivots; ++p) {
++            if (curve->mapping_idc[p] == AV_DOVI_MAPPING_POLYNOMIAL) {
++                if (curve->poly_order[p] > 2)
++                    return false;
++            } else if (curve->mapping_idc[p] == AV_DOVI_MAPPING_MMR) {
++                if (curve->mmr_order[p] < 1 || curve->mmr_order[p] > 3)
++                    return false;
++            } else {
++                return false;
++            }
++        }
++    }
++    for (int i = 0; i < 9; ++i)
++        if (!color->ycc_to_rgb_matrix[i].den || !color->rgb_to_lms_matrix[i].den)
++            return false;
++    struct dvbridge_color candidate = {0};
++    pl_map_avdovi_metadata(&candidate.color, &candidate.repr, &candidate.dovi, m);
++    // 仅有基础层时继续使用本帧映射，关闭依赖增强层残差的 NLQ。
++    if (!enhancement_layer_paired)
++        candidate.dovi.nlq_active = false;
++    *out = candidate;
++    out->repr.dovi = &out->dovi;
++    return true;
++}
++
++bool dvbridge_reference_map(struct dvbridge_color *out, struct pl_color_space *nominal,
++                           struct dvbridge_hdr10_metadata *signal,
++                           const struct dvbridge_policy *policy,
++                           const void *metadata, size_t bytes, bool paired)
++{
++    if (!out || !nominal || !signal || dvbridge_policy_validate(policy) != DVBRIDGE_POLICY_VALID ||
++        (policy->mode != DVBRIDGE_MODE_HDR10_EXPERT &&
++         policy->mode != DVBRIDGE_MODE_ENHANCED_DV))
++        return false;
++    if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT){
++        struct cb1_hdr10_expert_plan plan;
++        if(!cb1_hdr10_expert_prepare(&plan,policy,metadata,bytes,paired))return false;
++        *out=plan.source;out->repr.dovi=&out->dovi;
++        *nominal=plan.target;*signal=plan.signal;
++        return true;
++    }
++    float peak = policy->tv.peak_nits;
++    if (!isfinite(peak) || policy->tv.peak_nits <= 1e-6 || peak <= PL_COLOR_HDR_BLACK ||
++        pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, peak) <=
++        pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, PL_COLOR_HDR_BLACK))
++        return false;
++    struct dvbridge_color mapped;
++    if (!dvbridge_map_color(&mapped, metadata, bytes, paired))
++        return false;
++    const AVDOVIMetadata *m = metadata;
++    const AVDOVIColorMetadata *source = av_dovi_get_color(m);
++    if (source->source_min_pq >= source->source_max_pq)
++        return false;
++    const AVDOVIDmData *l1 = NULL, *l6 = NULL;
++    for (int i = 0; i < m->num_ext_blocks; i++) {
++        const AVDOVIDmData *e = av_dovi_get_ext(m, i);
++        if (e->level == 1) { if (l1) return false; l1 = e; }
++        if (e->level == 6) { if (l6) return false; l6 = e; }
++    }
++    if (!l1 || !l1->l1.max_pq || l1->l1.max_pq > 4095 ||
++         l1->l1.min_pq > l1->l1.avg_pq || l1->l1.avg_pq > l1->l1.max_pq)
++        return false;
++    if (l6) {
++        float minimum = l6->l6.min_luminance / 10000.0f;
++        if (!l6->l6.max_luminance || l6->l6.max_luminance > 10000 || minimum >= l6->l6.max_luminance)
++            return false;
++        mapped.color.hdr.min_luma = minimum;
++        mapped.color.hdr.max_luma = l6->l6.max_luminance;
++    }
++    /* Explicit primaries prevent inference from inventing a source gamut. */
++    mapped.color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
++    mapped.color.hdr.max_cll = mapped.color.hdr.max_fall = 0;
++    enum pl_color_primaries prim = policy->tv.gamut == DVBRIDGE_GAMUT_BT709 ? PL_COLOR_PRIM_BT_709 :
++        policy->tv.gamut == DVBRIDGE_GAMUT_P3_D65 ? PL_COLOR_PRIM_DISPLAY_P3 : PL_COLOR_PRIM_BT_2020;
++    struct pl_color_space target = {.primaries=prim, .transfer=PL_COLOR_TRC_LINEAR,
++        .hdr={.min_luma=PL_COLOR_HDR_BLACK, .max_luma=peak, .prim=*pl_raw_primaries_get(prim)}};
++    *out = mapped; out->repr.dovi = &out->dovi;
++    *nominal = target;
++    *signal = (struct dvbridge_hdr10_metadata){.max_luminance=(unsigned)ceil(policy->tv.peak_nits)};
++    return true;
++}
+diff --git a/video/out/gpu_next/cb1/dvbridge_placebo.h b/video/out/gpu_next/cb1/dvbridge_placebo.h
+new file mode 100644
+index 0000000..aba870b
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_placebo.h
+@@ -0,0 +1,57 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef DVBRIDGE_PLACEBO_H
++#define DVBRIDGE_PLACEBO_H
++#include <stdbool.h>
++#include <stddef.h>
++#include <libplacebo/colorspace.h>
++#include <libavutil/pixfmt.h>
++#include "dvbridge_policy.h"
++
++/* BT.2100 reference display: 1000 cd/m2, zero black, system gamma 1.2.
++ * HLG mastering guesses must never change this normalization. libplacebo
++ * applies inverse OETF, BT.2020 luminance OOTF and the actual PQ encoding. */
++static inline struct pl_color_space cb1_hlg_reference_color(enum pl_color_transfer transfer)
++{
++    struct pl_color_space color=pl_color_space_unknown;
++    color.primaries=PL_COLOR_PRIM_BT_2020;
++    color.transfer=transfer;
++    color.hdr.prim=*pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
++    color.hdr.max_luma=1000;
++    return color;
++}
++#define DVBRIDGE_CHROMA_MAP_API 1
++enum pl_chroma_location dvbridge_map_chroma(enum AVChromaLocation location);
++
++struct dvbridge_color {
++    struct pl_color_space color;
++    struct pl_color_repr repr;
++    struct pl_dovi_metadata dovi;
++};
++
++struct dvbridge_hdr10_metadata {
++    bool level6;
++    unsigned max_luminance, min_luminance, max_cll, max_fall;
++};
++struct dvbridge_hdr10_session {
++    struct pl_color_space target;
++    struct dvbridge_hdr10_metadata output;
++};
++/* Construct a stream target and signal together; failure leaves out unchanged.
++ * Required enhancement-layer pairing is checked when the picture is rendered. */
++bool dvbridge_hdr10_session_init(struct dvbridge_hdr10_session *out,
++                                 const void *metadata, size_t bytes);
++bool dvbridge_get_hdr10_metadata(struct dvbridge_hdr10_metadata *out,
++                                const void *metadata, size_t bytes);
++/* Build a static PQ target in nits; dynamic L1 remains on the source only. */
++bool dvbridge_hdr10_target(struct pl_color_space *out, const void *metadata, size_t bytes);
++
++/* Output owns its mapping; do not copy it without rebinding repr.dovi. */
++bool dvbridge_map_color(struct dvbridge_color *out, const void *metadata,
++                       size_t bytes, bool enhancement_layer_paired);
++/* Expert-only strict source and nominal LINEAR target. Outputs own their values;
++ * color.repr.dovi is rebound exactly as for dvbridge_map_color. */
++bool dvbridge_reference_map(struct dvbridge_color *color, struct pl_color_space *nominal,
++                           struct dvbridge_hdr10_metadata *signal,
++                           const struct dvbridge_policy *policy,
++                           const void *metadata, size_t bytes, bool paired);
++#endif
+diff --git a/video/out/gpu_next/cb1/dvbridge_policy.c b/video/out/gpu_next/cb1/dvbridge_policy.c
+new file mode 100644
+index 0000000..ed226c1
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_policy.c
+@@ -0,0 +1,74 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "dvbridge_policy.h"
++#include <math.h>
++
++bool dvbridge_sdr_target(const struct dvbridge_sdr_profile *p,double *peak,double *gamma,double *black)
++{
++    if(!p || !peak || !gamma || !black || p->preset<DVBRIDGE_SDR_REFERENCE ||
++       p->preset>DVBRIDGE_SDR_CUSTOM ||
++       (p->gamut!=DVBRIDGE_GAMUT_UNSET && p->gamut!=DVBRIDGE_GAMUT_BT709 &&
++        p->gamut!=DVBRIDGE_GAMUT_BT2020))return false;
++    double n=p->preset==DVBRIDGE_SDR_REFERENCE?100:p->preset==DVBRIDGE_SDR_BRIGHT?200:p->peak_nits;
++    double g=p->preset==DVBRIDGE_SDR_REFERENCE?2.4:p->preset==DVBRIDGE_SDR_BRIGHT?2.2:p->gamma;
++    double b=p->preset==DVBRIDGE_SDR_CUSTOM?p->black_nits:0;
++    if(!isfinite(n) || n<20 || n>500 || !isfinite(g) || g<1.8 || g>2.8 ||
++       !isfinite(b) || b<0 || b>5 || b>=n)return false;
++    *peak=n;*gamma=g;*black=b;return true;
++}
++
++enum dvbridge_policy_status dvbridge_policy_validate(const struct dvbridge_policy *policy)
++{
++    if (!policy || policy->mode < DVBRIDGE_MODE_DISABLED ||
++        policy->mode >= DVBRIDGE_MODE_COUNT)
++        return DVBRIDGE_POLICY_INVALID_VALUE;
++    if(policy->mode==DVBRIDGE_MODE_SDR){
++        double peak,gamma,black;
++        return policy->adaptive==DVBRIDGE_ADAPTIVE_A &&
++            dvbridge_sdr_target(&policy->sdr,&peak,&gamma,&black)?
++            DVBRIDGE_POLICY_VALID:DVBRIDGE_POLICY_INVALID_VALUE;
++    }
++    if(policy->adaptive<DVBRIDGE_ADAPTIVE_A || policy->adaptive>DVBRIDGE_ADAPTIVE_B_FP16 ||
++       (policy->adaptive!=DVBRIDGE_ADAPTIVE_A && policy->mode!=DVBRIDGE_MODE_ENHANCED_DV))
++        return DVBRIDGE_POLICY_INVALID_VALUE;
++    const struct dvbridge_tv_profile *tv = &policy->tv;
++    if(policy->lldv_edid_version){
++        if(policy->lldv_edid_version>2 || (policy->mode!=DVBRIDGE_MODE_PLAYER_LED &&
++            policy->mode!=DVBRIDGE_MODE_HDR10_EXPERT))return DVBRIDGE_POLICY_INVALID_VALUE;
++        const double *xy=policy->lldv_primaries;
++        for(unsigned i=0;i<6;i+=2){
++            unsigned j=(i+2)%6;
++            if(!isfinite(xy[i]) || !isfinite(xy[i+1]) || xy[i]<=0 || xy[i+1]<=0 ||
++               xy[i]+xy[i+1]>1.000001 ||
++               (xy[j]-xy[i])*(.3290-xy[i+1])-(xy[j+1]-xy[i+1])*(.3127-xy[i])<=.000001)
++                return DVBRIDGE_POLICY_INVALID_VALUE;
++        }
++    }
++    if (tv->panel < DVBRIDGE_PANEL_UNSET || tv->panel > DVBRIDGE_PANEL_LCD ||
++        tv->gamut < DVBRIDGE_GAMUT_UNSET || tv->gamut > DVBRIDGE_GAMUT_BT2020 ||
++        !isfinite(tv->peak_nits) || tv->peak_nits < 0 || tv->peak_nits > 10000)
++        return DVBRIDGE_POLICY_INVALID_VALUE;
++    const bool calibrated = policy->mode == DVBRIDGE_MODE_HDR10_EXPERT ||
++                            policy->mode == DVBRIDGE_MODE_PLAYER_LED;
++    if (tv->peak_nits == 0 && tv->panel == DVBRIDGE_PANEL_UNSET &&
++        tv->gamut == DVBRIDGE_GAMUT_UNSET)
++        return (calibrated || policy->mode == DVBRIDGE_MODE_ENHANCED_DV) ?
++            DVBRIDGE_POLICY_TV_PROFILE_REQUIRED : DVBRIDGE_POLICY_VALID;
++    if (tv->gamut == DVBRIDGE_GAMUT_UNSET)
++        return DVBRIDGE_POLICY_TV_PROFILE_REQUIRED;
++    /* The maximum Dolby v2 black code is PQ 620, approximately 1.029 nits. */
++    const double max_black = policy->lldv_edid_version==2 ? 1.029 :
++                             policy->lldv_edid_version==1 ? 1 : .5;
++    if(calibrated &&
++       (tv->peak_nits<50 || !isfinite(policy->expert_black_nits) ||
++        policy->expert_black_nits<0 || policy->expert_black_nits>max_black ||
++        policy->expert_black_nits>=tv->peak_nits ||
++        (policy->expert_output_bits && (policy->expert_output_bits<10 || policy->expert_output_bits>16))))
++        return DVBRIDGE_POLICY_INVALID_VALUE;
++    return tv->peak_nits > 0 ? DVBRIDGE_POLICY_VALID : DVBRIDGE_POLICY_INVALID_VALUE;
++}
++
++bool dvbridge_identity_equal(const struct dvbridge_identity *a, const struct dvbridge_identity *b)
++{
++    return a && b && a->stream == b->stream && a->picture == b->picture &&
++           a->revision == b->revision;
++}
+diff --git a/video/out/gpu_next/cb1/dvbridge_policy.h b/video/out/gpu_next/cb1/dvbridge_policy.h
+new file mode 100644
+index 0000000..4d72633
+--- /dev/null
++++ b/video/out/gpu_next/cb1/dvbridge_policy.h
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef DVBRIDGE_POLICY_H
++#define DVBRIDGE_POLICY_H
++#include <stdbool.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum dvbridge_mode {
++    DVBRIDGE_MODE_DISABLED, DVBRIDGE_MODE_STANDARD, DVBRIDGE_MODE_HDR10_BASIC,
++    DVBRIDGE_MODE_HDR10_EXPERT, DVBRIDGE_MODE_ENHANCED_DV,
++    DVBRIDGE_MODE_MASTER_REFERENCE = 5, DVBRIDGE_MODE_HDR10PLUS = 6,
++    DVBRIDGE_MODE_SDR = 7, DVBRIDGE_MODE_PLAYER_LED = 8, DVBRIDGE_MODE_COUNT
++};
++enum dvbridge_panel { DVBRIDGE_PANEL_UNSET, DVBRIDGE_PANEL_OLED, DVBRIDGE_PANEL_LCD };
++enum dvbridge_gamut {
++    DVBRIDGE_GAMUT_UNSET, DVBRIDGE_GAMUT_BT709, DVBRIDGE_GAMUT_P3_D65, DVBRIDGE_GAMUT_BT2020
++};
++struct dvbridge_tv_profile {
++    double peak_nits;
++    enum dvbridge_panel panel;
++    enum dvbridge_gamut gamut;
++};
++#define DVBRIDGE_SDR_POLICY_API 1
++enum dvbridge_sdr_preset { DVBRIDGE_SDR_REFERENCE, DVBRIDGE_SDR_BRIGHT, DVBRIDGE_SDR_CUSTOM };
++struct dvbridge_sdr_profile {
++    enum dvbridge_sdr_preset preset;
++    double peak_nits, gamma, black_nits; /* Custom only; presets have fixed values. */
++    enum dvbridge_gamut gamut; /* Unset retains BT.709 for existing callers. */
++};
++bool dvbridge_sdr_target(const struct dvbridge_sdr_profile *profile,
++    double *peak_nits, double *gamma, double *black_nits);
++enum dvbridge_adaptive_variant {
++    DVBRIDGE_ADAPTIVE_A, DVBRIDGE_ADAPTIVE_B_FP32, DVBRIDGE_ADAPTIVE_B_FP16
++};
++/* Plain value snapshots. Validation neither mutates them nor enables rendering. */
++struct dvbridge_policy {
++    uint64_t revision;
++    enum dvbridge_mode mode;
++    struct dvbridge_tv_profile tv;
++    enum dvbridge_adaptive_variant adaptive;
++    bool master_ipt;
++    /* Expert only; other modes do not consume display-black calibration. */
++    double expert_black_nits;
++    /* Known scanout grid reserves the film ceiling before GUI composition.
++     * Zero requests a floating PQ intermediate, with no transport-grid claim. */
++    unsigned expert_output_bits;
++    bool expert_output_limited;
++    struct dvbridge_sdr_profile sdr;
++    /* Player-led only. RGB xy after EDID quantization correction, with D65. */
++    uint64_t lldv_edid_generation;
++    unsigned lldv_edid_version;
++    double lldv_primaries[6];
++};
++struct dvbridge_identity { uint64_t stream, picture, revision; };
++enum dvbridge_policy_status {
++    DVBRIDGE_POLICY_VALID, DVBRIDGE_POLICY_INVALID_VALUE, DVBRIDGE_POLICY_TV_PROFILE_REQUIRED
++};
++/* All-zero TV fields mean unset; a partial profile is never valid.
++ * Zero peak with explicit panel and gamut is invalid, not a complete profile. */
++enum dvbridge_policy_status dvbridge_policy_validate(const struct dvbridge_policy *policy);
++bool dvbridge_identity_equal(const struct dvbridge_identity *a, const struct dvbridge_identity *b);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h b/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h
+new file mode 100644
+index 0000000..5509add
+--- /dev/null
++++ b/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h
+@@ -0,0 +1,81 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * CM block field widths: dovi_tool d4ad4ba7, MIT.
++ * See LICENSES/MIT-dovi-tool.txt. The wire contract is recorded in
++ * docs/GPL2-MIGRATION.md; no display-mapping algorithm is implemented here.
++ */
++#ifndef MPV_DVBRIDGE_CM4_H
++#define MPV_DVBRIDGE_CM4_H
++#include <stdint.h>
++#include <stddef.h>
++#include <stdbool.h>
++#include <string.h>
++
++/* Expand packed fields to byte/word transport fields. The destination holds
++ * 32 bytes. Failure returns -1; no destination content is valid after failure. */
++static int dvbridge_cm4_wire(unsigned level, const uint8_t *raw, size_t length, uint8_t out[32])
++{
++    static const uint8_t l3[] = {12,12,12};
++    static const uint8_t l4[] = {12,12};
++    static const uint8_t l8[] = {8,12,12,12,12,12,12,12,12,8,8,8,8,8,8,8,8,8,8,8,8};
++    static const uint8_t l9[] = {8,16,16,16,16,16,16,16,16};
++    static const uint8_t l10[] = {8,12,12,8,16,16,16,16,16,16,16,16};
++    static const uint8_t bytes[] = {8,8,8,8};
++    const uint8_t *widths;
++    unsigned fields;
++    if (!raw || !out || length > 32)
++        return -1;
++    switch (level) {
++    case 3:
++        if (length != 5) return -1;
++        widths = l3; fields = 3; break;
++    case 4:
++        if (length != 3) return -1;
++        widths = l4; fields = 2; break;
++    case 8:
++        switch (length) {
++        case 10: fields = 7; break;
++        case 12: fields = 8; break;
++        case 13: fields = 9; break;
++        case 19: fields = 15; break;
++        case 25: fields = 21; break;
++        default: return -1;
++        }
++        widths = l8; break;
++    case 9:
++        if ((length != 1 && length != 17) || ((raw[0] == 255) != (length == 17)))
++            return -1;
++        widths = l9; fields = length == 17 ? 9 : 1; break;
++    case 10:
++        if ((length != 5 && length != 21) || ((raw[4] == 255) != (length == 21)))
++            return -1;
++        widths = l10; fields = length == 21 ? 12 : 4; break;
++    case 11:
++        if (length != 4 || raw[0] > 15 || (raw[1] & 7) || raw[2] || raw[3])
++            return -1;
++        widths = bytes; fields = 4; break;
++    case 254:
++        if (length != 2) return -1;
++        widths = bytes; fields = 2; break;
++    default:
++        return -1;
++    }
++    unsigned position = 0, written = 0;
++    for (unsigned field = 0; field < fields; ++field) {
++        unsigned left = widths[field], value = 0;
++        while (left) {
++            unsigned available = 8 - position % 8;
++            unsigned take = left < available ? left : available;
++            value = (value << take) |
++                ((raw[position / 8] >> (available - take)) & ((1U << take) - 1));
++            position += take;
++            left -= take;
++        }
++        if (widths[field] > 8)
++            out[written++] = value >> 8;
++        out[written++] = value;
++    }
++    if (position % 8 && (raw[position / 8] & ((1U << (8 - position % 8)) - 1)))
++        return -1;
++    return (int)written;
++}
++#endif

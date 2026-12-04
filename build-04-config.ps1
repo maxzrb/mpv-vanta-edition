@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $SevenZip = Join-Path $Root '7z.exe'
 $PackageName = "04-mpv-config-v${Version}"
-$Stage = Join-Path $Root "build/$PackageName"
+$Stage = Join-Path $Root "tmp/package-build/$PackageName"
 $OutputRoot = Join-Path $Root $OutputDir
 $Archive = Join-Path $OutputRoot "$PackageName.7z"
 
@@ -104,7 +104,7 @@ MPV Vanta Edition 04 Config v${Version}
 安装与覆盖顺序：
   01. 01-mpv-base-v${Version}.7z
   02. 02-mpv-extras-v${Version}.7z.001（将 .002 放在同目录，只解压 .001）
-  03. 03-mpv-fasterwhisper-addon-v${Version}.7z（可选）
+  03. 03-mpv-qwen-asr-v${Version}.7z（可选，含 CPU、显卡和 Intel NPU 后端）
   04. 04-mpv-config-v${Version}.7z（本包，最后安装）
 
 已具备对应 Base 资源时，可以只更新本包。

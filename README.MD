@@ -4,6 +4,12 @@
 >
 > Fork from [gaoxing64/MPV-lazy-full](https://github.com/gaoxing64/MPV-lazy-full) v2.0.0
 
+## 本机语音字幕
+
+选中音轨，按 `Alt+F` 启动或取消识别。设备、节奏和线程设置在「字幕 → 字幕工具 → AI 字幕（Qwen）」。自动线程取 6 和物理核数中的较小值。识别跟随所选音轨和拖动位置，生成的 SRT 默认保存在视频旁，例如 `影片.qwen.a2.srt`。同名文件会另存。
+
+在安装器中勾选「03 Qwen · 本地语音字幕」，或将 03-mpv-qwen-asr-vX.Y.Z.7z 解压至 mpv.exe 所在目录。CPU、显卡与 Intel NPU 后端共用这个组件。只需安装 01 和 03 即可使用。
+
 ## 四类包的关系
 
 ```
@@ -11,7 +17,7 @@
    ↓ 追加
 02 Extras（着色器、VapourSynth、Python、工具）
    ↓ 追加
-03 Faster-Whisper 扩展包（AI 语音识别运行时）
+03 Qwen 语音字幕（可选，模型及运行时）
    ↓ 最终覆盖
 04 Config（个人设置、OSC 主题，最后安装）
 ```
@@ -20,7 +26,7 @@
 |------|----|------------|------|
 | **01** | **Base** | ✅ 基本播放 | mpv 核心 + 运行时 + 基础配置 + 启动 Logo 素材（启动页/起播格式 Logo）+ 随包检测专用 ffmpeg（起播徽章后瞻检测） |
 | **02** | **Extras** | ✗ 需要 Base | 着色器、VapourSynth 补帧/超分、Python、工具 |
-| **03** | **Faster-Whisper** | ✗ 需要 Base | AI 语音识别字幕运行时；语音模型首次选择时自动下载 |
+| **03** | **Qwen 语音字幕** | ✗ 需要 Base | 自带模型、独立 Python、Vulkan 与 Intel NPU 后端 |
 | **04** | **Config** | ✗ 需要 Base | 个人设置的最终覆盖层，最后安装；字体、授权和启动 Logo 素材由 01 提供 |
 
 ## 安装与覆盖顺序
@@ -29,27 +35,25 @@
 
 1. `01-mpv-base-vX.Y.Z.7z`
 2. `02-mpv-extras-vX.Y.Z.7z.001`（`.002` 放在同一目录，只解压 `.001`）
-3. `03-mpv-fasterwhisper-addon-vX.Y.Z.7z`（可选 AI 字幕）
+3. `03-mpv-qwen-asr-vX.Y.Z.7z`（可选 AI 字幕）
 4. `04-mpv-config-vX.Y.Z.7z`（个人设置，最后安装覆盖）
 
 包之间允许存在交集以保证各自可用性。04 作为最终覆盖层可覆盖前面所有包的同名文件。
-本次 v1.6.10 包含核心与 HQ 色准更新，请同时覆盖新版 01 和 04；02／03 内容未变，可以沿用。其他仅配置更新在已具备对应 Base 资源时，可以只更新 04。从 v1.6.1 或更早版本升级时，需先覆盖新版 01，再覆盖 04，以补齐 `fonts/osd` 字体目录。
+本次 v1.6.10 包含核心与 HQ 色准更新，请同时覆盖新版 01 和 04；使用新版 Qwen 请安装对应 03。其他仅配置更新在已具备对应 Base 资源时，可以只更新 04。从 v1.6.1 或更早版本升级时，需先覆盖新版 01，再覆盖 04，以补齐 `fonts/osd` 字体目录。
 
 
-个人本地也可以生成 `mpv-full-private-vX.Y.Z.7z`。它会合并 01、02、04，附安装器和
-Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
+个人本地也可以生成 `mpv-full-private-vX.Y.Z.7z`。它按 01、02、03、04 的顺序合并全部组件并附安装器。Qwen 模型和运行时随私包提供，打开视频后按 `Alt+F` 即可识别当前音轨。
 该包含个人运行时状态与工具，只限本地备份和使用，不能公开上传。
 
 ## VantaInstaller（推荐）
 
 > 三合一辅助工具：安装 / 卸载 / 设置，单文件自包含、免 .NET 运行时，随 Release 附装。
 
-从 [Releases](https://github.com/maxzrb/mpv-vanta-edition/releases) 下载 `VantaInstaller-win-x64-v0.3.14.exe`，双击即用。
+从 [Releases](https://github.com/maxzrb/mpv-vanta-edition/releases) 下载 `VantaInstaller-win-x64-v0.3.15.exe`，双击即用。
 
 - **安装**：扫描 01~04 增量包（或个人全量包），自动校验完整性，支持覆盖升级与配置备份；可选安装完成后自动注册文件关联。
 - **卸载**：默认备份 `portable_config` 到 `文档\MPV Vanta Edition\uninstall-backups`，删除明细日志，可选清理文件关联。
 - **设置**：启动/打开目录、文件关联注册（多实例/单实例）、配置备份恢复、检查更新并下载增量包（aria2 多线程 + 镜像测速）、mpv 高频设置调节（默认值即当前 mpv.conf）、缓存清理。
-- **一键升级**：更新播放器与配置，已安装的 02 Extras 和 03 Faster-Whisper 通过 SHA-256 判断变化。内容相同的扩展直接沿用，缺少可信来源的已装扩展可重新下载。
 - **手动指定**：可指定已安装的 mpv 位置与配置备份目录，工具台优先识别。
 
 ### 文件关联：多实例 / 单实例
@@ -80,11 +84,11 @@ Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
 ### 方案一：使用 VantaInstaller（推荐）
 
 下载 [Releases](https://github.com/maxzrb/mpv-vanta-edition/releases) 中的
-`VantaInstaller-win-x64-v0.3.14.exe`，双击运行，在「安装」向导中选择
+`VantaInstaller-win-x64-v0.3.15.exe`，双击运行，在「安装」向导中选择
 包含 01~04 增量包的目录（或直接勾选「下载并安装」），它会自动完成：
 
 - 安装前对每个包做 SHA-256 校验（有风险会提醒，默认取消）
-- 按 `01 Base → 02 Extras → 03 FW → 04 Config` 顺序解压覆盖到同一目录
+- 按 `01 Base → 02 Extras → 03 Qwen → 04 Config` 顺序解压覆盖到同一目录
 - 可选：安装完成后自动注册文件关联（多实例/单实例，默认勾选多实例）
 - 覆盖升级前自动备份 `portable_config`
 
@@ -94,7 +98,7 @@ Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
 
 1. `01-mpv-base-vX.Y.Z.7z`（核心 + 运行时 + 基础配置 + 随包检测 ffmpeg，必须）
 2. `02-mpv-extras-vX.Y.Z.7z.001` 和 `.002`（着色器 + VapourSynth + Python；两个分卷放同目录，用 7-Zip 打开 `.001` 即可）
-3. `03-mpv-fasterwhisper-addon-vX.Y.Z.7z`（可选，AI 字幕）
+3. `03-mpv-qwen-asr-vX.Y.Z.7z`（可选，AI 字幕）
 4. `04-mpv-config-vX.Y.Z.7z`（个人配置覆盖层，最后解压）
 
 解压完成后运行 `mpv.exe` 即可。
@@ -133,7 +137,7 @@ Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
 .\build-all-packages.ps1 -Version '1.6.2' -IncludePrivate
 ```
 
-输出 01 Base、02 Extras 分卷、03 FW、04 Config 公开包，以及仅本地保留的个人全量包。按维护者要求，全部构建和验收完成后，才开始上传公开资产；私包不上传。采用 02／03 原样复用流程时，也必须先补齐同版本私包并验收。
+输出 01 Base、02 Extras 分卷、03 Qwen、04 Config 公开包，以及仅本地保留的个人全量包。按维护者要求，全部构建和验收完成后，才开始上传公开资产；私包不上传。采用 02／03 原样复用流程时，也必须先补齐同版本私包并验收。
 
 ### 仅构建公开分包（独立构建用途）
 
@@ -148,7 +152,7 @@ Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
 ```powershell
 .\build-01-base.ps1 -Version '1.2.0'
 .\build-02-extras.ps1 -Version '1.2.0'
-.\build-03-fasterwhisper.ps1 -Version '1.2.0'
+.\build-03-qwen.ps1 -Version '1.2.0'
 .\build-04-config.ps1 -Version '1.2.0'
 .\build-full-private.ps1 -Version '1.2.0'
 ```
@@ -157,9 +161,9 @@ Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
 
 - `build-01-base.ps1`：构建 01，播放核心 + 运行时 + 基础配置（含 `.vanta-version` 版本标记与内置字体）。
 - `build-02-extras.ps1`：构建 02，着色器 + VapourSynth + Python + 工具（自动分卷）。
-- `build-03-fasterwhisper.ps1`：构建 03，AI 语音识别运行时。
+- `build-03-qwen.ps1`：构建 03，AI 语音识别运行时。
 - `build-04-config.ps1`：构建 04，个人设置最终覆盖层（字体、授权及启动 Logo 素材归 01）。
-- `build-full-private.ps1`：合并 01、02、04 与安装器，保留 Faster-Whisper 占位目录（仅本地）。
+- `build-full-private.ps1`：合并 01–04 和安装器，内含完整 Qwen 本地语音字幕组件（仅本地）。
 - `build-all-packages.ps1`：按 01→04 顺序一次构建四个公开包，`-IncludePrivate` 追加个人全量包。
 - 所有脚本可用 `-OutputDir '目录名'` 修改输出目录，默认 `release`。
 
@@ -171,7 +175,7 @@ Faster-Whisper 占位说明；AI 字幕运行时按需另行解压 03。
 
 ### 字幕
 - 多语言、多格式字幕渲染
-- AI 字幕生成（Faster-Whisper，需自行下载模型）
+- AI 字幕生成（Qwen3-ASR，模型随 03 提供）
 
 ### 字体
 - OSD 使用 `fonts/osd` 中的七个原样字体副本，减少界面重复加载完整字体库；字幕仍使用完整 `fonts`。维护者换机运行 `tools/prepare-osd-fonts.ps1` 后再打包，字体及授权由 01 Base 交付。

@@ -18,7 +18,8 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version,
 
-    [string]$OutputDir = "release"
+    [string]$OutputDir = "release",
+    [ValidateRange(0,9)][int]$CompressionLevel = 7
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,7 +35,7 @@ if (-not (Test-Path $7z)) {
 
 # Output directory
 $null = New-Item -ItemType Directory -Force (Join-Path $RootDir $OutputDir)
-$BuildDir = Join-Path $RootDir "build"
+$BuildDir = Join-Path $RootDir "tmp/package-build"
 
 # 包名编号同时表示解压覆盖顺序。
 $ExtrasName = "02-mpv-extras-v${Version}"
@@ -61,7 +62,7 @@ function Invoke-Pack {
     }
 
     # Split volumes: max 1900MB each (< GitHub 2GB limit)
-    & $7z a -t7z -mx=7 -md=64m -ms=on -v1900m "${archivePath}.7z" "$SourceDir\*"
+    & $7z a -t7z "-mx=$CompressionLevel" -ms=on -v1900m "${archivePath}.7z" "$SourceDir\*"
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Packaging failed: ${Description}"
         exit 1
@@ -187,8 +188,8 @@ MPV Vanta Edition 02 Extras v${Version}
 
 安装与覆盖顺序：
   01. 01-mpv-base-vX.Y.Z.7z
-  02. 02-mpv-extras-vX.Y.Z.7z.001（本包；将 .002 放在同目录，只解压 .001）
-  03. 03-mpv-fasterwhisper-addon-v${Version}.7z（可选 AI 字幕扩展）
+  02. 02-mpv-extras-vX.Y.Z.7z.001（本包；将全部分卷放在同一目录，从 .001 开始解压）
+  03. 03-mpv-qwen-asr-v${Version}.7z（可选本地语音字幕）
   04. 04-mpv-config-v${Version}.7z（个人设置，最后安装覆盖）
 
 Contains:

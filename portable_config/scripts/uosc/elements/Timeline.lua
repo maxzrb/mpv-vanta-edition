@@ -8,12 +8,13 @@ local SEEK_HITBOX_EXPAND_TOP = 1
 local SEEK_HITBOX_EXPAND_BOTTOM = 1
 local MISS_GUARD_HEIGHT = 12
 local CONTROLS_HITBOX_GAP = 2
+local DRAG_PREVIEW_INTERVAL = 0.08
 
 function Timeline:new() return Class.new(self) --[[@as Timeline]] end
 function Timeline:init()
 	-- 时间轴与底栏共用垂直显隐逻辑，鼠标左右移动不改变其可见度。
 	Element.init(self, 'timeline', {render_order = 5, proximity_axis = 'vertical'})
-	---@type false|{pause: boolean, distance: number, dragging: boolean, last: {x: number, y: number}}
+	---@type false|{pause: boolean, distance: number, next_preview: number, dragging: boolean, last: {x: number, y: number}}
 	self.pressed = false
 	self.obstructed = false
 	self.size = 0
@@ -202,6 +203,7 @@ function Timeline:handle_cursor_down()
 	self.pressed = {
 		pause = state.pause,
 		distance = 0,
+		next_preview = 0,
 		dragging = false,
 		last = {x = cursor.x, y = cursor.y},
 	}
@@ -260,8 +262,12 @@ function Timeline:on_global_mouse_move()
 			mp.set_property_native('pause', true)
 		end
 		if self.pressed.dragging then
-			-- 拖拽过程按关键帧预览，松手时按所选跳转方式定位。
-			self:set_from_cursor(true)
+			-- 合并高频移动产生的关键帧跳转，松手时仍立即定位到指针。
+			local now = mp.get_time()
+			if now >= self.pressed.next_preview then
+				self.pressed.next_preview = now + DRAG_PREVIEW_INTERVAL
+				self:set_from_cursor(true)
+			end
 		end
 	end
 end

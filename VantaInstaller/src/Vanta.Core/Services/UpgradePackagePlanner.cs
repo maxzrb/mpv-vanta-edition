@@ -4,7 +4,7 @@ namespace Vanta.Core.Services;
 public static class UpgradePackagePlanner
 {
     private static readonly string[] PackageNames =
-        ["01-mpv-base", "02-mpv-extras", "03-mpv-fasterwhisper-addon", "04-mpv-config"];
+        ["01-mpv-base", "02-mpv-extras", "03-mpv-qwen-asr", "04-mpv-config"];
 
     public static async Task<IReadOnlyList<UpdateService.ReleaseAsset>> PlanAsync(
         UpdateService.UpdateInfo latest,
@@ -22,9 +22,11 @@ public static class UpgradePackagePlanner
 
         var releases = new Dictionary<string, UpdateService.UpdateInfo?> { [latestVersion] = latest };
         var planned = new List<UpdateService.ReleaseAsset>();
-        foreach (var package in PackageNames)
+        foreach (var preferred in PackageNames)
         {
             ct.ThrowIfCancellationRequested();
+            var package = preferred == "03-mpv-qwen-asr" && GetPackageAssets(latest, preferred).Count == 0
+                ? "03-mpv-fasterwhisper-addon" : preferred;
             var assets = GetPackageAssets(latest, package);
             var id = package[..2];
             if (assets.Count == 0)
@@ -40,26 +42,29 @@ public static class UpgradePackagePlanner
             if (id is "02" or "03")
             {
                 var extras = id == "02";
+                var qwen = package == "03-mpv-qwen-asr";
                 var readme = Path.Combine(installDirectory,
-                    extras ? "EXTRAS-README.txt" : "README-FasterWhisper扩展包.txt");
+                    extras ? "EXTRAS-README.txt" : qwen ? "Qwen-ASR/PACKAGE.txt" : "README-FasterWhisper扩展包.txt");
                 var mainFile = Path.Combine(installDirectory,
-                    extras ? "VSPipe.exe" : "Faster-Whisper-XXL/faster-whisper-xxl.exe");
-                var runtimeDir = Path.Combine(installDirectory, extras ? "vs-plugins" : "Faster-Whisper-XXL/_xxl_data");
-                var supportFile = Path.Combine(installDirectory, extras ? "python.exe" : "Faster-Whisper-XXL/ffmpeg.exe");
+                    extras ? "VSPipe.exe" : qwen ? "Qwen-ASR/transcribe.py" : "Faster-Whisper-XXL/faster-whisper-xxl.exe");
+                var runtimeDir = Path.Combine(installDirectory, extras ? "vs-plugins" : qwen ? "Qwen-ASR/packs" : "Faster-Whisper-XXL/_xxl_data");
+                var supportFile = Path.Combine(installDirectory, extras ? "python.exe" : qwen ? "Qwen-ASR/runtime/python.exe" : "Faster-Whisper-XXL/ffmpeg.exe");
                 var incomplete = File.Exists(ExtractionMarker(installDirectory, id));
                 var hasMainFile = File.Exists(mainFile);
                 var hasRuntime = Directory.Exists(runtimeDir);
                 var hasSupportFile = File.Exists(supportFile);
                 var hasShaders = extras && Directory.Exists(Path.Combine(installDirectory, "portable_config", "shaders"));
-                if (!incomplete && !hasMainFile && !hasRuntime && !hasSupportFile && !hasShaders && !File.Exists(readme))
+                var legacyInstalled = qwen && File.Exists(Path.Combine(installDirectory, "Faster-Whisper-XXL/faster-whisper-xxl.exe"));
+                if (!legacyInstalled && !incomplete && !hasMainFile && !hasRuntime && !hasSupportFile && !hasShaders && !File.Exists(readme))
                 {
                     log($"[{id}] 本机未安装此扩展，跳过。");
                     continue;
                 }
 
                 // 归档原样复用时，说明里的版本仍然指向最初生成归档的 Release。
-                var sourceVersion = !incomplete && hasMainFile && hasRuntime && hasSupportFile && (!extras || hasShaders)
-                    ? ReadSourceVersion(readme, extras ? "MPV Vanta Edition 02 Extras v" : "MPV Faster-Whisper 扩展包 v")
+                var backendsPresent = !qwen || new[] { "model/conv_frontend.onnx", "model/encoder.int8.onnx", "model/decoder.int8.onnx", "packs/cpu-gpu/model/Qwen3-ASR-0.6B-Q8_0.gguf", "packs/cpu-gpu/model/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", "packs/cpu-gpu/vulkan/llama-server.exe", "packs/npu/vendor/openvino/libs/openvino_intel_npu_plugin.dll" }.All(p => File.Exists(Path.Combine(installDirectory,"Qwen-ASR",p)));
+                var sourceVersion = !incomplete && backendsPresent && hasMainFile && hasRuntime && hasSupportFile && (!extras || hasShaders)
+                    ? ReadSourceVersion(readme, extras ? "MPV Vanta Edition 02 Extras v" : qwen ? "Vanta Qwen ASR v" : "MPV Faster-Whisper 扩展包 v")
                     : null;
                 if (sourceVersion is not null)
                 {

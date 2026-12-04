@@ -1543,6 +1543,13 @@ end
 local function start_bar_lookahead(file_generation)
     -- 首帧前不启动额外解码；先让主播放器完成起播与软硬解选择。
     if not capture_ready() then return false end
+    -- 高分辨率软解或倍速接近刷新率时，徽标复用播放器画面检测黑边。
+    local params = mp.get_property_native('video-params', {})
+    local fps = mp.get_property_number('container-fps', 0)
+    local hz = mp.get_property_number('display-fps', 0)
+    local speed = mp.get_property_number('speed', 1)
+    if (foreground_software_video() and (params.w or 0) * (params.h or 0) >= 3840 * 2160)
+        or (speed > 1 and hz > 0 and fps * speed >= hz * 0.98) then return false end
     -- 后瞻仅两种后瞻模式启用；杳知视觉方案与不检测模式不依赖 ffmpeg
     if o.mode ~= 'current' and o.mode ~= 'parallel' then return false end
     local offsets = random_lookahead_offsets(
@@ -2026,6 +2033,29 @@ local function on_playback_restart()
 end
 
 
+local function finish_startup_probe_on_seek()
+    if not state.loaded or not state.frame_presented then return end
+    if not (state.lookahead_busy or state.bar_request or state.timers['bar-detect']
+        or state.timers['bar-followup'] or state.timers['bar-detect-sample']
+        or state.timers['bar-detect-timeout']) then return end
+
+    -- 进入定位时结束开场画面取样，沿用已知边界或按视频边界显示徽标。
+    state.file_generation = state.file_generation + 1
+    for _, name in ipairs({'bar-detect', 'bar-followup', 'bar-detect-sample', 'bar-detect-timeout'}) do
+        stop_timer(name)
+    end
+    cancel_lookahead_requests()
+    if state.bar_request then
+        mp.abort_async_command(state.bar_request)
+        state.bar_request = nil
+    end
+    if o.enabled and manifest and not state.badge_displayed then
+        state.badge_displayed = true
+        schedule_detection('seek', tonumber(o.delay) or 0.45)
+    end
+end
+
+
 local function on_video_geometry_ready()
     if not has_real_video_track() or not mp.get_property_native('video-params') then
         state.frame_presented = false
@@ -2253,6 +2283,7 @@ end
 
 mp.register_event('file-loaded', on_file_loaded)
 mp.register_event('playback-restart', on_playback_restart)
+mp.register_event('seek', finish_startup_probe_on_seek)
 mp.register_event('video-reconfig', on_video_geometry_ready)
 -- 重建开始后取消尚未执行的截图；所有重试都等待新帧，不与撤轨／输出切换争用。
 local function cancel_rebuild_capture()

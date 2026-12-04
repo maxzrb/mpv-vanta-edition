@@ -151,14 +151,45 @@ local function show_color_status()
     local renderer = mp.get_property('current-vo','未知')
     table.insert(lines, '渲染器：' .. renderer)
     local target = mp.get_property_native('video-target-params', {}) or {}
+    local video=mp.get_property_native('current-tracks/video',{}) or {}
+    if tonumber(video['dolby-vision-profile'])==7 then
+        local passes=mp.get_property_native('vo-passes',{}) or {}
+        local layer='等待渲染报告'
+        if passes.fresh and #passes.fresh>0 then
+            layer='最近一次渲染未报告增强层重建'
+            for _,pass in ipairs(passes.fresh) do
+                if (pass.desc or ''):find('enhancement layer',1,true) then
+                    layer='最近一次渲染已执行增强层重建';break
+                end
+            end
+        end
+        table.insert(lines,'杜比视界 P7：'..layer)
+    end
     if target['max-luma'] then table.insert(lines, '渲染目标亮度元数据：' .. tostring(target['max-luma']) .. ' nits') end
     local icc = mp.get_property('icc-profile', '')
     table.insert(lines, 'ICC：' .. (icc ~= '' and icc or mp.get_property_bool('icc-profile-auto', false) and '使用系统描述文件' or '未启用'))
     local color = mp.get_property_native('user-data/color-target', {}) or {}
     table.insert(lines, '色彩模式：' .. tostring(color.pipeline_name or '配置目标') .. ' / ' .. tostring(color.mode or '未知') .. ' / ' .. tostring(color.status or '未知'))
-    table.insert(lines, '目标意图：' .. tostring(color.requested or '未知') .. (color.manual and '（本次会话手动覆盖）' or '（自动匹配）'))
+    if color.pipeline=='cb1' then
+        local output={hdr10='HDR10',sdr='SDR'}
+        local rendered=mp.get_property_native('video-target-params', {}) or {}
+        local cb1=output[rendered['cb1-mapping']]
+        local layer=({base='基础层', enhancement='配对增强层'})[rendered['cb1-rpu-source']]
+        local target=output[color.cb1_target]
+        local reasons={mix='帧混合', ['no-dovi']='本帧无杜比映射', ['blend-subs']='字幕已混入视频', lut='LUT 已接管', icc='ICC 已接管', metadata='元数据不适用于当前目标', ['no-rpu']='本帧缺少 RPU'}
+        local why=reasons[rendered['cb1-fallback']]
+        table.insert(lines, 'CB1 映射：' .. (cb1 and cb1 .. ' 已应用' or why and '标准映射（' .. why .. '）' or target and '等待输出帧' or '待机'))
+        if cb1 and layer then table.insert(lines, '杜比动态元数据来自' .. layer) end
+        if rendered['cb1-mapping']=='hdr10' and rendered['cb1-l8-present'] then
+            table.insert(lines, rendered['cb1-l8-applied'] and 'L8 创作微调：本帧已应用' or 'L8 创作微调：片源含有，本帧未应用')
+        end
+    end
+    table.insert(lines, '输出选择：' .. tostring(color.requested or '未知') .. (color.manual and '（本次会话手动覆盖）' or '（自动匹配）'))
     local content_peak = mp.get_property_native('user-data/hdr-content-peak', {}) or {}
-    if content_peak.active and content_peak.selected_peak then
+    if color.pipeline=='hq' and target['hq-source-peak'] then
+        local origins={maxcll='MaxCLL',mastering='母版峰值',default='默认值',vivid='HDR Vivid 场景',hdr10plus='HDR10+ 场景'}
+        table.insert(lines,string.format('HDR 映射源峰值：%.1f nit（%s）',target['hq-source-peak'],origins[target['hq-peak-origin']] or '片源'))
+    elseif content_peak.active and content_peak.selected_peak then
         table.insert(lines, 'HDR 映射源峰值：' .. tostring(content_peak.selected_peak) .. ' nits（MaxCLL）')
     end
     local actual = color.actual_settings or {}
@@ -172,12 +203,12 @@ local function show_color_status()
     local system_color=color.system_color or {}
     local mode_names={sdr='经典 SDR',wcg='SDR ACM',hdr='HDR',['advanced-unknown']='高级色彩（类型未知）'}
     table.insert(lines, 'Windows 显示模式：' .. tostring(mode_names[system_color.mode] or system_color.mode or '未知')
-        .. ' / 校色责任：' .. tostring(color.display_color_owner or '未知'))
+        .. ' / 色彩管理：' .. tostring(color.display_color_owner or '未知'))
     if system_color.sdr_white_nits then
         table.insert(lines, '系统 SDR 参考白：' .. tostring(system_color.sdr_white_nits) .. ' nits（系统参考值）')
     end
     if color.reported_bits then table.insert(lines, '显示链路位深：' .. tostring(color.reported_bits) .. ' bit') end
-    table.insert(lines, '显示器峰值报告／覆盖：' .. tostring(color.peak or '未知') .. ' nits / ' .. tostring(color.peak_source or '未知'))
+    table.insert(lines, '显示器峰值：' .. tostring(color.peak or '未知') .. ' nits / ' .. tostring(color.peak_source or '未知'))
     if system_color.mode=='wcg' and color.pipeline=='hq' then
         table.insert(lines, 'SDR ACM 工作白：1.0（线性）；物理亮度由系统与显示器决定')
         table.insert(lines, 'SDR 参考白策略：' .. tostring(color.reference_white or 'auto') .. '（非面板实测峰值）')

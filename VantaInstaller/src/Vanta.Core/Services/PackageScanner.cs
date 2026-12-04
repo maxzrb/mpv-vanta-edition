@@ -14,6 +14,7 @@ public static partial class PackageScanner
         ["mpv-base"] = "Base · 核心播放器",
         ["mpv-extras"] = "Extras · 着色器与运行时",
         ["mpv-fasterwhisper-addon"] = "Faster-Whisper · AI 字幕",
+        ["mpv-qwen-asr"] = "Qwen · 本地语音字幕（CPU、显卡、Intel NPU）",
         ["mpv-config"] = "Config · 个人设置",
     };
 
@@ -75,9 +76,13 @@ public static partial class PackageScanner
         // key = "编号|版本"，同一编号+版本的所有文件归入一个包
         var group = new Dictionary<string, PackageGroup>();
 
+        var qwenVersions = files.Select(f => MainFileRegex().Match(Path.GetFileName(f)))
+            .Where(m => m.Success && m.Groups["id"].Value == "03" && m.Groups["name"].Value.Equals("mpv-qwen-asr", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.Groups["ver"].Value).ToHashSet();
         foreach (var file in files)
         {
             var name = Path.GetFileName(file);
+            if (qwenVersions.Any(v => name.StartsWith($"03-mpv-fasterwhisper-addon-v{v}.7z", StringComparison.OrdinalIgnoreCase))) continue;
 
             // 私用全量包单独标记
             if (name.StartsWith("mpv-full-private-", StringComparison.OrdinalIgnoreCase))
@@ -194,6 +199,8 @@ public static partial class PackageScanner
             }
 
             result.Packages.Add(pkg);
+            if (pkg.EntryFile.StartsWith("03-mpv-qwen-asr-", StringComparison.OrdinalIgnoreCase))
+                pkg.IsSelected = archiveNames is not null;
         }
 
         // 按编号排序

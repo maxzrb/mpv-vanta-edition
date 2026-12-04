@@ -133,6 +133,13 @@ local function publish_state(mode)
     mp.set_property('user-data/audio-passthrough/enabled', mode ~= 'off' and 'yes' or 'no')
     mp.set_property('user-data/audio-passthrough/device', output_device_label())
     mp.set_property('user-data/audio-passthrough/audio', current_audio_label())
+    local ao=mp.get_property('current-ao','')
+    local fmt=mp.get_property('audio-out-params/format','')
+    local output='等待音频输出'
+    if ao~='' and fmt~='' then
+        output=ao:upper()..' · '..(is_passthrough_format(fmt) and '源码直通' or 'PCM')..' · '..fmt
+    end
+    mp.set_property('user-data/audio-passthrough/output',output)
 end
 
 local function persist_mode(mode)
@@ -366,10 +373,13 @@ mp.observe_property('current-tracks/audio', 'native', function()
 end)
 
 mp.observe_property('audio-out-params/format', 'string', function(_, format)
+    publish_state(normalize_mode(o.mode))
     if normalize_mode(o.mode) ~= 'off' and format and format ~= '' then
         schedule_passthrough_check(0.25)
     end
 end)
+
+mp.observe_property('current-ao','string',function() publish_state(normalize_mode(o.mode)) end)
 
 mp.register_event('start-file', function()
     if normalize_mode(o.mode) ~= 'off' then

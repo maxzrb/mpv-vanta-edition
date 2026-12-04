@@ -34,7 +34,7 @@ if (-not (Test-Path $7z)) {
 
 # Output directory
 $null = New-Item -ItemType Directory -Force (Join-Path $RootDir $OutputDir)
-$BuildDir = Join-Path $RootDir "build"
+$BuildDir = Join-Path $RootDir "tmp/package-build"
 
 # 包名编号同时表示解压覆盖顺序。
 $BaseName = "01-mpv-base-v${Version}"
@@ -179,6 +179,10 @@ $runtimeDlls = @(
     "vcruntime140_threads.dll"
 )
 foreach ($dll in $runtimeDlls) { Copy-IfExists $dll $BaseBuild }
+# 日用核心与 Highway 的 MinGW 运行库必须随 Base 独立部署。
+foreach ($dll in @('libhwy.dll', 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
+    Copy-Item -LiteralPath (Join-Path $RootDir $dll) -Destination $BaseBuild -ErrorAction Stop
+}
 Copy-IfExists "luajit.exe" $BaseBuild
 
 # Lua runtime

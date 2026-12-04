@@ -7,6 +7,7 @@
 /mpv.exe
 /mpv.com
 /mpv-*.exe
+/mpv-cb1/
 /*.dll
 /*.pyd
 /*.lib
@@ -153,3 +154,10 @@ __pycache__/
 
 # --- 本地运行/备份产物（个人窗口状态、主题应用备份、Worker 手动备份）---
 /docs/worker*备份*.js
+
+# Qwen 组件在版本库保留源码，模型与运行时由 03 归档交付。
+/Qwen-ASR/model/
+/Qwen-ASR/packs/
+/Qwen-ASR/vendor/
+/Qwen-ASR/runtime/
+/Qwen-ASR/silero_vad.onnx

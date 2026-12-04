@@ -325,6 +325,10 @@ function Check-GetFFmpeg() {
 }
 
 function Upgrade-Mpv {
+    if (Test-Path -LiteralPath 'portable_config/.vanta-version' -PathType Leaf) {
+        Write-Host 'Vanta 定制核心随整合包更新，本次仅检查独立工具。'
+        return
+    }
     $need_download = $false
     $remoteName = ""
     $download_link = ""

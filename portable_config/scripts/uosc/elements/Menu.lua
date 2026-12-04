@@ -239,6 +239,7 @@ function Menu:init(data, callback, opts)
 	self.scroll_height = nil -- Items + spacings - container height.
 	self.opacity = menu_open_opacity -- Used to fade in/out.
 	self.type = data.type
+	self.defer_submenu_widths = data.defer_submenu_widths
 	---@type MenuStack Root MenuStack.
 	self.root = nil
 	---@type MenuStack Current MenuStack.
@@ -463,51 +464,75 @@ function Menu:update_content_dimensions()
 	self.item_padding = round((self.item_height - self.font_size) * 0.6)
 	self.scroll_step = self.item_height + self.item_spacing
 
-	local title_opts = {size = self.font_size, font = self.font, italic = false, bold = false}
-	-- Uniform lists render hints at the title size, so measuring every hint at
-	-- that size prevents the first glyph from being clipped in mixed CJK rows.
-	local hint_opts = {size = self.font_size, font = self.font}
-	self.ellipsis_width = text_width('…', title_opts)
-
+	self.ellipsis_width = text_width('…', {size = self.font_size, font = self.font})
 	for _, menu in ipairs(self.all) do
-		title_opts.bold, title_opts.italic = true, false
-		local max_width = text_width(menu.title, title_opts) + 2 * self.item_padding
-		local max_title_width = 0
-		local max_hint_width = 0
-		local max_icon_width = 0
-		local max_item_width = 0
-
-		-- Estimate width of a widest item
-		for _, item in ipairs(menu.items) do
-			local icon_width = item.icon and self.font_size or 0
-			-- Keep a small guard around measured glyphs. libass fallback fonts
-			-- can be wider than the cached metrics, especially for CJK/Latin mixes.
-			item.title_width = math.ceil(text_width(item.title, title_opts) * 1.06)
-			item.hint_width = math.ceil(text_width(item.hint, hint_opts) * 1.08)
-			max_title_width = math.max(max_title_width, item.title_width)
-			max_hint_width = math.max(max_hint_width, item.hint_width)
-			max_icon_width = math.max(max_icon_width, icon_width)
-			local spacings_in_item = 1 + (item.title_width > 0 and 1 or 0)
-				+ (item.hint_width > 0 and 1 or 0) + (icon_width > 0 and 1 or 0)
-			local estimated_width = item.title_width + item.hint_width + icon_width
-				+ (self.item_padding * spacings_in_item)
-			max_item_width = math.max(max_item_width, estimated_width)
-			if estimated_width > max_width then max_width = estimated_width end
+		-- 主菜单只先测当前层及已经展开或搜索过的分支。
+		if not self.defer_submenu_widths or menu == self.current or menu.width or menu.search then
+			self:measure_menu_widths(menu)
 		end
+	end
+	self:update_dimensions()
+end
 
-		menu.max_hint_width = max_hint_width
-		if uses_fixed_columns(menu) and max_hint_width > 0 then
-			local column_spacings = 3 + (max_icon_width > 0 and 1 or 0)
-			local fixed_column_width = max_title_width + max_hint_width + max_icon_width
-				+ self.item_padding * column_spacings
-			max_item_width = math.max(max_item_width, fixed_column_width)
-			max_width = math.max(max_width, fixed_column_width)
-		end
-		menu.max_item_width = max_item_width
-		menu.max_width = max_width
+function Menu:measure_menu_widths(menu)
+	local title_opts = {size = self.font_size, font = self.font, bold = true}
+	-- 固定列菜单按标题字号测提示，保留混合中西文的完整宽度。
+	local hint_opts = {size = self.font_size, font = self.font}
+	local max_width = text_width(menu.title, title_opts) + 2 * self.item_padding
+	local max_title_width = 0
+	local max_hint_width = 0
+	local max_icon_width = 0
+	local max_item_width = 0
+
+	-- Estimate width of a widest item
+	for _, item in ipairs(menu.items) do
+		local icon_width = item.icon and self.font_size or 0
+		-- Keep a small guard around measured glyphs. libass fallback fonts
+		-- can be wider than the cached metrics, especially for CJK/Latin mixes.
+		item.title_width = math.ceil(text_width(item.title, title_opts) * 1.06)
+		item.hint_width = math.ceil(text_width(item.hint, hint_opts) * 1.08)
+		max_title_width = math.max(max_title_width, item.title_width)
+		max_hint_width = math.max(max_hint_width, item.hint_width)
+		max_icon_width = math.max(max_icon_width, icon_width)
+		local spacings_in_item = 1 + (item.title_width > 0 and 1 or 0)
+			+ (item.hint_width > 0 and 1 or 0) + (icon_width > 0 and 1 or 0)
+		local estimated_width = item.title_width + item.hint_width + icon_width
+			+ (self.item_padding * spacings_in_item)
+		max_item_width = math.max(max_item_width, estimated_width)
+		if estimated_width > max_width then max_width = estimated_width end
 	end
 
-	self:update_dimensions()
+	menu.max_hint_width = max_hint_width
+	if uses_fixed_columns(menu) and max_hint_width > 0 then
+		local column_spacings = 3 + (max_icon_width > 0 and 1 or 0)
+		local fixed_column_width = max_title_width + max_hint_width + max_icon_width
+			+ self.item_padding * column_spacings
+		max_item_width = math.max(max_item_width, fixed_column_width)
+		max_width = math.max(max_width, fixed_column_width)
+	end
+	menu.max_item_width = max_item_width
+	menu.max_width = max_width
+end
+
+function Menu:fit_menu_width(menu)
+	local margin = round(self.item_height / 2)
+	local external_buttons_reserve = display.width / self.item_height > 14 and self.scroll_step * 6 - margin * 2 or 0
+	local width_available = display.width - margin * 2 - self.padding * 2 - external_buttons_reserve
+	local width = math.max(menu.search and menu.search.max_width or 0, menu.max_width)
+	local preferred_width, maximum_width = get_responsive_width_bounds(menu)
+	if maximum_width then width = math.min(width, maximum_width) end
+	if preferred_width then width = math.max(width, preferred_width) end
+	local menu_min_width = menu.min_width and (
+		menu.min_width_px and round(menu.min_width)
+		or round(menu.min_width * state.scale)
+	) or math.min(self.min_width, width_available)
+	return round(clamp(math.min(menu_min_width, width_available), width, width_available))
+end
+
+function Menu:ensure_menu_width(menu)
+	if menu.width then return end
+	self:measure_menu_widths(menu)
+	menu.width = self:fit_menu_width(menu)
 end
 
 function Menu:update_dimensions()
@@ -516,21 +541,10 @@ function Menu:update_dimensions()
 	-- This is a debt from an era where we had different cursor event handling,
 	-- and dumb titles with no search inputs. It could use a refactor.
 	local margin = round(self.item_height / 2)
-	local external_buttons_reserve = display.width / self.item_height > 14 and self.scroll_step * 6 - margin * 2 or 0
-	local width_available = display.width - margin * 2 - self.padding * 2 - external_buttons_reserve
 	local height_available = display.height - margin * 2 - self.padding * 2
-	local min_width = math.min(self.min_width, width_available)
 
 	for _, menu in ipairs(self.all) do
-		local width = math.max(menu.search and menu.search.max_width or 0, menu.max_width)
-		local preferred_width, maximum_width = get_responsive_width_bounds(menu)
-		if maximum_width then width = math.min(width, maximum_width) end
-		if preferred_width then width = math.max(width, preferred_width) end
-		local menu_min_width = menu.min_width and (
-			menu.min_width_px and round(menu.min_width)
-			or round(menu.min_width * state.scale)
-		) or min_width
-		menu.width = round(clamp(math.min(menu_min_width, width_available), width, width_available))
+		menu.width = menu.max_width and self:fit_menu_width(menu)
 		local title_height = (menu.is_root and menu.title or menu.search) and
 			self.scroll_step + self.separator_size + 1 or 0
 		-- Do not reserve an invisible footer. The default command menu has no
@@ -796,12 +810,14 @@ end
 function Menu:activate_menu(id)
 	local menu = self:get_menu(id)
 	if menu then
+		self:ensure_menu_width(menu)
 		self.current = menu
 		self:update_coordinates()
 		self:reset_navigation()
 		self:search_ensure_key_bindings()
 		local parent = menu.parent_menu
 		while parent do
+			self:ensure_menu_width(parent)
 			parent.selected_index = itable_index_of(parent.items, menu)
 			self:scroll_to_index(parent.selected_index, parent)
 			menu, parent = parent, parent.parent_menu
@@ -848,6 +864,7 @@ function Menu:back()
 	local parent = current.parent_menu
 
 	if parent then
+		self:ensure_menu_width(parent)
 		self:slide_in_menu(parent.id, display.width / 2 - current.width / 2 - parent.width / 2 + self.offset_x)
 	else
 		self.callback({type = 'back'})
@@ -1441,6 +1458,7 @@ function Menu:search_init(menu_id)
 	local menu = self:get_menu(menu_id)
 	if not menu then return end
 	if menu.search then return end
+	self:ensure_menu_width(menu)
 	if state.ime_active == false then
 		mp.set_property_bool('input-ime', true)
 	end
@@ -1963,6 +1981,7 @@ function Menu:render()
 		-- 子菜单及其后代的链范围（供阶段2 递归时传入，作用域提升到 if 块外）
 		local submenu_chain_ax, submenu_chain_bx
 		if current_item and current_item.items then
+			self:ensure_menu_width(current_item)
 			-- Align cascading submenu with the hovered parent item instead of centering it independently.
 			local parent_item_ay = content_rect.ay - menu.scroll_y
 				+ self.scroll_step * (menu.selected_index - 1)
@@ -2701,6 +2720,7 @@ function Menu:render()
 	local parent_offset_x, parent_horizontal_index = cascade_x, -1
 
 	while parent_menu do
+		self:ensure_menu_width(parent_menu)
 		parent_offset_x = parent_offset_x - parent_menu.width - self.padding * 2 - self.gap
 		draw_menu(parent_menu, parent_offset_x, parent_horizontal_index, 1)
 		parent_horizontal_index = parent_horizontal_index - 1

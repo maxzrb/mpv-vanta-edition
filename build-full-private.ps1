@@ -3,7 +3,8 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version,
 
-    [string]$OutputDir = 'release'
+    [string]$OutputDir = 'release',
+    [ValidateRange(0,9)][int]$CompressionLevel = 7
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,26 +12,22 @@ $Root = $PSScriptRoot
 $SevenZip = Join-Path $Root '7z.exe'
 $OutputRoot = Join-Path $Root $OutputDir
 $PackageName = "mpv-full-private-v${Version}"
-$Stage = Join-Path $Root "build/$PackageName"
+$Stage = Join-Path $Root "tmp/package-build/$PackageName"
 $Archive = Join-Path $OutputRoot "$PackageName.7z"
 
 $BaseArchive    = Join-Path $OutputRoot "01-mpv-base-v${Version}.7z"
 $ExtrasArchive  = Join-Path $OutputRoot "02-mpv-extras-v${Version}.7z.001"
-$FwArchive      = Join-Path $OutputRoot "03-mpv-fasterwhisper-addon-v${Version}.7z"
+$QwenArchive    = Join-Path $OutputRoot "03-mpv-qwen-asr-v${Version}.7z"
 $ConfigArchive  = Join-Path $OutputRoot "04-mpv-config-v${Version}.7z"
 
-# 03 Faster-Whisper 不合并进私包（个人不用 AI 字幕，加快构建并减小体积），
-# 仅保留 Faster-Whisper-XXL 占位目录与说明；需要时用户自行解压 03 覆盖，
-# 因此私包不要求 03 包存在。
-foreach ($required in @($SevenZip, $BaseArchive, $ExtrasArchive, $ConfigArchive)) {
+foreach ($required in @($SevenZip, $BaseArchive, $ExtrasArchive, $QwenArchive, $ConfigArchive)) {
     if (-not (Test-Path -LiteralPath $required)) {
         throw "缺少个人全量包所需文件：$required"
     }
 }
 
-if (Test-Path -LiteralPath $Stage) {
-    Remove-Item -LiteralPath $Stage -Recurse -Force
-}
+# 每次从空目录合并，避免把前一次构建的残留文件写入归档。
+if (Test-Path -LiteralPath $Stage) { $Stage += '-' + [guid]::NewGuid().ToString('N') }
 $null = New-Item -ItemType Directory -Force -Path $Stage
 $null = New-Item -ItemType Directory -Force -Path $OutputRoot
 
@@ -71,31 +68,15 @@ function Expand-Package {
     }
 }
 
-# 严格按公开包的覆盖顺序合并（03 Faster-Whisper 不合并，见下方占位说明）。
+# 严格按公开包的覆盖顺序合并。
 Expand-Package $BaseArchive
 Expand-Package $ExtrasArchive
+Expand-Package $QwenArchive
 Expand-Package $ConfigArchive
+Copy-Item -LiteralPath (Join-Path $Root 'README.MD') -Destination $Stage -Force
 
 # 预建空数据目录，避免首次启动时多个脚本并发建目录而报错；不携带个人历史。
 $null = New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'portable_config/files')
-
-# Faster-Whisper 占位：私包不携带约 1.4GB 的 AI 字幕运行时。
-# 需要时下载 03-mpv-fasterwhisper-addon-v${Version}.7z，解压覆盖到 mpv 根目录即可
-# （03 包解压内容恰好落在 Faster-Whisper-XXL/，与占位目录同名合并）。
-$FwPlaceholder = Join-Path $Stage 'Faster-Whisper-XXL'
-$null = New-Item -ItemType Directory -Force -Path $FwPlaceholder
-$FwNote = Join-Path $FwPlaceholder '03包解压后覆盖于此.txt'
-@"
-本目录为 Faster-Whisper（AI 字幕）占位目录，私包未合并 03 包（加快构建并减小体积）。
-
-需要 AI 字幕时：
-  1. 下载 03-mpv-fasterwhisper-addon-v${Version}.7z（与私包同版本）
-  2. 用 7-Zip 解压到 mpv 根目录（覆盖本目录即可）
-  3. 重启 mpv，字幕菜单即可使用 Faster-Whisper 识别
-
-注意：03 包版本需与私包一致，避免运行时与配置不匹配。
-"@ | Set-Content -LiteralPath $FwNote -Encoding UTF8
-Write-Host "Faster-Whisper 占位：$FwNote" -ForegroundColor DarkGray
 
 # 打包最新 VantaInstaller（发布时候选已移入 release 目录；按版本号取最大者）
 $InstallerCandidates = @(Get-ChildItem -LiteralPath $OutputRoot -File -Filter 'VantaInstaller-win-x64-v*.exe' `
@@ -122,15 +103,15 @@ MPV 个人私用全量包 v${Version}
 本包按以下顺序合并：
   01. 01-mpv-base-v${Version}.7z
   02. 02-mpv-extras-v${Version}.7z.001/.002
+  03. 03-mpv-qwen-asr-v${Version}.7z
   04. 04-mpv-config-v${Version}.7z
 
 并携带随包最新的 VantaInstaller（发布候选）：VantaInstaller-win-x64-v*.exe。
 
-Faster-Whisper（AI 字幕）未合并：保留 Faster-Whisper-XXL 占位目录，
-需要时下载 03-mpv-fasterwhisper-addon-vX.Y.Z.7z 解压覆盖到 mpv 根目录即可。
+本包已内置 Qwen 本地语音字幕模型及运行时。打开有音轨的视频后，按 Alt+F 开始识别。
 
 这是公开包的完整并集，包含播放器、配置、着色器、VapourSynth、Python、
-工具和公开包说明；Faster-Whisper 以占位目录形式保留，未携带运行时。
+工具和公开包说明。
 解压后即可按项目配置使用。
 
 本包含个人运行时状态与工具，只限个人本地备份和使用。
@@ -168,7 +149,7 @@ if ($GeneratedFiles.Count -gt 0) {
 if (Test-Path -LiteralPath $Archive) {
     Remove-Item -LiteralPath $Archive -Force
 }
-& $SevenZip a -t7z -mx=7 -md=64m -ms=on $Archive "$Stage\*"
+& $SevenZip a -t7z "-mx=$CompressionLevel" -ms=on $Archive "$Stage\*"
 if ($LASTEXITCODE -ne 0) { throw '个人全量包创建失败' }
 
 Write-Host "个人全量包已生成：$Archive" -ForegroundColor Green

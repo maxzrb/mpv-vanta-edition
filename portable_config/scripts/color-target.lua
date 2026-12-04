@@ -16,6 +16,8 @@ local has_3fp_sdr=mp.get_property_native('hq-3fp-sdr-peak')~=nil
 if has_3fp_sdr then keys[#keys+1]='hq-3fp-sdr-peak' end
 local has_3fp_color=mp.get_property_native('hq-3fp-color')~=nil
 if has_3fp_color then keys[#keys+1]='hq-3fp-color' end
+local has_cb1=mp.get_property_native('cb1-hdr10')~=nil and mp.get_property_native('cb1-sdr')~=nil
+if has_cb1 then keys[#keys+1]='cb1-hdr10';keys[#keys+1]='cb1-sdr' end
 local baseline, owned, drift, observed = {},{},{},{}
 local dynamic_hdr_tracks = {}
 local playback_retry
@@ -32,17 +34,21 @@ local Select, Publish
 local preferences, legacy_peak_display = {},nil
 local preference_path=mp.command_native({'expand-path','~~/files/color-target-preferences.json'})
 local pipeline_path=mp.command_native({'expand-path','~~/files/color-pipeline-preferences.json'})
-local pipeline=o.pipeline=='hq' and 'hq' or 'standard'
+local pipeline_names={standard='标准',cb1='CB1 杜比视界',hq='HQ 高色准'}
+local pipeline=pipeline_names[o.pipeline] and o.pipeline or 'standard'
+local cb1_target
 -- 启动时显式指定的表尺寸属于用户覆盖；保留诊断／高级命令行的可重复性。
 local hq_sizes={}
+local sdr_contrast=mp.get_property('target-contrast','auto')
 local initial_gamut=mp.get_property_native('libplacebo-opts',{}) or {}
 for _,key in ipairs({'lut3d_size_I','lut3d_size_C','lut3d_size_h'}) do hq_sizes[key]=initial_gamut[key] end
 local pipeline_file=io.open(pipeline_path,'r')
 if pipeline_file then
     local saved=utils.parse_json(pipeline_file:read('*a'));pipeline_file:close()
-    if type(saved)=='table' and (saved.pipeline=='standard' or saved.pipeline=='hq') then pipeline=saved.pipeline
+    if type(saved)=='table' and pipeline_names[saved.pipeline] then pipeline=saved.pipeline
     else msg.error('色彩模式偏好格式错误，使用配置默认模式') end
 end
+if pipeline=='cb1' and not has_cb1 then pipeline='standard' end
 local function SavePipeline()
     local file,err=io.open(pipeline_path,'w')
     if not file then return false,'保存色彩模式失败：'..tostring(err) end
@@ -129,7 +135,7 @@ local function SavePreference(key,value)
 end
 local function Peak()
     local d=Display(); local p=Preference()
-    if tonumber(p.peak) and tonumber(p.peak)>0 then return tonumber(p.peak),'用户指定（按显示器及桌面模式保存，需测量确认）' end
+    if tonumber(p.peak) and tonumber(p.peak)>0 then return tonumber(p.peak),'手动设置（当前显示模式）' end
     local id=DisplayKey()
     if not legacy_peak_display and id and tonumber(o.hdr_peak)>0 then legacy_peak_display=id end
     if id and id==legacy_peak_display and tonumber(o.hdr_peak)>0 then return tonumber(o.hdr_peak),'配置指定（仅绑定首次识别的显示器及模式）' end
@@ -349,17 +355,21 @@ Publish=function(status)
         end
     end
     if playback_retry then pending[#pending+1]='视频轨／播放位置／暂停' end
+    local target=mp.get_property_native('video-target-params',{}) or {}
+    local cb1_mapping=pipeline=='cb1' and cb1_target and target['cb1-mapping']==cb1_target
+        and actual['cb1-'..cb1_target]==true and cb1_target or nil
     local payload={
-        pipeline=pipeline,pipeline_name=pipeline=='hq' and 'HQ 高色准' or '标准',
+        pipeline=pipeline,pipeline_name=pipeline_names[pipeline],
+        cb1_available=has_cb1,cb1_target=cb1_target,cb1_mapping=cb1_mapping,
         mode=mode,requested=requested,status=status_text,reason=reason,manual=manual,
         display=d.name or '未知',display_id=d.uid or '未知',hdr_active=active,hdr_supported=supported,
         hdr_status=d['hdr-status'] or '未知',reported_bits=d['bit-depth'] or '未知',
         peak=peak,peak_source=peak and source or '未知',reference_white=actual['hdr-reference-white'],
         system_color=SystemColor(),
         sdr_reference_source=SystemSdrWhite() and '系统 SDR 参考白' or '系统 SDR 参考白未知，回退 80 nits',
-        display_color_owner=pipeline=='standard' and '继承的自动输出' or SystemColor().mode=='wcg' and 'Windows ACM' or '播放器目标／显式 ICC',
+        display_color_owner=mode=='standard' and '继承的自动输出' or SystemColor().mode=='wcg' and 'Windows ACM' or '播放器目标／显式 ICC',
         actual_settings=actual,external_overrides=drift,restore_pending=pending,
-        actual_target=mp.get_property_native('video-target-params',{}) or {},
+        actual_target=target,
         swapchain=mp.get_property_native('display-swapchain') or '未知',
         intermediate='gpu-next 自动选择；实际纹理格式见日志',
     }
@@ -378,6 +388,7 @@ local function GamutOptions()
     return values
 end
 local function BackendValues(v)
+    if has_cb1 then v['cb1-hdr10'],v['cb1-sdr']=false,false end
     if mp.get_property('gpu-api')~='d3d11' then
         -- D3D11 输出选项在 Vulkan 无效，写入仍可能重建 VO／设备，不能参与其事务。
         v['d3d11-output-format'],v['d3d11-output-csp']=nil,nil
@@ -583,20 +594,35 @@ end
 local function TrustedICC()
     local p=Preference()
     if p.icc_context and IccContext() and p.icc_context~=IccContext() then
-        return nil,'系统显示模式或 ICC 关联已改变；请重新选择可信 ICC'
+        return nil,'显示模式或配置文件已更改，请重新选择 ICC'
     end
     return p.icc
 end
+local function Cb1Sdr(failure)
+    local v=SdrValues(false)
+    v['target-trc'],v['target-peak'],v['target-contrast']='gamma2.4',100,sdr_contrast
+    v['cb1-hdr10'],v['cb1-sdr']=false,true
+    if SystemColor().mode~='hdr' then v['d3d11-output-csp']='auto' end
+    local ok,err=Update(v)
+    reason=failure or ''
+    if ok then cb1_target='sdr';mode='sdr';Publish('可用')
+    else reason=err;Publish('失败');msg.error(err) end
+    return ok
+end
 local function Verify(backend,peak,contrast)
     local token,started=generation,mp.get_time()
+    local function FallBack(why)
+        timer=nil
+        if pipeline=='cb1' and cb1_target=='hdr10' then Cb1Sdr(why) else SdrManaged(why) end
+    end
     local function Check()
         if token~=generation then return end
         local _,active,supported=Display()
-        if not active or not supported then timer=nil;SdrManaged('HDR 能力或桌面状态已改变，使用 SDR 输出');return end
+        if not active or not supported then FallBack('HDR 能力或桌面状态已改变，使用 SDR 输出');return end
         local p=mp.get_property_native('video-target-params',{}) or {}
         local accepted=backend=='scrgb' and p.gamma=='scrgb' and p.pixelformat=='rgba16hf' and p.primaries=='bt.709'
             or backend=='pq' and p.gamma=='pq' and p.pixelformat=='rgb10a2' and p.primaries=='bt.2020'
-        if accepted then timer=nil;mode='hdr-'..backend;Publish('可用（HDR 实机色准待测）')
+        if accepted then timer=nil;mode='hdr-'..backend;Publish('HDR 输出已启用')
         elseif mp.get_time()-started>=math.max(1,tonumber(o.verify_timeout) or 3) then
             if Native3fpColor() and backend=='scrgb' then
                 timer=nil;SdrManaged('FP16 未协商成功，回落 SDR 输出')
@@ -604,10 +630,42 @@ local function Verify(backend,peak,contrast)
                 reason='FP16 未协商成功，尝试 PQ 兼容输出'
                 local ok,err=Update(HdrValues('pq',peak,contrast))
                 if ok then Verify('pq',peak,contrast) else timer=nil;Sdr('PQ 应用失败：'..err) end
-            else timer=nil;SdrManaged('HDR 输出验证超时，使用 SDR 输出') end
+            else FallBack('HDR 输出验证超时，使用 SDR 输出') end
         else timer=mp.add_timeout(.2,Check) end
     end
     timer=mp.add_timeout(.2,Check)
+end
+local function SelectCb1(choice)
+    local eligible=mp.get_property('vo')=='gpu-next' and mp.get_property('gpu-api')=='d3d11'
+    if not eligible or not (DolbyProfile() or VideoColor().colormatrix=='dolbyvision') then
+        local ok,err=Update(StandardValues())
+        if ok then
+            cb1_target=nil;mode='standard'
+            reason=eligible and '等待杜比视界片源' or 'CB1 当前需要 gpu-next 和 D3D11'
+            Publish('待机')
+        else reason=err;Publish('失败');msg.error(err) end
+        return ok
+    end
+
+    local d,active,supported=Display()
+    if choice=='sdr' or not active or not supported then
+        return Cb1Sdr(choice=='hdr' and 'Windows HDR 未启用或显示能力未知，使用 SDR 输出' or nil)
+    end
+    local peak=Peak()
+    if not peak or not (peak>=80 and peak<=10000) then
+        peak=1000
+        reason='显示器峰值未知，CB1 HDR10 使用 1000 nit 参考目标'
+    end
+    local contrast=o.hdr_contrast
+    local minimum=tonumber(d['min-luminance'])
+    local ratio=minimum and minimum>0 and peak/minimum
+    if contrast=='auto' then contrast=tostring(ratio and ratio>=10 and ratio<=1000000 and ratio or peak/.005) end
+    local v=HdrValues('pq',peak,contrast)
+    v['cb1-hdr10'],v['cb1-sdr']=true,false
+    local ok,err=Update(v)
+    if not ok then reason=err;Publish('失败');msg.error(err);return false end
+    cb1_target='hdr10';mode='准备 HDR 输出';Publish('准备中');Verify('pq',peak,contrast)
+    return true
 end
 Select=function(choice,origin)
     if stopping then return false end
@@ -619,9 +677,11 @@ Select=function(choice,origin)
     Cancel();reason=''
     if choice=='restore' then
         local ok,err=Update()
-        if ok then mode='原目标';drift={} else reason=err;msg.error(err) end
+        if ok then mode='原目标';drift={};cb1_target=nil else reason=err;msg.error(err) end
         Publish(ok and '可用' or '失败');return ok
     end
+    if pipeline=='cb1' then return SelectCb1(choice) end
+    cb1_target=nil
     if pipeline=='standard' then
         local ok,err=Update(StandardValues())
         if ok then mode='standard';Publish('可用')
@@ -649,7 +709,7 @@ Select=function(choice,origin)
             (not peak or peak<=203 or mp.get_property('gpu-api')~='d3d11')) then
             local why=not active and 'Windows HDR 未开启或状态未知' or not supported and '显示器 HDR 能力未知'
                 or not wanted_hdr and '普通 8 位 SDR 使用 SDR 输出'
-                or (not peak or peak<=203) and 'HDR 峰值未知或不足；可按此显示器保存可信峰值'
+                or (not peak or peak<=203) and '未取得可用的 HDR 峰值，可在此显示器的设置中输入实测值'
                 or '当前 HDR 输出路线需要 D3D11'
             return SdrManaged(why..'，使用 SDR 基线')
         end
@@ -681,24 +741,34 @@ Select=function(choice,origin)
     end
 end
 local function SetPipeline(value)
-    if value~='standard' and value~='hq' then return end
-    local previous,previous_manual,previous_requested,previous_drift=pipeline,manual,requested,drift
+    if not pipeline_names[value] then return end
+    if value=='cb1' and not has_cb1 then
+        mp.osd_message('此核心不支持 CB1，请使用已合并 CB1 的 Vanta 主程序',4)
+        return false
+    end
+    local previous,previous_manual,previous_requested,previous_drift,previous_cb1=
+        pipeline,manual,requested,drift,cb1_target
     pipeline=value
     -- 主模式切换是主动重选；清除本次会话目标覆盖，交给统一事务重建输出。
     if not Select('auto') then
-        pipeline,manual,requested,drift=previous,previous_manual,previous_requested,previous_drift
+        pipeline,manual,requested,drift,cb1_target=previous,previous_manual,previous_requested,previous_drift,previous_cb1
         Publish();return false
     end
     local ok,err=SavePipeline()
     if not ok then msg.error(tostring(err));mp.osd_message(tostring(err),4)
-    else mp.osd_message('色彩模式：'..(pipeline=='hq' and 'HQ 高色准' or '标准'),3) end
+    else mp.osd_message('色彩模式：'..pipeline_names[pipeline],3) end
     return true
 end
 mp.register_script_message('color-pipeline',SetPipeline)
+mp.register_script_message('cycle-color-pipeline',function()
+    local next_pipeline={standard=has_cb1 and 'cb1' or 'hq',cb1='hq',hq='standard'}
+    SetPipeline(next_pipeline[pipeline])
+end)
 mp.register_script_message('color-select',function(choice,origin)
     -- 显式选择显示目标属于 HQ 管线；旧脚本通知不改变用户的主模式。
-    if pipeline=='standard' and origin~='internal' and origin~='legacy' and origin~='display'
-        and (choice=='sdr' or choice=='icc' or choice=='hdr') then
+    if origin~='internal' and origin~='legacy' and origin~='display'
+        and ((pipeline~='hq' and choice=='icc')
+            or (pipeline=='standard' and (choice=='sdr' or choice=='hdr'))) then
         if not SetPipeline('hq') then return end
     end
     Select(choice,origin)
@@ -706,7 +776,7 @@ end)
 mp.register_script_message('color-status',function() Publish();mp.commandv('script-message','show-color-status') end)
 mp.register_script_message('color-peak',function(value)
     local peak=tonumber(value)
-    if not peak or peak<0 or peak>10000 then mp.osd_message('请输入 0～10000 nits 的可信峰值，0 使用系统报告',4);return end
+    if not peak or peak<0 or peak>10000 then mp.osd_message('输入显示器峰值（1～10000 nit），输入 0 使用系统值',4);return end
     local ok,err=SavePreference('peak',peak>0 and peak or nil)
     if not ok then msg.error(err);mp.osd_message(err,4);return end
     if pipeline=='standard' and not SetPipeline('hq') then return end
@@ -716,7 +786,7 @@ mp.register_script_message('color-icc',function(path)
     if not path or path=='' then return end
     local ok,err=SavePreference('icc',mp.command_native({'expand-path',path}))
     if not ok then msg.error(err);mp.osd_message(err,4);return end
-    if pipeline=='standard' and not SetPipeline('hq') then return end
+    if pipeline~='hq' and not SetPipeline('hq') then return end
     Select('icc')
 end)
 for _,key in ipairs(keys) do
@@ -746,16 +816,21 @@ local function DisplayChanged()
     elseif requested=='hdr' and not next(drift) then Select('hdr','display')
     elseif requested=='sdr' and not next(drift) then
         -- 手动 SDR 选择保持；桌面 ACM 状态改变时仍需切换相应的输出编码。
-        Cancel();SdrManaged('',false)
+        if pipeline=='cb1' then Select('sdr','display') else Cancel();SdrManaged('',false) end
     elseif requested=='icc' and not next(drift) then
         -- 手动信任只属于保存时的显示身份／桌面模式，不自动信任另一个屏幕。
         Cancel()
         local icc,why=TrustedICC()
-        SdrManaged(why or (icc and '' or '当前显示器没有用户明确选择的可信 ICC，使用 SDR 基线'),icc)
+        SdrManaged(why or (icc and '' or '当前显示器未选择 ICC，使用 SDR 输出'),icc)
     else Publish() end
 end
 mp.observe_property('user-data/display-info','native',DisplayChanged)
 mp.observe_property('user-data/display-color','native',DisplayChanged)
+for _,key in ipairs({'vo','gpu-api'}) do
+    mp.observe_property(key,'string',function()
+        if pipeline=='cb1' and requested~='restore' and not next(drift) then Select(requested,'display') end
+    end)
+end
 mp.observe_property('geometry','string',function()
     -- 窗口记忆脚本可能稍晚写入启动位置；在 VO 创建前重新匹配最终目标屏。
     if mp.get_property_number('window-id',0)==0 and not manual and requested=='auto' then Select('auto','internal') end
@@ -787,10 +862,11 @@ mp.observe_property('video-target-params','native',function(_,value)
 end)
 mp.register_event('playback-restart',function() OutputRebuilding(false) end)
 mp.register_event('start-file',function()
-    OutputRebuilding(false);Cancel();playback_retry=nil;last_source_color=nil;dynamic_hdr_tracks={}
+    OutputRebuilding(false);Cancel();playback_retry=nil;last_source_color=nil;dynamic_hdr_tracks={};cb1_target=nil
 end)
 mp.register_event('file-loaded',function()
     if not manual and requested=='auto' then Select('auto','internal')
+    elseif pipeline=='cb1' and requested=='hdr' then Select('hdr','display')
     elseif requested=='hdr' and mode=='准备 HDR 输出' then
         local peak=Peak();if peak then Verify(o.hdr_backend=='pq' and 'pq' or 'scrgb',peak,o.hdr_contrast) end
     else Publish() end
@@ -799,6 +875,7 @@ mp.register_event('end-file',function(event)
     OutputRebuilding(false)
     if event.reason=='quit' then stopping=true end
     Cancel()
+    if cb1_target then cb1_target=nil;Publish('待机') end
 end)
 mp.register_event('shutdown',function()
     OutputRebuilding(false)

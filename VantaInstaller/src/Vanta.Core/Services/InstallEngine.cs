@@ -27,6 +27,7 @@ public sealed class InstallEngine
     public async Task<InstallResult> RunAsync(InstallOptions options, IProgress<InstallProgress>? progress = null, CancellationToken ct = default)
     {
         var result = new InstallResult();
+        UpgradeFiles? upgrade = null;
         Log ??= _ => { };
 
         // 日志助手：同时写入 result.Log 并通过 Log 事件实时推送 UI（方法级，catch 也可用）
@@ -140,11 +141,11 @@ public sealed class InstallEngine
                 if (!accepted)
                 {
                     result.Success = false;
-                    result.Error = "安装包哈希校验未通过或缺少可信哈希，安装已取消。";
-                    AddLog("[拦截] 用户未接受校验风险，未开始备份或解压。");
+                    result.Error = "安装包校验未通过或缺少发布摘要，安装已取消。";
+                    AddLog("安装已取消。");
                     return result;
                 }
-                AddLog("[高风险继续] 用户已明确忽略哈希校验风险，继续安装。");
+                AddLog("用户选择继续安装。");
             }
             else
             {
@@ -196,6 +197,8 @@ public sealed class InstallEngine
                     : $"已备份配置到：{result.BackupPath}");
             }
 
+            if (result.IsUpgrade) upgrade = new UpgradeFiles(options.InstallDirectory);
+
             // 8. 按序解压
             AddLog($"将安装 {selected.Count} 个包：{string.Join(" → ", selected.Select(p => p.Id))}");
             progress?.Report(new InstallProgress(0, "开始安装"));
@@ -224,19 +227,7 @@ public sealed class InstallEngine
                 _sevenZip.OutputReceived += OnOutput;
                 try
                 {
-                    // 覆盖解压可能先写入包说明，失败后用标记阻止下次误判为完整安装。
-                    var marker = pkg.Id is "00" or "02" or "03"
-                        ? UpgradePackagePlanner.ExtractionMarker(options.InstallDirectory, pkg.Id == "00" ? "02" : pkg.Id)
-                        : null;
-                    if (marker is not null)
-                    {
-                        File.WriteAllText(marker, string.Empty);
-                    }
-                    await _sevenZip.ExtractAsync(pkg.EntryPath, options.InstallDirectory, ct);
-                    if (marker is not null)
-                    {
-                        File.Delete(marker);
-                    }
+                    await _sevenZip.ExtractAsync(pkg.EntryPath, upgrade?.Stage ?? options.InstallDirectory, ct);
                 }
                 finally
                 {
@@ -249,7 +240,7 @@ public sealed class InstallEngine
             }
 
             // 新版配置才执行退役组件迁移；只装旧包不会触发。
-            RetiredComponentService.Quarantine(options.InstallDirectory, AddLog);
+            upgrade?.Apply(ct);
 
             // 9. 自检
             var mpvExe = Path.Combine(options.InstallDirectory, "mpv.exe");
@@ -257,7 +248,8 @@ public sealed class InstallEngine
             if (result.MpvExists)
             {
                 result.MpvVersionLine = await TryGetMpvVersionAsync(mpvExe);
-                AddLog($"自检通过：{result.MpvVersionLine}");
+                if (string.IsNullOrWhiteSpace(result.MpvVersionLine)) throw new IOException("播放器启动检查失败。");
+                AddLog($"播放器版本：{result.MpvVersionLine}");
             }
             else
             {
@@ -285,6 +277,9 @@ public sealed class InstallEngine
                     AddLog($"警告：写入版本标记失败 {ex.Message}");
                 }
             }
+
+            upgrade?.Commit();
+            RetiredComponentService.Quarantine(options.InstallDirectory, AddLog);
 
             // 记忆上次安装位置（下次检测优先命中）
             InstallLocationStore.SaveLastInstallDirectory(options.InstallDirectory);
@@ -323,6 +318,14 @@ public sealed class InstallEngine
             result.Error = ex.Message;
             AddLog($"[异常] {ex.Message}");
             return result;
+        }
+        finally
+        {
+            if (upgrade is not null)
+            {
+                try { upgrade.Dispose(); }
+                catch (IOException ex) { AddLog($"恢复目录：{upgrade.Work}。{ex.Message}"); }
+            }
         }
     }
 

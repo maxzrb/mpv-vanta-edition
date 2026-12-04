@@ -214,6 +214,11 @@ local function Tune()
     local decoder = tostring(track['decoder-desc'] or ''):lower()
     if track.codec ~= 'av1' or not decoder:find('dav1d', 1, true)
         or mp.get_property('hwdec-current') ~= 'no' then return end
+    if state.native_depth then
+        Status('AV1 软解并行', state.native_depth)
+        state.delay, state.applied = state.native_depth, true
+        return
+    end
     local current = mp.get_property_native('vd-lavc-o', {})
     if current.max_frame_delay ~= nil then
         state.applied = true
@@ -271,7 +276,10 @@ local function Prepare()
     local old_threads = mp.get_property_native('vd-lavc-threads', 0)
     local avopts = mp.get_property_native('vd-lavc-o', {})
     -- 明确指定的工作线程或帧并行视为用户所有，不覆盖。
-    if old_threads ~= 0 or avopts.threads ~= nil or avopts.max_frame_delay ~= nil then return end
+    local depth_option = 'vd-lavc-dav1d-frame-delay'
+    local native_depth = mp.get_property_number(depth_option)
+    if old_threads ~= 0 or avopts.threads ~= nil or avopts.max_frame_delay ~= nil
+        or (native_depth and (native_depth ~= 0 or mp.get_property_bool('option-info/' .. depth_option .. '/set-from-commandline', false))) then return end
     local threads, depth, budget = Plan(w, h)
     if not threads then return end
     state.threads, state.original_threads = threads, old_threads
@@ -279,7 +287,9 @@ local function Prepare()
     state.prepared = Local('vd-lavc-threads', threads)
     if not state.prepared then return end
     Status('硬解优先／软解预备')
-    if mp.get_property('hwdec') == 'no' then
+    if native_depth and Local(depth_option, depth) then
+        state.native_depth = depth
+    elseif mp.get_property('hwdec') == 'no' then
         -- 明确软解时，在创建解码器之前一次设好，避免首帧后的重建。
         state.original_avopts = Copy(avopts)
         avopts.max_frame_delay = tostring(depth)
@@ -337,7 +347,7 @@ mp.observe_property('current-tracks/video/decoder-desc', 'string', Tune)
 
 local function OriginalOptions()
     local current = mp.get_property_native('vd-lavc-o', {})
-    if state.delay then
+    if state.delay and state.original_avopts then
         if tostring(current.max_frame_delay) == tostring(state.delay) then
             current.max_frame_delay = state.original_avopts.max_frame_delay
         end

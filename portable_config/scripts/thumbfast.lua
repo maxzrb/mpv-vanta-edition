@@ -437,6 +437,7 @@ local function remove_thumbnail_files()
     end
     os.remove(options.thumbnail)
     os.remove(options.thumbnail..".bgra")
+    os.remove(options.thumbnail..".tmp")
 end
 
 local activity_timer
@@ -446,13 +447,6 @@ local function spawn(time)
 
     local path = properties["path"]
     if path == nil then return end
-
-    if options.quit_after_inactivity > 0 then
-        if show_thumbnail or activity_timer:is_enabled() then
-            activity_timer:kill()
-        end
-        activity_timer:resume()
-    end
 
     local open_filename = properties["stream-open-filename"]
     local ytdl = open_filename and properties["demuxer-via-network"] and path ~= open_filename
@@ -734,10 +728,7 @@ file_timer:kill()
 local function clear()
     file_timer:kill()
     seek_timer:kill()
-    if options.quit_after_inactivity > 0 then
-        if show_thumbnail or activity_timer:is_enabled() then
-            activity_timer:kill()
-        end
+    if spawned and options.quit_after_inactivity > 0 and not activity_timer:is_enabled() then
         activity_timer:resume()
     end
     last_seek_time = nil
@@ -754,13 +745,10 @@ end
 
 local function quit()
     activity_timer:kill()
-    if show_thumbnail then
-        activity_timer:resume()
-        return
-    end
+    if show_thumbnail then return end
     stop_worker()
     real_w, real_h = nil, nil
-    clear()
+    remove_thumbnail_files()
 end
 
 activity_timer = mp.add_timeout(options.quit_after_inactivity, quit)
@@ -786,12 +774,7 @@ local function thumb(time, r_x, r_y, script)
         draw(real_w, real_h, script)
     end
 
-    if options.quit_after_inactivity > 0 then
-        if show_thumbnail or activity_timer:is_enabled() then
-            activity_timer:kill()
-        end
-        activity_timer:resume()
-    end
+    activity_timer:kill()
 
     if time == last_seek_time then return end
     last_seek_time = time
@@ -905,6 +888,8 @@ end
 
 local function file_load()
     stop_worker()
+    activity_timer:kill()
+    remove_thumbnail_files()
     clear()
     spawned = false
     real_w, real_h = nil, nil
@@ -961,6 +946,10 @@ mp.observe_property("duration", "native", on_duration)
 mp.register_script_message("thumb", thumb)
 mp.register_script_message("clear", clear)
 
+mp.register_event("end-file", function()
+    stop_worker()
+    clear()
+end)
 mp.register_event("file-loaded", file_load)
 mp.register_event("shutdown", shutdown)
 

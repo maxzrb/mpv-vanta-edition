@@ -124,14 +124,54 @@ local function notify(message, level, duration)
     mp.osd_message(message, duration)
 end
 
-local function subprocess(args)
-    return mp.command_native {
-        name = "subprocess",
-        playback_only = false,
-        capture_stdout = true,
-        args = args
-    }
+local active
+local serial = 0
+
+local function cleanup(job)
+    for _, path in ipairs(job.files) do os.remove(path) end
 end
+
+local function cancel_sync()
+    local job = active
+    if not job then return end
+    active = nil
+    if job.request then mp.abort_async_command(job.request) else cleanup(job) end
+end
+
+local function start_sync(action)
+    cancel_sync()
+    serial = serial + 1
+    local job = {path=mp.get_property('path'), sid=mp.get_property('sid'), files={}, serial=serial}
+    active = job
+    local thread = coroutine.create(action)
+    local function advance(value)
+        if active ~= job or mp.get_property('path') ~= job.path or mp.get_property('sid') ~= job.sid then
+            if active == job then active = nil end
+            cleanup(job)
+            return
+        end
+        local ok, args = coroutine.resume(thread, value)
+        if not ok or coroutine.status(thread)=='dead' then
+            active = nil
+            cleanup(job)
+            if not ok then notify(tostring(args), 'error', 4) end
+            return
+        end
+        job.request = mp.command_native_async({name='subprocess',args=args,playback_only=true}, function(success,result)
+            job.request = nil
+            advance(success and result or {status=-1})
+        end)
+    end
+    advance()
+end
+
+local function subprocess(args)
+    return coroutine.yield(args)
+end
+
+mp.register_event('end-file', cancel_sync)
+mp.observe_property('sid','native',function() if active and mp.get_property('sid') ~= active.sid then cancel_sync() end end)
+mp.register_script_message('cancel-sync', cancel_sync)
 
 local url_decode = function(url)
     local function hex_to_char(x)
@@ -209,10 +249,10 @@ local function extract_to_file(subtitle_track)
     if ext == nil then
         return notify(string.format("错误: 不支持的格式: %s", subtitle_track['codec']), "error", 3)
     end
-    local temp_sub_fp = utils.join_path(os_temp(), 'autosubsync_extracted.' .. ext)
+    local temp_sub_fp = utils.join_path(os_temp(), string.format('vanta-sync-%s-%d-%d.%s', mp.get_property('pid'), active.serial, #active.files+1, ext))
+    table.insert(active.files,temp_sub_fp)
     notify("提取内封字幕...", nil, 3)
-    local screenx, screeny, aspect = mp.get_osd_size()
-    mp.set_osd_ass(screenx, screeny, "{\\an9}● ")
+
     local ret = subprocess {
         config.ffmpeg_path,
         "-hide_banner",
@@ -226,9 +266,9 @@ local function extract_to_file(subtitle_track)
         "-f", ext,
         temp_sub_fp
     }
-    mp.set_osd_ass(screenx, screeny, "")
+
     if ret == nil or ret.status ~= 0 then
-        return notify("无法提取内封字幕.\n请先确保在脚本配置文件中为 ffmpeg 指定了正确的路径\n并确保视频有内封字幕.", "error", 7)
+        return notify("FFmpeg 未能提取所选字幕。", "error", 7)
     end
     return temp_sub_fp
 end
@@ -254,44 +294,56 @@ local function sync_subtitles(ref_sub_path)
         )
     end
 
-    local retimed_subtitle_path = mkfp_retimed(subtitle_path)
+    local destination = mkfp_retimed(subtitle_path)
+    local ext = get_extension(destination)
+    local base = remove_extension(destination)
+    local retimed_subtitle_path = string.format('%s.work-%s-%d%s',base,mp.get_property('pid'),active.serial,ext)
+    table.insert(active.files,retimed_subtitle_path)
 
     notify(string.format("开始 %s...", engine_name), nil, 2)
 
     local ret
-    local screenx, screeny, aspect = mp.get_osd_size()
     if engine_name == "ffsubsync" then
         local args = { config.ffsubsync_path, reference_file_path, "-i", subtitle_path, "-o", retimed_subtitle_path }
         if not ref_sub_path then
             table.insert(args, '--reference-stream')
-            table.insert(args, '0:' .. get_active_track('audio'))
+            local _,audio = get_active_track('audio')
+            if not audio or audio['ff-index']==nil then return end
+            table.insert(args, '0:' .. audio['ff-index'])
         end
-        mp.set_osd_ass(screenx, screeny, "{\\an9}● ")
+
         ret = subprocess(args)
-        mp.set_osd_ass(screenx, screeny, "")
+
     else
-        mp.set_osd_ass(screenx, screeny, "{\\an9}● ")
+
         ret = subprocess { config.alass_path, reference_file_path, subtitle_path, retimed_subtitle_path }
-        mp.set_osd_ass(screenx, screeny, "")
+
     end
 
     if ret == nil then
-        return notify("解析失败或没有传递参数.", "fatal", 3)
+        return notify("同步工具未启动。", "fatal", 3)
     end
 
     if ret.status == 0 then
+        local i=1
+        while file_exists(destination) do
+            destination=string.format('%s.%d%s',base,i,ext)
+            i=i+1
+        end
+        if not os.rename(retimed_subtitle_path,destination) then return notify('无法保存同步字幕','error',4) end
+        retimed_subtitle_path=destination
         local old_sid = mp.get_property("sid")
         if mp.commandv("sub_add", retimed_subtitle_path) then
-            notify("字幕同步.", nil, 2)
+            notify("字幕同步完成。", nil, 2)
             mp.set_property("sub-delay", 0)
             if config.unload_old_sub then
                 mp.commandv("sub_remove", old_sid)
             end
         else
-            notify("错误: 不能添加同步字幕.", "error", 3)
+            notify("已保存字幕，加载失败。", "error", 3)
         end
     else
-        notify(string.format("字幕同步失败.\n请确保在脚本配置文件中为 %s 指定了正确的路径.\n或音轨提取失败", engine_name), "error", 3)
+        notify(string.format("%s 未能完成同步。", engine_name), "error", 3)
     end
 end
 
@@ -313,7 +365,7 @@ local function sync_to_manual_offset()
     local _, track = get_active_track('sub')
     local sub_delay = tonumber(mp.get_property("sub-delay"))
     if tonumber(sub_delay) == 0 then
-        return notify("没有手动调整时轴，什么都做不了！", "error", 7)
+        return notify("字幕延迟为零，无需另存。", "error", 7)
     end
     local file_path = track.external and track['external-filename'] or extract_to_file(track)
     if file_path == nil then
@@ -404,7 +456,7 @@ function ref_selector:act()
     self:close()
 
     if self.selected == 3 then
-        return sync_to_manual_offset()
+        return start_sync(sync_to_manual_offset)
     end
     if self.selected == 4 then
         return
@@ -415,11 +467,11 @@ end
 
 function ref_selector:call_subsync()
     if self.selected == 1 then
-        sync_subtitles()
+        start_sync(sync_subtitles)
     elseif self.selected == 2 then
-        sync_to_subtitle()
+        start_sync(sync_to_subtitle)
     elseif self.selected == 3 then
-        sync_to_manual_offset()
+        start_sync(sync_to_manual_offset)
     end
 end
 
@@ -556,4 +608,6 @@ end
 -- Entry point
 
 init()
-mp.add_key_binding("n", "autosubsync-menu", function() ref_selector:open() end)
+mp.add_key_binding("n", "autosubsync-menu", function()
+    if active then cancel_sync();notify('字幕同步已取消') else ref_selector:open() end
+end)

@@ -102,14 +102,17 @@ local function Apply(mode, announce, save)
     preference = mode
     if save ~= false then SavePreference() end
     local is_dv, profile = Video()
-    if mode == 'static' and is_dv and profile ~= 5 then
+    local cb1 = mp.get_property_native('user-data/color-target/cb1_target')
+    if mode == 'static' and is_dv and profile ~= 5 and not cb1 then
         AddStaticFilter()
     else
         RemoveStaticFilter()
     end
     Publish()
     if not announce then return end
-    if HasStaticFilter() then
+    if cb1 and mode == 'static' then
+        mp.osd_message('静态映射偏好已保存，CB1 模式使用动态元数据',4)
+    elseif HasStaticFilter() then
         mp.osd_message('杜比视界映射：静态', 3)
     elseif mode == 'static' and not is_dv then
         mp.osd_message('杜比视界映射：静态', 4)
@@ -124,12 +127,19 @@ ReadPreference()
 Publish()
 
 mp.register_script_message('toggle', function()
+    if mp.get_property_native('user-data/color-target/cb1_target') then
+        Apply(preference == 'static' and 'dynamic' or 'static', true)
+        return
+    end
     Apply(HasStaticFilter() and 'dynamic' or 'static', true)
 end)
 mp.register_script_message('dynamic', function() Apply('dynamic', true) end)
 mp.register_script_message('static', function() Apply('static', true) end)
 
 mp.observe_property('vf', 'native', Publish)
+mp.observe_property('user-data/color-target/cb1_target', 'string', function()
+    Apply(preference, false, false)
+end)
 mp.register_event('file-loaded', function()
     -- vf 会在换片时重置；等视频参数就绪后恢复已保存的映射偏好。
     mp.add_timeout(0.15, function()

@@ -134,10 +134,24 @@ local function Audit()
     Publish(applied and '已应用' or '失败',applied and '' or '核心未保留峰值滤镜',source)
 end
 local function Schedule()
-    if timer then timer:kill() end
+    if timer then return end
     timer = mp.add_timeout(0,Audit)
 end
-for _,property in ipairs({'video-params','video-out-params','track-list','current-vo',
+-- 峰值覆盖只关心动态元数据是否存在。场景亮度逐帧变化时沿用当前决定。
+local source_key
+mp.observe_property('video-params','native',function(_,source)
+    source = source or {}
+    local dynamic = false
+    for _,k in ipairs({'scene-max-r','scene-max-g','scene-max-b','scene-avg','max-pq-y','avg-pq-y'}) do
+        if Number(source[k]) then dynamic=true;break end
+    end
+    local key={gamma=source.gamma,matrix=source.colormatrix,dv=source['dolby-vision-profile'],
+        dynamic=dynamic,cll=Number(source['max-cll']),fall=Number(source['max-fall']),
+        minimum=Number(source['min-luma']),mastering=Number(source['max-luma'])}
+    if Same(key,source_key) then return end
+    source_key=key;Schedule()
+end)
+for _,property in ipairs({'video-out-params/gamma','track-list','current-vo',
         'user-data/color-target','user-data/color-output-rebuilding'}) do
     mp.observe_property(property,'native',Schedule)
 end
@@ -154,6 +168,7 @@ mp.observe_property('vf','native',function(_,chain)
 end)
 local function Reset()
     file_active = false
+    source_key=nil
     if timer then timer:kill();timer = nil end
     Remove();suppressed = false;failure = nil
     Publish('等待片源')

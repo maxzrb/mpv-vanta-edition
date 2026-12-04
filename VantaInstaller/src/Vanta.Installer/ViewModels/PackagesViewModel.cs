@@ -11,6 +11,7 @@ namespace Vanta.Installer.ViewModels;
 public partial class PackagesViewModel : ObservableObject
 {
     private readonly AppSession _session;
+    private HashSet<string> selectionBeforeFull = [];
 
     /// <summary>包勾选项列表</summary>
     public ObservableCollection<PackageItem> Packages { get; } = [];
@@ -27,7 +28,7 @@ public partial class PackagesViewModel : ObservableObject
     private bool _registerSingleInstance;
 
     /// <summary>汇总文本</summary>
-    public string SummaryText => $"共 {Packages.Count} 个包，选中 {Packages.Count(p => p.IsSelected)} 个 · 需要 {VantaPackage.FormatSize(_session.ScanResult?.SelectedTotalSize ?? 0)}";
+    public string SummaryText => $"共 {Packages.Count} 个包，选中 {Packages.Count(p => p.IsSelected)} 个 · 需要 {VantaPackage.FormatSize(Packages.Where(p => p.IsSelected).Sum(p => p.Package.TotalSize))}";
 
     /// <summary>缺少 01 Base 时的提示（升级场景允许继续，全新安装需补 Base）</summary>
     public string MissingBaseHint
@@ -136,9 +137,11 @@ public partial class PackagesViewModel : ObservableObject
             // - 勾选任一增量包 → 自动取消全量包
             if (sender is PackageItem item && item.Id == "00")
             {
+                if (item.IsSelected)
+                    selectionBeforeFull = Packages.Where(p => p.Id != "00" && p.IsSelected).Select(p => p.Key).ToHashSet();
                 foreach (var other in Packages.Where(p => p.Id != "00"))
                 {
-                    other.IsSelected = !item.IsSelected;
+                    other.IsSelected = !item.IsSelected && selectionBeforeFull.Contains(other.Key);
                     other.IsEnabled = !item.IsSelected;
                 }
             }

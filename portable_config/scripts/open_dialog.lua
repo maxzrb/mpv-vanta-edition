@@ -84,21 +84,6 @@ local function escape_powershell(str)
     return '"'..str..'"'
 end
 
-local function end_file(event)
-    mp.unregister_event(end_file)
-    if event["reason"] == "eof" or event["reason"] == "stop" or event["reason"] == "error" then
-        local bd_device = mp.get_property_native("bluray-device")
-        local dvd_device = mp.get_property_native("dvd-device")
-        if event["reason"] == "error" and bd_device and bd_device ~= "" then
-            loaded_fail = true
-        else
-            loaded_fail = false
-        end
-        if bd_device then mp.set_property("bluray-device", "") end
-        if dvd_device then mp.set_property("dvd-device", "") end
-    end
-end
-
 -- open bluray iso or dir
 local function open_bluray(path)
     mp.set_property('bluray-device', path)
@@ -137,17 +122,8 @@ local function open_files(path, type, i, is_clip)
     elseif type == 'aid' and (not is_clip or file_types['audio']:match(ext)) then
         mp.commandv('audio-add', path, 'cached')
     elseif file_types['iso']:match(ext) then
-        local idle = mp.get_property('idle')
-        if idle ~= 'yes' then mp.set_property('idle', 'yes') end
-        mp.register_event("end-file", end_file)
-        open_bluray(path)
-        mp.add_timeout(1.0, function()
-            if idle ~= 'yes' then mp.set_property('idle', idle) end
-            if loaded_fail then
-                loaded_fail = false
-                open_dvd(path)
-            end
-        end)
+        mp.command_native({'loadfile', 'bd://', i == 1 and 'replace' or 'append',
+            -1, {['bluray-device']=path, ['dvd-device']=path}})
     else
         mp.commandv('loadfile', path, i == 1 and 'replace' or 'append')
     end
