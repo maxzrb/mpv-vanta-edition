@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {
+      "name": "resume-from-home",
+      "isRunning": true,
+      "message": "下载中 42%"
+    },
+    {
+      "name": "resume-from-settings",
+      "initialPage": "Settings",
+      "isRunning": true,
+      "message": "下载中 43%"
+    }
+  ]
+}

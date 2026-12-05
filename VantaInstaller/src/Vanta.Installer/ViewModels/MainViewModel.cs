@@ -31,6 +31,9 @@ public partial class MainViewModel : ObservableObject
     private readonly UninstallViewModel _uninstall;
     private readonly SettingsViewModel _settings;
 
+    /// <summary>安装进度页（第 4 步），一键升级与普通安装共用。</summary>
+    private InstallViewModel InstallPage => (InstallViewModel)_installPages[3];
+
     /// <summary>安装步骤指示</summary>
     public ObservableCollection<StepItem> InstallSteps { get; } = [];
 
@@ -345,11 +348,13 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void StartInstall()
     {
-        if (_installPages[3] is InstallViewModel { IsRunning: true })
+        if (InstallPage.IsRunning)
         {
+            // 一键升级/安装仍在后台进行：从任意页面返回时显示现有进度，绝不能 Reset 或忽略点击。
+            ShowInstallPage();
             return;
         }
-        ((InstallViewModel)_installPages[3]).Reset();
+        InstallPage.Reset();
         CurrentMode = AppMode.Install;
         CurrentStep = 0;
         CurrentPage = _installPages[0];
@@ -362,6 +367,12 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void StartUninstall()
     {
+        if (InstallPage.IsRunning)
+        {
+            // 安装/升级未完成时不允许切入卸载，回到安装进度页。
+            ShowInstallPage();
+            return;
+        }
         CurrentMode = AppMode.Uninstall;
         CurrentPage = _uninstall;
         _uninstall.Refresh();
@@ -412,7 +423,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task OneClickUpgradeAsync()
     {
-        var installVm = (InstallViewModel)_installPages[3];
+        var installVm = InstallPage;
         if (installVm.IsRunning)
         {
             return;
@@ -447,11 +458,7 @@ public partial class MainViewModel : ObservableObject
         _session.InstallDirectory = detected.Directory;
 
         // 直接进入安装页（第 4 步）并自动开始：下载增量包 → 覆盖升级
-        CurrentMode = AppMode.Install;
-        CurrentStep = 3;
-        CurrentPage = _installPages[3];
-        UpdatePanelState();
-        UpdateSteps();
+        ShowInstallPage();
         installVm.StartInstall(latest);
     }
 
@@ -558,7 +565,7 @@ public partial class MainViewModel : ObservableObject
     private void Cancel()
     {
         // 安装/卸载进行中不允许直接退出
-        if (CurrentPage is InstallViewModel { IsRunning: true } or UninstallViewModel { IsRunning: true })
+        if (InstallPage.IsRunning || CurrentPage is UninstallViewModel { IsRunning: true })
         {
             return;
         }
@@ -587,6 +594,16 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsLastStep));
         OnPropertyChanged(nameof(NextButtonText));
         OnPropertyChanged(nameof(CanNext));
+    }
+
+    /// <summary>切换到安装进度页（不重置当前安装任务）。</summary>
+    private void ShowInstallPage()
+    {
+        CurrentMode = AppMode.Install;
+        CurrentStep = 3;
+        CurrentPage = InstallPage;
+        UpdatePanelState();
+        UpdateSteps();
     }
 
     /// <summary>刷新面板可见性与导航高亮</summary>

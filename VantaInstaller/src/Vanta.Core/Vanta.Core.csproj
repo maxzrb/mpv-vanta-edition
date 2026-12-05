@@ -12,4 +12,8 @@
     <EmbeddedResource Include="Assets\aria2-next-COPYING.txt" LogicalName="Vanta.Core.Assets.aria2-next-COPYING.txt" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="RescanRegression" />
+  </ItemGroup>
+
 </Project>

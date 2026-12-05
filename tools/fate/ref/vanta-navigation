@@ -1,0 +1,2 @@
+resume-from-home mode=Install step=3 page=InstallViewModel running=True message=下载中 42%
+resume-from-settings mode=Install step=3 page=InstallViewModel running=True message=下载中 43%

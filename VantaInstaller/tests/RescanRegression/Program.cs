@@ -27,6 +27,20 @@ internal static class Program
             return 0;
         }
 
+        if (args is ["--upgrade-files-fate", var filesSample])
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            UpgradeFilesFate.Run(filesSample);
+            return 0;
+        }
+
+        if (args is ["--navigation-fate", var navigationSample])
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            NavigationFate.Run(navigationSample);
+            return 0;
+        }
+
         var app = new Vanta.Installer.App();
         app.InitializeComponent();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());

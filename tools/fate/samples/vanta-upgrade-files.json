@@ -1,0 +1,73 @@
+{
+  "cases": [
+    {
+      "name": "v1.6.10-to-v1.6.11",
+      "files": [
+        {
+          "path": "portable_config/input.conf",
+          "content": "ALT+f script-message-to sub_fastwhisper sub-fastwhisper\n"
+        },
+        {
+          "path": "portable_config/files/history.txt",
+          "content": "old-history"
+        },
+        {
+          "path": "portable_config/script-opts/sub_qwen.conf",
+          "content": "threads=2"
+        },
+        {
+          "path": "portable_config/script-opts/audio_passthrough.conf",
+          "content": "enabled=old"
+        },
+        {
+          "path": "portable_config/notes.txt",
+          "content": "old"
+        }
+      ],
+      "stage": [
+        {
+          "path": "portable_config/input.conf",
+          "content": "ALT+f script-message-to sub_qwen generate\nCTRL+ALT+r script-message cycle-color-pipeline\n"
+        },
+        {
+          "path": "portable_config/files/history.txt",
+          "content": "new-history"
+        },
+        {
+          "path": "portable_config/script-opts/sub_qwen.conf",
+          "content": "threads=8"
+        },
+        {
+          "path": "portable_config/script-opts/audio_passthrough.conf",
+          "content": "enabled=new"
+        },
+        {
+          "path": "portable_config/notes.txt",
+          "content": "new"
+        }
+      ],
+      "expect": [
+        {
+          "path": "portable_config/input.conf",
+          "content": "ALT+f script-message-to sub_qwen generate\nCTRL+ALT+r script-message cycle-color-pipeline\n"
+        },
+        {
+          "path": "portable_config/files/history.txt",
+          "content": "old-history"
+        },
+        {
+          "path": "portable_config/script-opts/sub_qwen.conf",
+          "content": "threads=2"
+        },
+        {
+          "path": "portable_config/script-opts/audio_passthrough.conf",
+          "content": "enabled=old"
+        },
+        {
+          "path": "portable_config/notes.txt",
+          "content": "new"
+        }
+      ]
+    }
+  ]
+}

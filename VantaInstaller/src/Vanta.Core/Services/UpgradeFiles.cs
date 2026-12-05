@@ -23,8 +23,8 @@ internal sealed class UpgradeFiles : IDisposable
             ct.ThrowIfCancellationRequested();
             var relative = Path.GetRelativePath(Stage, source);
             var destination = Path.Combine(root, relative);
+            // 用户历史与可调设置不覆盖；input.conf 必须随版更新，否则新快捷键和菜单不会出现。
             if (File.Exists(destination) && (relative.StartsWith("portable_config\\files\\", StringComparison.OrdinalIgnoreCase) ||
-                relative.Equals("portable_config\\input.conf", StringComparison.OrdinalIgnoreCase) ||
                 relative.Equals("portable_config\\script-opts\\sub_qwen.conf", StringComparison.OrdinalIgnoreCase) ||
                 relative.Equals("portable_config\\script-opts\\audio_passthrough.conf", StringComparison.OrdinalIgnoreCase))) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
