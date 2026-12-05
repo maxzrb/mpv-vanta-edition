@@ -1,5 +1,45 @@
 # STATUS.md — MPV 便携配置项目
 
+## 04 Config v1.6.11 重建覆盖（2026-12-05 15:00，Asia/Shanghai）
+
+- 用户指定重新构建并覆盖 `04-mpv-config-v1.6.11.7z`。已完整重读《发布流程.md》，不修改流程或打包脚本；本次仅同步 04 包内 README、规范行尾并清理公开边界禁止文件，不触发 3.2 节大改动 Gate。
+- 3.1：`git fetch origin` 后先快进本地 `master` 到 `6f28474`；安装器修复和固定样本已提交为 `fb5747b`。为避免夹带当前工作树中未审阅内容，04 构建在 `v1.6.11` 标签独立工作树完成，并仅补入旧 04 已包含的 manager 与开发级备份四件。
+- 3.3／3.4：独立构建输出 5,400,416 字节，SHA-256 `2E2BF6914F0886CE412AB0A994278162487B5C7CFEAD1CE54C215A9493C86B4`。旧包为 5,414,123 字节、SHA-256 `906ebfae4619e95b16df030821fb5e0b698c7346fcd843f725011198b1522b88`。
+- 内容核验：新包 286 个文件；README.MD 20,585 字节，已含 `VantaInstaller-win-x64-v0.3.16.exe` 且不再含 0.3.15。保留 `manager.json`、`manager-update.ps1` 和两份 `script-opts/backup`；移除 `portable_config/backup/dxdiag-tmp.txt` 与 `file_browser_favourites.txt`；4 个文本文件仅 CRLF→LF，预期外内容变化为 0。`7z t` 通过。
+- 发布：GitHub Release `v1.6.11` 与 ModelScope `v1.6.11/` 已同名覆盖。GitHub 服务端大小和 SHA-256 与新包一致；两边匿名 Range 均返回 HTTP 206，`Content-Range: bytes 0-0/5400416`，ModelScope `X-Linked-ETag` 与新 SHA-256 一致。
+- Release 说明已追加 04 重建条目；发布结果更新到 `docs/modernization/installer-release-results-v0.3.16.json`。04 本地产物位于 `release/04-mpv-config-v1.6.11.7z`，临时 `v1.6.11` 构建工作树已清理；本发布记录随当前文档提交。
+
+## VantaInstaller v0.3.16 覆盖 v1.6.11（2026-12-05 13:05，Asia/Shanghai）
+
+- 用户指定覆盖 v1.6.11 安装器。GitHub Release 先上传 `VantaInstaller-win-x64-v0.3.16.exe`，确认成功后删除 `VantaInstaller-win-x64-v0.3.15.exe`；Release 保持非草稿、非预发布和 Latest，仍为六项公开资产。
+- GitHub 服务端核对：0.3.16 为 69,714,739 字节，SHA-256 `c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033`；旧 0.3.15 下载地址返回 404，新地址匿名 Range 请求返回 206，`Content-Range` 总大小一致。
+- ModelScope `AerithDream/mpv-vanta-edition/v1.6.11/` 已上传同名 0.3.16；旧文件的 OSS 删除被 token 权限拒绝，改用官方 `repos/{type}s/{repo_id}/commit/{revision}` 删除提交（commit `ea2f0dd1d16c4ada1b029e71ff37f4d738868b91`），未删除 01～04。当前六项资产大小和 SHA-256 与 GitHub 一致，旧地址返回 404，新地址匿名单字节 Range 返回 206，`Content-Range` 为 69714739，`X-Linked-ETag` 与 SHA-256 一致。
+- 仓库 README 的两处安装器文件名已更新为 0.3.16，Release 说明同步改为 v0.3.16 并记录两项修复。04 公开包未重打包，因此包内 README 仍保留 0.3.15 文件名；Releases 页面与仓库 README 已指向 0.3.16。个人私包未重打，仅本地副本仍内含 0.3.15。
+- 发布结果记录在 `docs/modernization/installer-release-results-v0.3.16.json`。源码、测试与文档仍未提交，`master` 保持 `e73ce8c`。
+
+## VantaInstaller v0.3.16 候选构建（2026-12-05 12:48，Asia/Shanghai）
+
+- 已完整阅读根目录《发布流程.md》。本次仅构建安装器候选，不创建 GitHub Release、不上传 GitHub 或 ModelScope；安装器功能修复按 3.2 节独立工具条款不触发大改动 Gate。
+- 3.1：`master` 为 `e73ce8c`；工作树包含 v1.6.11 标签同步、`input.conf` 升级修复和后台安装导航修复，尚未提交。候选构建按独立安装器流程执行，正式发布前仍需按流程整理提交。
+- 3.3／3.4：候选包含 `UpgradeFiles.Apply` 覆盖升级 `input.conf` 修复和 `MainViewModel` 后台安装返回进度页修复；FATE、完整 `RescanRegression`、现代化检查与 UTF-8／LF 检查通过。
+- 构建：按 4.1 节执行 `dotnet publish src\Vanta.Installer\Vanta.Installer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish\win-x64`。`VantaInstaller-win-x64-v0.3.16.exe` 为 69,714,739 字节，SHA-256 `C68DF7AC0866AC9D692EB6C962D01355EE0B12BFD8F8109B4A9F7FB4D80E5033`；同时位于 `VantaInstaller/publish/win-x64/` 和 `release/`，未替换公开的 v0.3.15。
+- 验证：PE `FileVersion 0.3.16.0`；从仅含该 exe 的独立临时目录启动，窗口标题 `Vanta Installer`，`CloseMainWindow` 正常退出；完整 `RescanRegression`、`vanta-navigation` 2 项、`vanta-upgrade-files` 1 项、`vanta-upgrade` 12 项、Release 构建 0 警告 0 错误和 `check-modernization --options-baseline-ref v1.6.11` 全部通过。未上传、未创建 Release。
+
+## VantaInstaller 后台安装导航修复（2026-12-05 12:42，Asia/Shanghai）
+
+- 复现：一键升级进入安装进度页后，点击品牌圆点返回首页或设置；再点“安装”导航时，`StartInstall()` 因 `InstallViewModel.IsRunning` 直接 `return`，页面不切换，后台下载继续，只能重启安装器。
+- 修复：`MainViewModel.StartInstall()` 在安装运行中通过 `ShowInstallPage()` 回到现有进度页，不调用 `Reset()`；`StartUninstall()` 在安装进行中同样回到进度页；`Cancel()` 改为检查安装页实例的实际运行状态，避免离开页面后可绕过进行中状态退出。
+- 回归：新增 `VantaInstaller/tests/RescanRegression/NavigationFate.cs`、`tools/fate/samples/vanta-navigation.json`、`tools/fate/ref/vanta-navigation`、`tools/test-vanta-navigation-fate.py`，覆盖从首页和设置返回正在运行的安装页 2 项固定样本。既有 `vanta-upgrade` 12 项、`vanta-upgrade-files` 1 项、Release 构建和 `check-modernization --options-baseline-ref v1.6.11` 全部通过。
+- 安装器版本保持 0.3.15，源码已改、未构建发布。相关位置：`MainViewModel.cs:349`（返回进度）、`:368`（拦截安装中卸载）、`:568`（退出保护）、`:600`（显示进度页）。
+
+## v1.6.11 本机升级新特性缺失修复（2026-12-05 12:34，Asia/Shanghai）
+
+- 根因确认：`VantaInstaller v0.3.15` 的 `UpgradeFiles.Apply` 在覆盖升级时把 `portable_config/input.conf` 与用户状态文件一并跳过。v1.6.11 的 CB1 快捷键（`Ctrl+Alt+R`）和 Qwen 菜单／`Alt+F` 都定义在该文件，因此核心与 03 Qwen 实际已安装，但操作入口仍是旧的 `sub_fastwhisper`。
+- 本机修复：用 04 发布包内的 v1.6.11 `input.conf` 恢复（242503 字节，SHA-256 `EF4948192FE4BF07802CA0381B196D74BA5EE9FAA4E6E52D2203A271FDFF3CB1`）；旧文件备份在 `backup/input-conf-pre-v1.6.11-20261205/input.conf`。旧 `sub-fastwhisper.lua`、`sub_fastwhisper.conf`、`Faster-Whisper-XXL/` 和旧构建脚本移至 `backup/retired-fastwhisper-20261205/`。
+- 安装器源码：`UpgradeFiles.cs` 不再跳过 `input.conf`，仍保留 `portable_config/files/`、`sub_qwen.conf`、`audio_passthrough.conf`；新增 `UpgradeFilesFate` 与 `tools/test-vanta-upgrade-files-fate.py` 固定样本/参考输出回归。`vanta-upgrade-files` 1 项和既有 `vanta-upgrade` 12 项通过，`dotnet build` 零警告零错误，`python -X utf8 tools/check-modernization.py --options-baseline-ref v1.6.11` 的 Lua 153／Python 144 及各项检查全部 PASS。
+- 本机验证：`mpv v0.42.0-dev-g1eab28e7b-vanta-cb1`，`cb1-hdr10`／`cb1-sdr` 属性存在；启动探针为 `Ctrl+Alt+r → cycle-color-pipeline`、`Alt+f → sub_qwen generate`，`sub-qwen.lua` 已加载且 `sub-fastwhisper.lua` 不再加载；Qwen runtime 为 Python 3.14.6／sherpa_onnx 2.0.3。04 包 288 个文件修复后 diff=0；03 包 2078 个文件无缺失、无大小不一致。
+- 安装器版本保持 0.3.15，未构建发布；工作树已按 `v1.6.11` 标签同步构建脚本、版本记录、Qwen 源码与配置，个人 `uosc.conf`／`window_size_position.conf` 未改动。`master` 仍指向 `e73ce8c`，本轮变更未提交、未推送。
+
 ## v1.6.10 安装器同名覆盖与私包重打（2026-11-30 20:27，Asia/Shanghai）
 
 - 第 3.1 节：`git fetch origin` 后 `master` 与 `origin/master` 同步于 `e6a8134`。安装器与固定样本、README 已单独提交 `bf1a6b8`，两份个人配置未纳入提交。远端 `v1.6.10` 指向 `72dbde7`，为可编辑的正式 Latest。
@@ -5134,10 +5174,21 @@ mpv稳定段保持D3D11硬解、准确sRGB、1280×720，输出／解码新增�
 - 第 7.1 节：ModelScope 同名覆盖完成。六项路径、匿名 HTTP 206、完整文件大小和 CDN SHA-256 逐项通过。
 - 第 8 节：个人私包为 3051757863 字节，SHA-256 `a1e8d732bec0c97f1d07390b9a73e719bfe133fd6d2d2032092bc02f3c1f7b36`，仅在 `release/` 保存。旧 EXE、旧私包和旧校验单保留在 `backup/installer-refresh-v1.6.10-20261130/`。构建暂存已移出 `build/`，两份个人配置差异仍在本地。结果见 `docs/modernization/release-results-v1.6.10.json`。
 
-### 2026-12-04 23:52
+## 2026-12-05 12:34 — v1.6.11 升级新特性缺失（input.conf 被跳过）
 
-v1.6.11 发布候选按用户确认更新流程。03 采用独立 Qwen 包，私包合并 01–04 并附 v0.3.15 安装器。基于远端 master e73ce8c 同步核心补丁、播放器配置、Qwen 源码和安装器，保留历史版本的升级识别。六个公开资产及私包 SHA-256 与本机验收清单一致。155 个 Lua 文件通过语法检查。全新安装、选包、04 覆盖升级、三档重启持久化、P7 FEL 恢复及 CPU／RTX 3060 本地字幕通过。TV-led、功放直通和 Intel NPU 待实机验证。4K 12 位 4:4:4 AV1 压力样片在本机软解中可播放，仍有明显输出丢帧。
+- 用户报告本机 VantaInstaller 跟进 v1.6.11 后新特性没有出现。核对临时升级目录、`backup/portable_config-20261205-104627` 与 04 包：01／03 已落地，`.vanta-version=1.6.11`，但 `portable_config/input.conf` 仍为 v1.6.10（`7F5285518B687CE65DAF94C91B481152F4675FA1BF27747A62D861BA1EC6988C`）。
+- 04 包 288 个文件仅有 `input.conf` 不一致；该文件包含 v1.6.11 新增的 `Ctrl+Alt+R` CB1 轮转、`Alt+F` Qwen 识别及 Qwen 设置菜单。`VantaInstaller` 源码 `UpgradeFiles.Apply` 明确跳过已存在的 `portable_config/input.conf`，导致升级后旧 `sub_fastwhisper` 绑定保留。
+- 已恢复 04 包内 `input.conf`（242503 字节，SHA-256 `EF4948192FE4BF07802CA0381B196D74BA5EE9FAA4E6E52D2203A271FDFF3CB1`），并删除/隔离旧 `sub-fastwhisper.lua`、`sub_fastwhisper.conf`、`Faster-Whisper-XXL`、`build-03-fasterwhisper.ps1` 到 `backup/retired-fastwhisper-20261205/`。启动探针、Qwen runtime 与 04 包逐文件核对通过。
+- 安装器源码修复：`UpgradeFiles.cs` 不再跳过 `input.conf`，保留 `files`、`sub_qwen.conf`、`audio_passthrough.conf`；新增 `UpgradeFilesFate`、`tools/fate/samples/vanta-upgrade-files.json`、`tools/fate/ref/vanta-upgrade-files`、`tools/test-vanta-upgrade-files-fate.py`。两项 FATE 和 Release 构建通过。安装器版本仍 0.3.15，未发布。
 
-### 2026-12-05 00:58
+## 2026-12-05 12:42 — VantaInstaller 后台安装页面导航修复
 
-Vanta v1.6.11 已正式发布，标签指向 e354ebd。本地验收的六个公开资产大小与 GitHub API SHA-256 逐项一致。个人全量包合并 01–04 与安装器，保留在本地。魔搭数据集 AerithDream/mpv-vanta-edition 的 v1.6.11 目录已上传六个资产，匿名直链 Range 请求与原文件大小均匹配。 [GitHub Release](https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.6.11)
+- 问题原因是一键升级运行中离开安装页后，`StartInstall()` 的 `IsRunning` 分支直接返回，既不回到进度页也不提示；下载任务本身仍在后台继续。
+- 已改为在安装运行时切入安装页第 4 步并复用同一个 `InstallViewModel`，不重置进度和日志；安装进行中点击卸载也回到安装页。`Cancel()` 现在会检查安装页实例而非当前可见页面。
+- 新增 `vanta-navigation` 固定样本/参考输出 2 项（首页、设置返回安装页），既有升级 FATE 13 项、Release 构建和现代化检查全部通过。安装器版本仍为 0.3.15，未发布。
+
+## 2026-12-05 12:48 — VantaInstaller v0.3.16 候选构建
+
+- 已完整阅读《发布流程.md》。只构建安装器候选，不创建 Release、不上传；安装器修复不触发大改动 Gate。工作树仍未提交，正式发布前需按流程分组提交。
+- 发布产物：`VantaInstaller/publish/win-x64/VantaInstaller-win-x64-v0.3.16.exe` 与 `release/VantaInstaller-win-x64-v0.3.16.exe`，69,714,739 字节，SHA-256 `C68DF7AC0866AC9D692EB6C962D01355EE0B12BFD8F8109B4A9F7FB4D80E5033`。未替换已发布的 v0.3.15。
+- 验证：单文件独立目录启动并正常退出，PE FileVersion `0.3.16.0`；完整 RescanRegression、全部 FATE、Release 构建和现代化检查通过。未上传 GitHub／ModelScope。

@@ -1,0 +1,111 @@
+{
+  "installer_version": "0.3.16",
+  "player_version": "1.6.11",
+  "checked_at": "2026-12-05 15:00 Asia/Shanghai",
+  "published": true,
+  "release_url": "https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.6.11",
+  "latest": true,
+  "draft": false,
+  "prerelease": false,
+  "installer": {
+    "name": "VantaInstaller-win-x64-v0.3.16.exe",
+    "bytes": 69714739,
+    "sha256": "c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033",
+    "file_version": "0.3.16.0",
+    "github_range_http": 206,
+    "modelscope_range_http": 206
+  },
+  "assets": [
+    {
+      "name": "01-mpv-base-v1.6.11.7z",
+      "bytes": 148490700,
+      "sha256": "1c5e22ef16bf5dd1323a0920b971d597759474ebef49b806e7f422ae61874ca0"
+    },
+    {
+      "name": "02-mpv-extras-v1.6.11.7z.001",
+      "bytes": 1992294400,
+      "sha256": "c0a9b34893a44df803245e53f6a559fb8aa7e8bf1962162f3ba13154a17320e5"
+    },
+    {
+      "name": "02-mpv-extras-v1.6.11.7z.002",
+      "bytes": 1314690753,
+      "sha256": "d9c0baa9b81917f77f1a1cfe7ec389273685764acf1c29c01173e6862deab901"
+    },
+    {
+      "name": "03-mpv-qwen-asr-v1.6.11.7z",
+      "bytes": 1942954212,
+      "sha256": "b79301e9241b47b4d6d26dec2dbf131145b496ad96f52655e3121399ad3b61ec"
+    },
+    {
+      "name": "04-mpv-config-v1.6.11.7z",
+      "bytes": 5400416,
+      "sha256": "2e2bf6914f0886cee412ab0a994278162487b5c7cfead1ce54c215a9493c86b4"
+    },
+    {
+      "name": "VantaInstaller-win-x64-v0.3.16.exe",
+      "bytes": 69714739,
+      "sha256": "c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033"
+    }
+  ],
+  "withdrawn": {
+    "name": "VantaInstaller-win-x64-v0.3.15.exe",
+    "github_http": 404,
+    "modelscope_http": 404,
+    "scope": "current v1.6.11 update channel"
+  },
+  "modelscope": {
+    "complete": true,
+    "dataset": "AerithDream/mpv-vanta-edition",
+    "directory": "v1.6.11/",
+    "asset_count": 6,
+    "delete_commit": "ea2f0dd1d16c4ada1b029e71ff37f4d738868b91",
+    "installer_content_range": "bytes 0-0/69714739",
+    "installer_x_linked_etag": "c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033"
+  },
+  "config_04": {
+    "rebuilt": true,
+    "source_base": "v1.6.11",
+    "previous": {
+      "bytes": 5414123,
+      "sha256": "906ebfae4619e95b16df030821fb5e0b698c7346fcd843f725011198b1522b88"
+    },
+    "current": {
+      "bytes": 5400416,
+      "sha256": "2e2bf6914f0886cee412ab0a994278162487b5c7cfead1ce54c215a9493c86b4",
+      "files": 286
+    },
+    "removed": [
+      "portable_config/backup/dxdiag-tmp.txt",
+      "portable_config/script-opts/file_browser_favourites.txt"
+    ],
+    "readme_installer": "0.3.16",
+    "line_ending_only": [
+      "installer/clear-shader-cache.ps1",
+      "installer/mpv-清理着色器缓存.cmd",
+      "portable_config/script-modules/MAINTAINER-ONLY-WARNING-upstream-audit.ps1",
+      "portable_config/scripts/disc-errors.lua"
+    ],
+    "unexpected_content_changes": false,
+    "github_range_http": 206,
+    "modelscope_range_http": 206,
+    "modelscope_content_range": "bytes 0-0/5400416",
+    "modelscope_x_linked_etag": "2e2bf6914f0886cee412ab0a994278162487b5c7cfead1ce54c215a9493c86b4"
+  },
+  "documents": {
+    "readme_updated": true,
+    "release_notes_updated": true,
+    "config_04_rebuilt": true,
+    "config_04_note": "04 asset README now points to 0.3.16; debug and personal state files removed; final v1.6.11 text normalized to LF"
+  },
+  "private": {
+    "rebuilt": false,
+    "local_only": true,
+    "installer_inside": "0.3.15"
+  },
+  "working_tree": {
+    "base_head": "6f28474",
+    "functional_commit": "fb5747b",
+    "committed": true,
+    "temporary_worktree_cleaned": true
+  }
+}
