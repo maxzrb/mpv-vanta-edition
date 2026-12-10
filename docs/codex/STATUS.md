@@ -10,8 +10,8 @@
 - [x] 4. 功能验证：本轮定向 FATE 全部通过（场景六帧、ANGLE 缺库、LuaSocket 16,384 次、准入池 21 行、3FP 实播准入池）；Lua 语法与 `git diff --check` 通过。未重跑全套 FATE。
 - [x] 5. 构建：01、02 由 `build-all-packages.ps1` 完成。03 首次打包因本地 `Qwen-ASR/vendor` 已含同版本 numpy 与复制目标冲突，修正 `tools/pack-qwen.py` 为先清理同名目标后再复制；随后用子脚本完成 03、04 与私包。
 - [x] 6. 构建后验证：01／02（按 .001 测试整套分卷）／03／04／私包 `7z t` 全部通过；SHA-256 已记录。公开包无 `release/`、`build/`、`tmp/`、`.git/`、`__pycache__`、`.pyc`；01 含 `script-assets`、`ffmpeg/ffmpeg.exe`、LuaSocket 与 README；04 不含 `.vanta-version`；01 与私包标记逐字节为 `1.7.0`；私包含安装器且包内 SHA-256 与 `release/` 一致。新解压 01 在独立桌面完成 D3D11 播放与字幕加载，私包 Qwen 运行时 CPU 语音识别生成 SRT。
-- [ ] 7. 提交、标签与推送：功能提交、构建记录提交、`v1.7.0` 标签、`git push origin master --tags`。
-- [ ] 8. GitHub Release 与 ModelScope：上传公开资产，核验远端大小与 SHA-256；私包不上传。
+- [x] 7. 提交、标签与推送：功能提交、构建记录提交、`v1.7.0` 标签、`git push origin master --tags` 已完成，远端标签指向 `fa9fe31`。
+- [ ] 8. GitHub Release 与 ModelScope：GitHub Release `v1.7.0` 已正式发布，6 个公开资产远端 SHA-256 与本地逐一一致，私包未上传。ModelScope 待用户提供访问令牌：本机沙箱无法读取 `~/.modelscope/credentials`，CLI 返回 User not logged in。
 - [ ] 9. 发布后收尾：更新 STATUS 与版本记录，确认工作树干净，然后按用户要求关机。
 
 
