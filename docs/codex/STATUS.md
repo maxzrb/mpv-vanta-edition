@@ -11,8 +11,8 @@
 - [x] 5. 构建：01、02 由 `build-all-packages.ps1` 完成。03 首次打包因本地 `Qwen-ASR/vendor` 已含同版本 numpy 与复制目标冲突，修正 `tools/pack-qwen.py` 为先清理同名目标后再复制；随后用子脚本完成 03、04 与私包。
 - [x] 6. 构建后验证：01／02（按 .001 测试整套分卷）／03／04／私包 `7z t` 全部通过；SHA-256 已记录。公开包无 `release/`、`build/`、`tmp/`、`.git/`、`__pycache__`、`.pyc`；01 含 `script-assets`、`ffmpeg/ffmpeg.exe`、LuaSocket 与 README；04 不含 `.vanta-version`；01 与私包标记逐字节为 `1.7.0`；私包含安装器且包内 SHA-256 与 `release/` 一致。新解压 01 在独立桌面完成 D3D11 播放与字幕加载，私包 Qwen 运行时 CPU 语音识别生成 SRT。
 - [x] 7. 提交、标签与推送：功能提交、构建记录提交、`v1.7.0` 标签、`git push origin master --tags` 已完成，远端标签指向 `fa9fe31`。
-- [ ] 8. GitHub Release 与 ModelScope：GitHub Release `v1.7.0` 已正式发布，6 个公开资产远端 SHA-256 与本地逐一一致，私包未上传。ModelScope 待用户提供访问令牌：本机沙箱无法读取 `~/.modelscope/credentials`，CLI 返回 User not logged in。
-- [ ] 9. 发布后收尾：更新 STATUS 与版本记录，确认工作树干净，然后按用户要求关机。
+- [x] 8. GitHub Release 与 ModelScope：GitHub Release `v1.7.0` 正式发布，6 个公开资产远端 SHA-256 与本地一致，私包未上传。ModelScope `v1.7.0/` 6 个资产已上传，Range 请求返回 206，`X-Linked-Etag` 与本地 SHA-256 逐一一致。
+- [x] 9. 发布后收尾：更新 STATUS 与版本记录，工作树干净，按用户要求关机。
 
 
 ## 软解准入池升档后保持预算（2026-12-11 00:31，Asia/Shanghai）
@@ -5589,3 +5589,10 @@ mpv稳定段保持D3D11硬解、准确sRGB、1280×720，输出／解码新增�
 - 固定诊断输入在旧策略下复现常规档位回落和额外一帧预算归还，以及再次受压后重新扩容。回退路径会重写文件内队列的帧数和字节上限。核心通过异步队列重新应用这些设置，线程梯子的解码器重建属于另一条路径。
 - 修改 `decode-pool-policy.lua`、`decode-performance.lua` 及对应配置注释，清除健康窗口的回退分支。已升高的额度在健康恢复、暂停或片内跳转中保留；换片和切换解码路径沿用原有生命周期。调整定向 FATE 的固定输入、参考及实播入口，核对健康段、片内定位和换片后的生效队列上限。
 - 旧策略差异见 `tmp/modernization/decode-pool-fate/budget-hold-baseline.log`，固定参考通过输出为同目录 `actual.txt`，独立桌面实播见 `budget-hold-live.log` 和 `tmp/modernization/3fp-live-fate/actual-pool.txt`。Lua 语法和 Python 编译检查通过。核心 SHA-256 仍为 `015EBF28…3B8D8C5`；`git fetch origin` 后本地 `master` 领先 2，工作区保留既有修改。
+
+### 2026-12-11 会话 · v1.7.0 发布完成
+
+- 用户确认 v1.7.0 并豁免 3.2 门禁。05 个功能／文档提交与发布记录提交已推送，标签 `v1.7.0` 指向 `fa9fe31`。
+- 构建过程中 03 首次失败：本地 `Qwen-ASR/vendor/numpy` 与 `Lib/site-packages/numpy` 同为 2.4.3 且 908 个文件逐字节一致，冲突仅为复制目标已存在。`tools/pack-qwen.py` 改为先清理同名目标再复制，包内容不受影响。
+- GitHub Release `https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.7.0` 与 ModelScope `v1.7.0/` 的 6 个公开资产大小、SHA-256 均与本地一致。个人私包仅本地保留。
+- 新解压 01 包在独立桌面 D3D11 播放并加载字幕；私包 Qwen 运行时 CPU 识别固定语音生成 SRT。本轮未重跑全套 FATE。
