@@ -35,7 +35,11 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
     (runtime/'python314._pth').write_text('python314.zip\n.\n../vendor\n', encoding='utf-8')
     site = root/'Lib/site-packages'
     for package in [site/'numpy', site/'numpy.libs', *site.glob('numpy-*.dist-info')]:
-        shutil.copytree(package, qwen/'vendor'/package.name, ignore=ignore)
+        destination = qwen/'vendor'/package.name
+        # Qwen-ASR/vendor 可能已包含同版本 numpy，先清掉再复制，保证重复构建一致。
+        if destination.exists():
+            shutil.rmtree(destination)
+        shutil.copytree(package, destination, ignore=ignore)
     for required in ['model/encoder.int8.onnx','model/decoder.int8.onnx','model/conv_frontend.onnx',
                      'model/tokenizer/vocab.json','model/tokenizer/tokenizer_config.json','model/tokenizer/merges.txt',
                      'packs/cpu-gpu/model/Qwen3-ASR-0.6B-Q8_0.gguf','packs/cpu-gpu/model/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf',
