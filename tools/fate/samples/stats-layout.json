@@ -1,0 +1,6 @@
+{
+  "geometry": "1280x720",
+  "font_size": 30,
+  "source": "av://lavfi:testsrc2=size=320x180:rate=24",
+  "wait_seconds": 10
+}

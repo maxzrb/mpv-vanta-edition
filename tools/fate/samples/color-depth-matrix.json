@@ -1,0 +1,136 @@
+{
+  "size": 256,
+  "fps": 24,
+  "frames": 24,
+  "block_size": 64,
+  "palette_16bit": [
+    [0, 0, 0],
+    [257, 257, 257],
+    [4112, 4112, 4112],
+    [16384, 16384, 16384],
+    [32768, 32768, 32768],
+    [49151, 49151, 49151],
+    [65535, 65535, 65535],
+    [65535, 0, 0],
+    [0, 65535, 0],
+    [0, 0, 65535],
+    [0, 65535, 65535],
+    [65535, 0, 65535],
+    [65535, 65535, 0],
+    [18150, 10794, 8216],
+    [65535, 33153, 0],
+    [61423, 61423, 61423]
+  ],
+  "yuv_planar": {
+    "chroma": [420, 422, 444],
+    "depths": [8, 9, 10, 12, 14, 16],
+    "limited_depths": [8, 9, 10, 12, 14, 16],
+    "full_depths": [8, 10, 12, 16]
+  },
+  "fp16_presentation_depths": {
+    "444": [8, 9, 10, 12, 14, 16]
+  },
+  "sdr_output_depths": [8, 10, 12, 16],
+  "base_color": {
+    "matrix": "bt709",
+    "primaries": "bt709",
+    "transfer": "iec61966-2-1"
+  },
+  "color_metadata_cases": [
+    {
+      "name": "bt2020-sdr-10",
+      "format": "yuv444p10le",
+      "depth": 10,
+      "range": "limited",
+      "matrix": "bt2020nc",
+      "primaries": "bt2020",
+      "transfer": "bt709",
+      "mpv_matrix": "bt.2020-ncl",
+      "mpv_primaries": "bt.2020",
+      "mpv_gamma": "bt.1886"
+    },
+    {
+      "name": "display-p3-srgb-10",
+      "format": "yuv444p10le",
+      "depth": 10,
+      "range": "limited",
+      "matrix": "bt709",
+      "primaries": "smpte432",
+      "transfer": "iec61966-2-1",
+      "mpv_matrix": "bt.709",
+      "mpv_primaries": "display-p3",
+      "mpv_gamma": "srgb"
+    },
+    {
+      "name": "dci-p3-gamma28-10",
+      "format": "yuv444p10le",
+      "depth": 10,
+      "range": "limited",
+      "matrix": "bt709",
+      "primaries": "smpte431",
+      "transfer": "gamma28",
+      "mpv_matrix": "bt.709",
+      "mpv_primaries": "dci-p3",
+      "mpv_gamma": "gamma2.8"
+    },
+    {
+      "name": "bt2020-pq-10",
+      "format": "yuv444p10le",
+      "depth": 10,
+      "range": "limited",
+      "matrix": "bt2020nc",
+      "primaries": "bt2020",
+      "transfer": "smpte2084",
+      "mpv_matrix": "bt.2020-ncl",
+      "mpv_primaries": "bt.2020",
+      "mpv_gamma": "pq"
+    },
+    {
+      "name": "bt2020-hlg-10",
+      "format": "yuv444p10le",
+      "depth": 10,
+      "range": "limited",
+      "matrix": "bt2020nc",
+      "primaries": "bt2020",
+      "transfer": "arib-std-b67",
+      "mpv_matrix": "bt.2020-ncl",
+      "mpv_primaries": "bt.2020",
+      "mpv_gamma": "hlg"
+    },
+    {
+      "name": "bt2020-pq-12",
+      "format": "yuv444p12le",
+      "depth": 12,
+      "range": "limited",
+      "matrix": "bt2020nc",
+      "primaries": "bt2020",
+      "transfer": "smpte2084",
+      "mpv_matrix": "bt.2020-ncl",
+      "mpv_primaries": "bt.2020",
+      "mpv_gamma": "pq"
+    }
+  ],
+  "supplemental_sources": [
+    {"name": "p010-limited", "kind": "yuv_semi", "format": "p010le", "mpv_format": "yuv420p10", "chroma": 420, "depth": 10, "range": "limited"},
+    {"name": "p012-limited", "kind": "yuv_semi", "format": "p012le", "mpv_format": "yuv420p12", "chroma": 420, "depth": 12, "range": "limited"},
+    {"name": "p016-limited", "kind": "yuv_semi", "format": "p016le", "mpv_format": "yuv420p16", "chroma": 420, "depth": 16, "range": "limited"},
+    {"name": "p210-limited", "kind": "yuv_semi", "format": "p210le", "mpv_format": "yuv422p10", "chroma": 422, "depth": 10, "range": "limited"},
+    {"name": "p212-limited", "kind": "yuv_semi", "format": "p212le", "mpv_format": "yuv422p12", "chroma": 422, "depth": 12, "range": "limited"},
+    {"name": "p216-limited", "kind": "yuv_semi", "format": "p216le", "mpv_format": "yuv422p16", "chroma": 422, "depth": 16, "range": "limited"},
+    {"name": "p410-limited", "kind": "yuv_semi", "format": "p410le", "mpv_format": "yuv444p10", "chroma": 444, "depth": 10, "range": "limited"},
+    {"name": "p412-limited", "kind": "yuv_semi", "format": "p412le", "mpv_format": "yuv444p12", "chroma": 444, "depth": 12, "range": "limited"},
+    {"name": "p416-limited", "kind": "yuv_semi", "format": "p416le", "mpv_format": "yuv444p16", "chroma": 444, "depth": 16, "range": "limited"},
+    {"name": "gbrp8-full", "kind": "gbr_planar", "format": "gbrp", "mpv_format": "bgr0", "chroma": 444, "depth": 8, "range": "full", "matrix": "gbr", "mpv_matrix": "rgb"},
+    {"name": "gbrp9-full", "kind": "gbr_planar", "format": "gbrp9le", "mpv_format": "gbrp9", "chroma": 444, "depth": 9, "range": "full", "matrix": "gbr", "mpv_matrix": "rgb"},
+    {"name": "gbrp10-full", "kind": "gbr_planar", "format": "gbrp10le", "mpv_format": "gbrp10", "chroma": 444, "depth": 10, "range": "full", "matrix": "gbr", "mpv_matrix": "rgb"},
+    {"name": "gbrp12-full", "kind": "gbr_planar", "format": "gbrp12le", "mpv_format": "gbrp12", "chroma": 444, "depth": 12, "range": "full", "matrix": "gbr", "mpv_matrix": "rgb"},
+    {"name": "gbrp14-full", "kind": "gbr_planar", "format": "gbrp14le", "mpv_format": "gbrp14", "chroma": 444, "depth": 14, "range": "full", "matrix": "gbr", "mpv_matrix": "rgb"},
+    {"name": "gbrp16-full", "kind": "gbr_planar", "format": "gbrp16le", "mpv_format": "gbrp16", "chroma": 444, "depth": 16, "range": "full", "matrix": "gbr", "mpv_matrix": "rgb"}
+  ],
+  "fp16_absolute_error_8bit": 0.008,
+  "fp16_absolute_error": 0.003,
+  "fp16_relative_error": 0.002,
+  "rgb10_code_error_8bit": 4,
+  "rgb10_code_error": 2,
+  "bgra8_code_error": 1
+}

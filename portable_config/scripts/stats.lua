@@ -129,6 +129,7 @@ local pages = {}
 local scroll_bound = false
 local searched_text
 local tm_viz_prev = nil
+local layout_lock
 -- Save these sequences locally as we'll need them a lot
 local ass_start = mp.get_property_osd("osd-ass-cc/0")
 local ass_stop = mp.get_property_osd("osd-ass-cc/1")
@@ -1548,6 +1549,11 @@ local function fitted_height(ass_content, measure_only)
         if not measure_only then mp.set_property_native('user-data/stats/layout', {scale=1, canvas_height=288}) end
         return 288
     end
+    -- 同一面板从首次排版到关闭沿用同一字号；采样数据只替换文字，不再次适配。
+    if not measure_only and layout_lock then
+        mp.set_property_native('user-data/stats/layout', layout_lock)
+        return layout_lock.canvas_height
+    end
     local dimensions = mp.get_property_native('osd-dimensions', {})
     if not dimensions.w or not dimensions.h or dimensions.h <= 0 then return 288 end
     -- 保留文字长度和行结构；数值内容变化不重复测量，图表采样坐标不进入缓存键。
@@ -1569,7 +1575,10 @@ local function fitted_height(ass_content, measure_only)
         layout_order[#layout_order + 1] = key
         if #layout_order > 8 then layout_cache[table.remove(layout_order, 1)] = nil end
     end
-    if not measure_only then mp.set_property_native('user-data/stats/layout', layout) end
+    if not measure_only then
+        layout_lock = layout
+        mp.set_property_native('user-data/stats/layout', layout_lock)
+    end
     return layout.canvas_height
 end
 local function print_page(page, after_scroll)
@@ -1579,8 +1588,16 @@ local function print_page(page, after_scroll)
     if o.persistent_overlay then
         local height = fitted_height(ass_content)
         if ass_content ~= last_ass_content or height ~= last_overlay_height then
+            -- 覆盖层贴住画面顶边，首行边框会被窗口裁掉；只平移绘制位置，不进入排版测量。
+            local overlay_content = ass_content
+            if o.use_ass then
+                local inset = math.max(0, font_size * 0.45)
+                overlay_content = ass_content:gsub('^%b{}', function(tag)
+                    return tag:sub(1, -2) .. string.format('\\pos(0,%.2f)}', inset)
+                end, 1)
+            end
             stats_overlay.res_y = height
-            stats_overlay.data = ass_content
+            stats_overlay.data = overlay_content
             stats_overlay:update()
             last_ass_content, last_overlay_height = ass_content, height
         end
@@ -1591,6 +1608,7 @@ local function print_page(page, after_scroll)
 end
 
 update_scale = function ()
+    layout_lock = nil
     local scale_with_video
     if o.vidscale == "auto" then
         scale_with_video = mp.get_property_native("osd-scale-by-window")
@@ -1663,7 +1681,7 @@ end)
 publish_auto_fit()
 
 local function clear_screen()
-    last_ass_content, last_overlay_height = nil, nil
+    last_ass_content, last_overlay_height, layout_lock = nil, nil, nil
     if o.persistent_overlay then stats_overlay:remove() else mp.osd_message("", 0) end
 end
 
@@ -1711,10 +1729,12 @@ local function filter_bindings()
             -- Must be re-bound to override the console.lua bindings.
             remove_page_bindings()
             bind_scroll()
+            layout_lock = nil
         end,
         edited = function (text)
             reset_scroll_offsets()
             searched_text = text:lower()
+            layout_lock = nil
             print_page(curr_page)
             if display_timer.oneshot then
                 display_timer:kill()
@@ -1725,6 +1745,7 @@ local function filter_bindings()
             searched_text = nil
             if display_timer:is_enabled() then
                 add_page_bindings()
+            layout_lock = nil
                 print_page(curr_page)
                 if display_timer.oneshot then
                     display_timer:kill()
@@ -1779,6 +1800,7 @@ add_page_bindings = function()
             reset_scroll_offsets()
             update_scroll_bindings(k)
             curr_page = k
+            layout_lock = nil
             print_page(k)
             if display_timer.oneshot then display_timer:kill() ; display_timer:resume() end
         end
@@ -2271,6 +2293,7 @@ local function cancel_samples()
     if pending then mp.abort_async_command(pending); pending = nil end
     if gpu_catalog then pcall(gpu_catalog.close) end
     system_cpu, system_gpu = nil, {}
+    mp.set_property_native('user-data/stats/system-sample', {gpu={}})
     mp.set_property_native('user-data/stats/system-pending', false)
 end
 local function sample_system()
@@ -2331,6 +2354,25 @@ local function start_samples()
     sample_timer = mp.add_periodic_timer(math.max(1, o.system_interval), sample_system)
 end
 local base_add_file = add_file
+local gpu_placeholder_names
+local function known_gpu_names()
+    if gpu_placeholder_names then return gpu_placeholder_names end
+    local names = {}
+    if metrics then
+        local ok, catalog = pcall(metrics.adapters)
+        if ok and type(catalog) == 'table' then
+            local rows = {}
+            for _, info in pairs(catalog) do
+                if not info.excluded then rows[#rows + 1] = info end
+            end
+            table.sort(rows, function(a, b) return a.order < b.order end)
+            for _, info in ipairs(rows) do names[#names + 1] = info.name end
+        end
+    end
+    if #names == 0 then names[1] = 'GPU' end
+    gpu_placeholder_names = names
+    return names
+end
 add_file = function(s, print_cache, print_tags)
     base_add_file(s, print_cache, print_tags)
     local cpu = system_cpu and string.format('%.0f%%', system_cpu) or '采样中'
@@ -2340,33 +2382,24 @@ add_file = function(s, print_cache, print_tags)
         local left, right = system_gpu[a], system_gpu[b]
         return left.order < right.order or left.order == right.order and left.physical < right.physical
     end)
-    -- CPU 与 GPU 口径共用一行；显卡按实际文字宽度并排，窄窗口再换行。
-    local heading = 'CPU（整机）: ' .. cpu .. '    GPU（本播放器/整机）'
-    if #keys == 0 then heading = heading .. ': 采样中／不可用' end
-    append(s, heading, {nl=o.nl, prefix='', prefix_sep=''})
-    local line = ''
-    local function flush_line()
-        if line ~= '' then append(s, line, {nl=o.nl, prefix='', prefix_sep=''}) end
-    end
-    for _, key in ipairs(keys) do
-        local gpu = system_gpu[key]
-        local own = gpu.process and string.format('%.0f%%', gpu.process) or '不可用'
-        local entry = string.format('%s: %s/%.0f%%', gpu.name, own, gpu.total)
-        if line == '' then
-            line = entry
-        else
-            local joined = line .. '    |    ' .. entry
-            local probe = {text_style()}
-            append(probe, joined, {nl='', indent='', prefix='', prefix_sep=''})
-            if fitted_height(table.concat(probe), true) == 288 then
-                line = joined
-            else
-                flush_line()
-                line = entry
-            end
+    -- CPU 始终占第一行；显卡从首帧起就固定占下一行，采样完成只换文字不换行位。
+    append(s, 'CPU（整机）: ' .. cpu, {nl=o.nl, prefix='', prefix_sep=''})
+    local gpu_heading = 'GPU（本播放器/整机）: '
+    if #keys == 0 then
+        for index, name in ipairs(known_gpu_names()) do
+            local prefix = index == 1 and gpu_heading or ''
+            append(s, prefix .. name .. ': 采样中/采样中',
+                   {nl=o.nl, prefix='', prefix_sep=''})
+        end
+    else
+        for index, key in ipairs(keys) do
+            local gpu = system_gpu[key]
+            local own = gpu.process and string.format('%.0f%%', gpu.process) or '不可用'
+            local entry = string.format('%s: %s/%.0f%%', gpu.name, own, gpu.total)
+            append(s, (index == 1 and gpu_heading or '') .. entry,
+                   {nl=o.nl, prefix='', prefix_sep=''})
         end
     end
-    flush_line()
 end
 local base_process = process_key_binding
 process_key_binding = function(oneshot)

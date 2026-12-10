@@ -1,6 +1,71 @@
-# HQ SDR 的 FATE 风格回归
+# MPV 核心与 HQ 的 FATE 回归
 
-使用固定样本定义和参考输出，运行真实 mpv，并将规范化结果逐字比较；这不是 FFmpeg 官方 FATE 的构建目标。播放器配置仓库不需要构建 FFmpeg，也不需要测试应用。
+使用固定样本定义和参考输出，运行真实 mpv，并将规范化结果逐字比较。大多数播放器回归不需要构建 FFmpeg，也不需要独立测试应用。AVS2、AVS3 和 `libplacebo_scene` 另以维护构建中的 FFmpeg 原生 FATE 目标做像素回归。
+
+## AVS2、AVS3 与 libplacebo_scene
+
+AVS 解码和 Vulkan 场景合成使用 FFmpeg 原生 FATE。先在维护构建目录中放置固定样本并核对下载摘要：
+
+```powershell
+python -X utf8 tools/test-avs-scene-fate.py --samples-dir <构建目录>\fate\samples
+```
+
+下载完成后，用候选播放器验证裸流探测和实际解码器：
+
+```powershell
+python -X utf8 tools/test-avs-scene-fate.py --mpv <候选核心>\mpv.com --samples-dir <构建目录>\fate\samples
+```
+
+再把 `tools/fate/avs-scene.mak` 作为 `MAKEFILES` 附加目标运行。`TARGET_SAMPLES` 和 `AVS_SCENE_REF` 使用当前 FFmpeg 构建中的绝对路径：
+
+```bash
+MAKEFILES=<仓库>/tools/fate/avs-scene.mak \
+make -C <FFmpeg 构建目录> \
+  SAMPLES=<构建目录>/fate/samples \
+  TARGET_SAMPLES=<构建目录>/fate/samples \
+  AVS_SCENE_REF=<仓库>/tools/fate/ref \
+  THREADS=2 KEEP_FILES=1 \
+  fate-avs2-bqsquare fate-avs3-party fate-avs3-market fate-libplacebo-scene
+```
+
+- `samples/avs-scene.json` 固定 AVS2 BQSquare 8-bit、AVS3 PartyScene 8-bit 和 AVS3 MarketPlace 10-bit 码流来源及 SHA-256。三种码流均来自对应的上游样本仓库。
+- `ref/avs2-bqsquare` 为 `cf9babd3440b696c998179071a608b85`。`ref/avs3-party` 和 `ref/avs3-market` 分别为上游给出的 `d22455bea7f05a74e2f7e98a80ef09b6` 与 `ea46707dd7200b23c51878c03e48ff0f`。
+- `samples/avs-scene-layout.json` 固定两层 64×48 RGBA 场景。`ref/libplacebo-scene` 固定六帧 framemd5，覆盖背景、图层出现、保持和消失。
+- `tools/test-avs-scene-fate.py --mpv <候选核心>` 另用真实 mpv 自动探测裸 `.avs2`／`.avs3` 文件，确认实际解码器、尺寸和像素格式，并通过 `--vf=lavfi=help` 确认根核心注册了 `libplacebo_scene`。
+
+## 场景首帧、ANGLE 缺库与 LuaSocket
+
+```powershell
+python -X utf8 tools/test-core-runtime-fate.py --mpv <候选目录>\mpv.exe
+```
+
+- `samples/core-runtime.json` 定义短视频输入。mpv 通过 `lavfi-complex` 合成两条 FFV1 轨，在固定场景中关闭抖动，输出六帧 RGBA 原始视频。时间戳、尺寸和各帧校验和与 `ref/libplacebo-scene` 逐字比较。原生 FFmpeg 仅需跑 `fate-libplacebo-scene`。
+- 在缺 `LIBEGL.DLL` 的独立目录显式选择 ANGLE，要求常规错误退出。在同一目录自动选 OpenGL，要求记录 ANGLE 加载失败、继续选中 WGL 并播出视频。
+- `samples/core-runtime-socket.lua` 固定 16,384 次本地 UDP 收发、MIME 编解码和垃圾回收。检查真实 mpv 完成样本并正常退出。三项的规范化结果逐字比较 `ref/core-runtime`，各用例日志及实际结果保存在 `tmp/modernization/targeted-core-fixes/fate-*/`。
+- Windows 图形回归从独立桌面启动。候选目录需包含 01 Base 已有的核心运行库和 LuaSocket／MIME 模块。链接要求见 [Windows 核心运行时补丁](../patches/mpv/core-runtime.md)。
+
+## 色深、色彩元数据与呈现精度矩阵
+
+```powershell
+python -X utf8 tools/test-color-depth-matrix-fate.py --mpv <核心路径>
+```
+
+- 固定输入为 `samples/color-depth-matrix.json`，参考输出为 `ref/color-depth-matrix`。参考共 83 行、11,817 字节，SHA-256 为 `369E5F3C74ED046AFC439A9582F555C9691CF4C6C3A7141982A2DC207E3908C7`。
+- 输入矩阵覆盖 YUV420／422／444 的 8／9／10／12／14／16-bit，常用深度的 full／limited，Rec.709、BT.2020、Display P3、DCI-P3、PQ 和 HLG。另覆盖 P010／P012／P016、P210／P212／P216、P410／P412／P416，以及 GBRP 8／9／10／12／14／16-bit。
+- 每个源先用 FFV1 无损编码，再由 FFmpeg 按原像素格式回读并与固定帧逐字节比较；真实 mpv 同时核对 `pixelformat`、`component-depth`、`colorlevels`、矩阵、原色和传递函数。Pxxx 解码后会规范为同精度 planar YUV，GBRP8 会规范为 `bgr0`，更高精度 GBRP 保持 planar RGB，均以实际解码元数据固定。
+- D3D11 读取 `rgba16hf` 交换链，覆盖 4:4:4 的 8／9／10／12／14／16-bit 及常用 full／limited。同一诊断进程随后切换到 `bgra8` 和 `rgb10_a2`，核对 8-bit 与 10-bit SDR 输出的量化码值。
+- Vulkan 在 `target-colorspace-hint=yes` 下先读取同一 4:4:4 深度矩阵的 FP16/scRGB，再切回 `rgb10a2` 核对 8／10／12／16-bit 的 10-bit SDR 输出。D3D11、Vulkan 的 HDR 路径继续由 HQ SDR、HQ/3FP 输出和 HLG FATE 覆盖。
+- 8-bit 源的线性容差为 `0.008 + 0.002×数值`，更高位深为 `0.003 + 0.002×数值`。8-bit 交换链允许 1 个码阶，10-bit 的 8-bit full 样本允许 4 个码阶，其余 10-bit 样本允许 2 个码阶。
+- 当前核心与回滚核心使用同一参考时输出逐字节一致。GPU 测试应在独立 Windows 桌面运行，不切换当前前台桌面。Frida 工具偶发在创建新 D3D11 上下文时停滞；本回归将 FP16、BGRA8 和 RGB10A2 集中到同一 D3D11 诊断进程，避免把诊断注入竞争误判为核心颜色回退。
+
+## 浮点输入与 Main10 硬解交接
+
+在独立 Windows 桌面用 `python -X utf8 tools/test-color-input-paths-fate.py --mpv <核心路径>` 运行。输入色块由 `samples/color-input-paths.json` 固定，规范化结果对照 `ref/color-input-paths`。
+
+- FFV1 v4 以实验编码选项承载 `gbrpf32le`。测试核对首帧回读字节、mpv 的 32-bit 解码属性，以及 D3D11 和 Vulkan FP16/scRGB 交换链上的三档近黑顺序和 sRGB 转换误差。
+- HEVC Main10 用同一条码流分别软解和硬解。D3D11 走 `d3d11va` 原生 P010 表面，Vulkan 走 `d3d11va-copy` 后上传 P010。检查实际后端、色彩属性、交换链和 16 个色块中心的最大线性 RGB 差值。需要支持 HEVC Main10 的 D3D11VA 设备及与位深矩阵相同的 GPU 读回环境。
+
+## HQ SDR
 
 - 输入：`samples/hq-sdr.json`。生成无损 FFV1 灰阶、全范围及有限范围 Rec.709、显式 sRGB 与 PQ 样本。PQ 中固定 40 nits 灰块不变，周围从 20 变为 1000 nits。
 - 参考：`ref/hq-sdr`。
@@ -87,10 +152,31 @@ python -X utf8 tools/test-overload-fate.py
 
 - 固定输入：`samples/overload.json`，包含编码样本参数及播放快照时间序列。
 - 参考输出：`ref/overload-policy`、`ref/overload`；真实结果与规范化参考逐字比较。
-- 策略回归十一行覆盖瞬态／负向声画差、持续落后、暂停／跳转／缓存保护、默认本片保持、可选恢复及指数退避、持续掉帧与计数复位、同模式重复重新同步及限频，以及硬解仅同步和硬解参考帧自动恢复。
+- 策略回归覆盖瞬态／负向声画差、持续落后、暂停／跳转／缓存保护、默认本片保持、可选恢复及指数退避。固定样本以同一实际时间窗的解码帧增量和 VO 掉帧增量检验 1×／2× 供帧不足与纯呈现掉帧，覆盖缺少诊断计数、计数复位、倍速变化及硬解边界。
 - 真实 mpv 使用随包 FFmpeg 生成 AV1／H.264／HEVC／VP9 固定短片，在 D3D11／Vulkan 上检查参考帧往返、暂停和轨道保存、硬解优先、换片／重启完整解码、快速关闭／停止／替换、命令行覆盖、无音轨及 HQ／标准画质切换；没有独立测试应用。
-- `samples/overload-playback.lua` 仅回放固定传感输入，实际解码／定位／轨道／事件仍由真实 mpv 执行；双后端各验证持续掉帧进入、暂停保护、两次模式内重新同步且解码器打开数不增加、用户跳转保持及关闭恢复。D3D11VA 直出及 Vulkan 渲染下的 D3D11VA copy 检查非参考帧追赶、自动恢复、换片清理及未启用非参考帧跳过的硬解路径仅在持续落后时限频同步。八组固定编码与后端组合分别以完整解码和非参考帧解码读取帧数。带有 `-vanta-av1-nonref` FFmpeg 构建标记的核心使用 `ref/overload-av1-nonref`。AV1 的三个应省略时间戳来自样本帧头，其余帧的时间戳逐一对照。真实 FATE 共 26 项播放生命周期用例及 16 项帧数测量，输出 16 行。性能需要另用真实播放测量。
+- `samples/overload-playback.lua` 仅回放固定传感输入，实际解码／定位／轨道／事件仍由真实 mpv 执行；双后端各验证仅 VO 掉帧不进入、解码供帧不足时进入、暂停保护、追赶期间线程仍可升档、模式内最多一次同步补救且解码器打开数不增加、用户跳转保持及关闭恢复。D3D11VA 直出及 Vulkan 渲染下的 D3D11VA copy 检查非参考帧追赶、自动恢复、换片清理及未启用非参考帧跳过的硬解路径仅在持续落后时限频同步。八组固定编码与后端组合分别以完整解码和非参考帧解码读取帧数。带有 `-vanta-av1-nonref` FFmpeg 构建标记的核心使用 `ref/overload-av1-nonref`。AV1 的三个应省略时间戳来自样本帧头，其余帧的时间戳逐一对照。真实 FATE 共 26 项播放生命周期用例及 16 项帧数测量，输出 16 行。性能需要另用真实播放测量。
 - 自然过载的性能对照单独使用 `tools/benchmark-overload-catchup.py`。`--full-config --native-budget` 保留日常配置和线程预算；30 秒后的 0.25 倍速段验证默认保持，传入 `--auto-recover` 则验证可选恢复，不计入正常速度性能统计。
+
+## 统计面板固定字号
+
+```powershell
+python -X utf8 tools/test-stats-layout-fate.py
+```
+
+- 固定输入：`samples/stats-layout.json`；参考输出：`ref/stats-layout`。
+- 真实 mpv 在固定 1280×720 窗口打开统计面板，先记录 GPU 占位行存在时的画布高度，再等待原生 CPU／GPU 样本到达并确认高度不变。
+- 参考输出同时约束采样前后画布高度 `332.444444`；这来自 `stats-font_size=30` 的固定样本。实际结果与截图写入 `tmp/modernization/stats-layout-fate/`。
+- 另有 `test-stats-lifecycle.py` 覆盖关闭取消采样、一次性显示清理以及切片后停止，不修改用户播放偏好。
+
+## 当前核心的倍速掉帧与内存预算
+
+```powershell
+python -X utf8 tools/test-3fp-live-fate.py
+```
+
+- `samples/3fp-live.json` 固定样本参数，`ref/3fp-live` 固定结果。用随包 FFmpeg 生成 120 fps H.264 和 4K 10-bit 短片，用当前 mpv.exe 实际播放。
+- D3D11 以 60 Hz 测 1× 与 2×，要求两次均真实出现 VO 掉帧，解码器不掉帧并维持完整解码。该组直接读取实际计数。
+- 准入池组固定诊断窗口，读取真实 mpv 设置的字节上限、帧数上限与解码队列的生效帧上限。128 MiB 已容纳 5 帧时保持原档。100 MiB 在持续压力下由 4 帧增至 5 帧，通过连续健康窗口及片内定位后仍保留 5 帧，换片重新按 100 MiB 准入 4 帧。可传入 `--pool-only` 仅跑准入池组。结果和诊断序列位于 `tmp/modernization/3fp-live-fate/`。
 
 ## 着色器缓存维护
 
@@ -112,6 +198,26 @@ python -X utf8 tools/test-osd-shared-fonts-fate.py
 - `ref/osd-shared-fonts` 固定 10 张软件合成截图的 RGB24 SHA-256，以及两个目录的实际字体文件加载计数。像素参考取自改动前的 Windows 核心，字体使用随包文件，关闭系统回退并采用软件截图以隔离 GPU 和显示器差异。现有 FFmpeg 将截图解码为 RGB24。
 - 可用 `--mpv` 指定候选核心。结果保存于 `tmp/modernization/osd-shared-fonts-fate/`。源码补丁 `tools/patches/mpv/osd-shared-fonts.patch` 以 mpv `1eab28e7b5` 为基线。性能单独用实播测量，FATE 不依赖操作系统内存采样。
 
+## 01 Base 独立启动与默认 WebUI
+
+```powershell
+python -X utf8 tools/test-base-webui-fate.py
+```
+
+- 固定输入为 `samples/base-webui.json` 和 01 Base 暂存夹具，参考输出为 `ref/base-webui`。夹具执行实际构建器的文件暂存步骤，输出到含空格和中文的新目录。
+- 从包外启动当前核心，子进程只继承 Windows 系统 PATH，使用独立应用数据目录，清除 Lua／mpv 搜索路径覆写。检查 `mpv.com --version` 和真实进程加载的包内 DLL，用随包 FFmpeg 生成 H.264／AAC 样本并用默认 D3D11 路径播放。
+- 要求默认 8060 端口空闲。HTTP 回归逐字节比较首页、JS、CSS，读取播放状态并通过 WebUI 验证播放进度及暂停。规范化结果与日志保存在 `tmp/modernization/base-webui-fate/`。
+
+## 首次启动的 files 目录
+
+```powershell
+python -X utf8 tools/test-first-run-files-fate.py
+```
+
+- 固定输入为 `samples/first-run-files.json`，参考输出为 `ref/first-run-files`。用多个 LuaJIT 进程同时创建同一个嵌套目录，核对可重复创建、已有内容保留，以及同名普通文件阻止创建的情况。
+- 复用真实 01 Base 暂存流程，从没有 `portable_config/files` 的目录启动当前核心并播放固定样本。检查历史自动写入、书签保存和路径复制写入。路径复制通过正常绑定触发，剪贴板输出送到夹具文件。
+- 重新启动同一暂存目录，验证三个脚本仍可写入并保留首次记录。首次启动和重启日志均检查目录已存在错误。规范化输出保存在 `tmp/modernization/first-run-files-fate/actual.txt`。
+
 ## VantaInstaller 一键升级
 
 ```powershell
@@ -121,3 +227,24 @@ python -X utf8 tools/test-vanta-upgrade-fate.py
 - 固定输入为 `samples/vanta-upgrade.json`，包含 v1.6.10 的公开资产摘要、02 和 03 的来源 Release，以及安装目录和下载缓存样本。
 - 参考输出为 `ref/vanta-upgrade`，逐项比较来源查询、待下载分卷、字节数和可安装的包编号。
 - 使用现有 .NET 回归入口运行实际升级规划器和包扫描器。用例离线执行，涵盖归档改名、修改单个分卷、未安装扩展、缺失运行时、来源不可用、解压中断和缓存残留。
+
+## 3FP 软解线程梯子
+
+```powershell
+python -X utf8 tools/test-thread-ladder-fate.py
+```
+
+- 固定输入为 `samples/thread-ladder.lua`，参考输出为 `ref/thread-ladder`。
+- 纯计算验证 `4/8/16/24/32` 梯子、`reserve=4` 的线程预算、8 核和 16／24 核上限、物理域边界、按实测缺口一次跳到所需档位、1 秒 settle、实际解码供帧健康窗口、VO 积压不误升档和暂停重置。
+- AV1 帧延迟按最坏帧字节与内存预算折算；不支持的编码返回 0，避免把解码器私有 AVOption 注入 H.264／HEVC。
+- 模块位于 `portable_config/script-modules/decode-thread-policy.lua`，不直接操作播放器，也不依赖编码或分辨率。
+
+## 3FP 软件准入池
+
+```powershell
+python -X utf8 tools/test-decode-pool-fate.py
+```
+
+- 固定输入为 `samples/decode-pool.lua`，参考输出为 `ref/decode-pool`。
+- 验证 `128/256/384/512/768/2048 MiB` 档、单路 640 MiB 上限、`ceil(fps×150ms)+2` look-ahead 及单路 `8/5/3/2` 帧上限。开局仍按帧字节选档，并按常规内存预算截断。
+- 动态用例覆盖无新增帧的档位跳过、最多第 2 档的预爬升上限、解码及呈现瓶颈。还验证连续严重压力下有界增一帧、系统预算不足、手动禁用增长、健康窗口与中断后保留预算，以及 2 秒 settle。每步同时对照档位、有效帧数与实际设置的字节上限。

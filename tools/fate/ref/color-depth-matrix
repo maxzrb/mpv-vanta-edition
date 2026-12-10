@@ -1,0 +1,83 @@
+decode yuv420p8-limited exact=yes sha256=834d4c6efd716a93ae27e486c225dcfc21f1bbc831cb459ed9b247f1222decdc format=yuv420p depth=8 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p9-limited exact=yes sha256=3c1029c2f10d533b6197d256ea9806434fb7534415b4e470ff9c4bc10874ce9b format=yuv420p9 depth=9 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p10-limited exact=yes sha256=e4b0f0fa1c9e1d8eb5562fb678418815a8e247f860ade4721217d9b179f2dd52 format=yuv420p10 depth=10 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p12-limited exact=yes sha256=fe32ded2829b2d01baa266187989fca440ada59f54fe85695e910319d968eeb4 format=yuv420p12 depth=12 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p14-limited exact=yes sha256=7b77471ddaf5cd96880feb95a2044e4d24e32ebeabe5f24826f110b4cb6246a4 format=yuv420p14 depth=14 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p16-limited exact=yes sha256=1c38a56aad142f0d5618bc86d93aae745a142346396e9ff6b7590a81c654e5e5 format=yuv420p16 depth=16 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p8-full exact=yes sha256=2b12bf380711e749774c4e9dbf6a76ed2287f6d579857a021bc511390d68a99a format=yuv420p depth=8 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p10-full exact=yes sha256=890d1cd45ab44127831e6aa48a506d8d4dc81d81419268daa9ea01f731d79104 format=yuv420p10 depth=10 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p12-full exact=yes sha256=6ce503f12a88f4f9af4614522d964bd168d9e3502cc4c4cf4a41dc387c89f44c format=yuv420p12 depth=12 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv420p16-full exact=yes sha256=7ae406c365202a93d46726153632aa7a16e19dca219abe1ca6f486095ba9d05a format=yuv420p16 depth=16 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p8-limited exact=yes sha256=1bef07b25da0138e4748cdd991eb088344c8e09400f39e0276add892c4127461 format=yuv422p depth=8 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p9-limited exact=yes sha256=02eaffb341ef5cc3e47c496be7c4a4156508623136b35ec88e81df2bef7dc8d7 format=yuv422p9 depth=9 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p10-limited exact=yes sha256=2f5afe28ee91415ab3eea2d98deb64d66cc65342b8b40a22d9f7cd18aff70496 format=yuv422p10 depth=10 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p12-limited exact=yes sha256=8562ff2c2f00eec39c3ac636ac14c85346cfcce04b38e7352fb6b5631bcb85a5 format=yuv422p12 depth=12 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p14-limited exact=yes sha256=d4000cb995c4543aa698d30370904c20f3c250a30469ecb18fa45797b419e6be format=yuv422p14 depth=14 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p16-limited exact=yes sha256=5daf21bc1d81c516dce4969c95e6108413bbe327b61cb4fae8d8282d5252c587 format=yuv422p16 depth=16 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p8-full exact=yes sha256=2ea04db8ef291c077d3ba968a15ff2386a2897766822a04467ac687c4c647bc9 format=yuv422p depth=8 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p10-full exact=yes sha256=5cdc1fa47b1ac39f26153ef746fe38287a2a954d7fce29d9c80aa25ec0c05e11 format=yuv422p10 depth=10 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p12-full exact=yes sha256=a5d9af7a8bc4ccd147418f62e01d0f68d57a970ccb294bcd2ba9bb39f7c22a12 format=yuv422p12 depth=12 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv422p16-full exact=yes sha256=ea838cb3068663dbebe8993ef9cf70e75ae31c2631fa0bf29a7f570c16732c79 format=yuv422p16 depth=16 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p8-limited exact=yes sha256=25fc9a74c1d764a06db940f6851c7f4f74d633558c685e8172a248696e0f6bb2 format=yuv444p depth=8 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p9-limited exact=yes sha256=c726bc218aae738e71befd21a27ff07491c631c255008537c1a47ab0130004e2 format=yuv444p9 depth=9 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p10-limited exact=yes sha256=f9790e3769e5698b9ab2db0a6dd02d1fcacc2a41bb26e6843550ee7a8509a0af format=yuv444p10 depth=10 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p12-limited exact=yes sha256=73eebc3e11eec22228d8d97a4b25caf5b4d568b680d166de4842ed65ff218b8e format=yuv444p12 depth=12 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p14-limited exact=yes sha256=45be3b8ad2e3e1df3ee4f13b02c802426456b2db6d05fe95fe2b198836d9e0fd format=yuv444p14 depth=14 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p16-limited exact=yes sha256=a52db65382732ca294f1f447be20d4187390b3b58d5c7cf08c029d925d139910 format=yuv444p16 depth=16 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p8-full exact=yes sha256=de65cfc92199bfc1273a9ee54bfe48a225f217c60d9c719010eff2accc6cb5c9 format=yuv444p depth=8 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p10-full exact=yes sha256=45edc060825f143600549954415bd90cfc417a48dab0a9a7300848abb8e36ddc format=yuv444p10 depth=10 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p12-full exact=yes sha256=2f0fe5f6331b9fb62e9b43d3673c476b81a523a4851b6dee36e418477db38578 format=yuv444p12 depth=12 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode yuv444p16-full exact=yes sha256=1d87a24b2338ab00ac6cb4d2bb5258dda591fb8134be54fe84a2e34fafbe335a format=yuv444p16 depth=16 levels=full matrix=bt.709 primaries=bt.709 gamma=srgb
+decode bt2020-sdr-10 exact=yes sha256=f9790e3769e5698b9ab2db0a6dd02d1fcacc2a41bb26e6843550ee7a8509a0af format=yuv444p10 depth=10 levels=limited matrix=bt.2020-ncl primaries=bt.2020 gamma=bt.1886
+decode display-p3-srgb-10 exact=yes sha256=f9790e3769e5698b9ab2db0a6dd02d1fcacc2a41bb26e6843550ee7a8509a0af format=yuv444p10 depth=10 levels=limited matrix=bt.709 primaries=display-p3 gamma=srgb
+decode dci-p3-gamma28-10 exact=yes sha256=f9790e3769e5698b9ab2db0a6dd02d1fcacc2a41bb26e6843550ee7a8509a0af format=yuv444p10 depth=10 levels=limited matrix=bt.709 primaries=dci-p3 gamma=gamma2.8
+decode bt2020-pq-10 exact=yes sha256=f9790e3769e5698b9ab2db0a6dd02d1fcacc2a41bb26e6843550ee7a8509a0af format=yuv444p10 depth=10 levels=limited matrix=bt.2020-ncl primaries=bt.2020 gamma=pq
+decode bt2020-hlg-10 exact=yes sha256=f9790e3769e5698b9ab2db0a6dd02d1fcacc2a41bb26e6843550ee7a8509a0af format=yuv444p10 depth=10 levels=limited matrix=bt.2020-ncl primaries=bt.2020 gamma=hlg
+decode bt2020-pq-12 exact=yes sha256=73eebc3e11eec22228d8d97a4b25caf5b4d568b680d166de4842ed65ff218b8e format=yuv444p12 depth=12 levels=limited matrix=bt.2020-ncl primaries=bt.2020 gamma=pq
+decode p010-limited exact=yes sha256=23077f27bb718224fb5d24db12de681ed791f0d5788f96a090c52d08902fe0f3 format=yuv420p10 depth=10 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p012-limited exact=yes sha256=3bada1e709e4ee51c7d68dc0cf38cc13aaf24674e22be03a6c9441c4cd5e48ac format=yuv420p12 depth=12 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p016-limited exact=yes sha256=0a6db218cb998bf4d4545af42e5965ec61b211638e1abfbc57710cac167c7e7a format=yuv420p16 depth=16 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p210-limited exact=yes sha256=55f04c79f849df6c1c482d0952dee0fbb5679555f48340a25ff2c86d048ff17d format=yuv422p10 depth=10 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p212-limited exact=yes sha256=7c1bb10ed32e977ef79fc2fbcc03330f5e2ee4ca72acc422ef1462774b090448 format=yuv422p12 depth=12 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p216-limited exact=yes sha256=92f1e50a2bd38a9a4b535c70542698bca7f7781afc9105a698a1de15a5922daf format=yuv422p16 depth=16 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p410-limited exact=yes sha256=bba5303ff10e520fa57cf4d6e65b6cdb7df8ac77ced3852f6151ffbe7c21b55c format=yuv444p10 depth=10 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p412-limited exact=yes sha256=7846f05ee4f1a8ed597c332617a9b4ef55cc1d44ed45f9acd9e26468de9dac67 format=yuv444p12 depth=12 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode p416-limited exact=yes sha256=998a81d077826552a450f8c5f3d7d70bf194d387518324dc6067f75a77db8c2b format=yuv444p16 depth=16 levels=limited matrix=bt.709 primaries=bt.709 gamma=srgb
+decode gbrp8-full exact=yes sha256=d5b9aabe07215ab3aac1f2f358a674921dccd151244a36b4a1d4e32bd58a761f format=bgr0 depth=8 levels=full matrix=rgb primaries=bt.709 gamma=srgb
+decode gbrp9-full exact=yes sha256=9487e6322b9151f254c553ef8a9a682cc568ce083946e45382adf31297203bd9 format=gbrp9 depth=9 levels=full matrix=rgb primaries=bt.709 gamma=srgb
+decode gbrp10-full exact=yes sha256=617cb68c3e953704ecf9b4cab0a237b23d20abba455a893afefaa0d2f82de38a format=gbrp10 depth=10 levels=full matrix=rgb primaries=bt.709 gamma=srgb
+decode gbrp12-full exact=yes sha256=062e85e97ab9908097e0608c8a9e5ca46ad4592f5eb11801908e930691a947c8 format=gbrp12 depth=12 levels=full matrix=rgb primaries=bt.709 gamma=srgb
+decode gbrp14-full exact=yes sha256=000bbf5f78a3d96e2bcec166dcaae639ad8f14e8027e8dd92df6646f5088fed7 format=gbrp14 depth=14 levels=full matrix=rgb primaries=bt.709 gamma=srgb
+decode gbrp16-full exact=yes sha256=6fb874763560193581d9cb038353a2518b4132f54ed805cfcf9100901be86c3f format=gbrp16 depth=16 levels=full matrix=rgb primaries=bt.709 gamma=srgb
+fp16 d3d11 yuv444p8-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p8-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p9-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p10-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p10-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p12-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p12-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p14-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p16-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv444p16-full output=rgba16hf finite=yes error=fp16-bounded
+8bit d3d11 yuv444p8-limited output=bgra8 finite=yes max-code-error<=1
+8bit d3d11 yuv444p10-limited output=bgra8 finite=yes max-code-error<=1
+8bit d3d11 yuv444p12-limited output=bgra8 finite=yes max-code-error<=1
+8bit d3d11 yuv444p16-limited output=bgra8 finite=yes max-code-error<=1
+10bit d3d11 yuv444p8-limited output=rgb10_a2 finite=yes max-code-error<=4
+10bit d3d11 yuv444p10-limited output=rgb10_a2 finite=yes max-code-error<=2
+10bit d3d11 yuv444p12-limited output=rgb10_a2 finite=yes max-code-error<=2
+10bit d3d11 yuv444p16-limited output=rgb10_a2 finite=yes max-code-error<=2
+fp16 vulkan yuv444p8-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p8-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p9-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p10-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p10-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p12-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p12-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p14-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p16-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv444p16-full output=rgba16hf finite=yes error=fp16-bounded
+10bit vulkan yuv444p8-limited output=rgb10a2 finite=yes max-code-error<=4
+10bit vulkan yuv444p10-limited output=rgb10a2 finite=yes max-code-error<=2
+10bit vulkan yuv444p12-limited output=rgb10a2 finite=yes max-code-error<=2
+10bit vulkan yuv444p16-limited output=rgb10a2 finite=yes max-code-error<=2

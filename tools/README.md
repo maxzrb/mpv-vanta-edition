@@ -49,7 +49,7 @@ Lua 回归用根目录 `luajit.exe`；Python 工具使用匹配的 Python。部�
 
 HDR 独立参考：`python.exe -X utf8 tools/test-hdr-gpu-reference.py` 将受控 PQ／HLG YUV44416 色块通过 GPU 转换为线性 scRGB，与独立数学参考比较，包含暗部、亮度标尺、BT.2020→709、负值与超过 scRGB 1 的值。正负分别编码后使用 16bit PNG 读回，并校验读回标尺；它不是原始 FP16 纹理读取、默认动态色调映射或物理屏幕测量。
 
-精度描述与更新保留：`luajit.exe tools/test-render-precision.lua` 区分整数位深、浮点存储和硬解／VS 交接；`luajit.exe tools/test-color-state.lua` 同时覆盖 NaN 未知值去重及真实元数据变化。`python.exe -X utf8 tools/test-k7-patch-update.py` 在临时副本模拟已知上游覆盖，验证只读、重应用、幂等及未知文件全量拒绝；不修改生产组件，不进入起播流程。
+精度描述与更新保留：`luajit.exe tools/test-render-precision.lua` 区分 9／14／16-bit、Pxxx 半平面、packed 10／12／16-bit、整数位深、浮点存储和硬解／VS 交接；`luajit.exe tools/test-color-state.lua` 同时覆盖 NaN 未知值去重及真实元数据变化。`python.exe -X utf8 tools/test-k7-patch-update.py` 在临时副本模拟已知上游覆盖，验证只读、重应用、幂等及未知文件全量拒绝；不修改生产组件，不进入起播流程。
 
 原始浮点色彩回归：`python.exe -X utf8 tools/test-color-output.py` 在暂停创建的自有 mpv 进程中安装只读探针，在 Present 线程复制交换链至 staging，读取 RGBA16F 原始半精度数值及成功设置的 DXGI 色彩空间。先校验写入标尺和负值／超过 1 的值，再测试实际 SDR ACM、灰阶、BT.2020 色块、软件隔离的 PQ／HLG 与线性缩小。实际 SDR 部分需要系统已启用 ACM；工具不会开启它。HDR 部分注入能力并屏蔽 SDR 桌面提示／参考白覆盖，不能当作真实 HDR 桌面验收。测试保留色彩处理配置，排除遮挡画面的 UI 和窗口尺寸脚本，不修改用户历史。
 
