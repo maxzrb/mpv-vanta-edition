@@ -158,8 +158,9 @@ Write-Host "       Vanta 标记: .vanta-version = $Version" -ForegroundColor Gra
 
 # MPV core
 Write-Host "       Copying mpv core..." -ForegroundColor Gray
-Copy-IfExists "mpv.exe" $BaseBuild
-Copy-IfExists "mpv.com" $BaseBuild
+foreach ($entry in @("mpv.exe", "mpv.com")) {
+    Copy-Item -LiteralPath (Join-Path $RootDir $entry) -Destination $BaseBuild
+}
 
 # 随包自带的检测专用 ffmpeg（起播徽章后瞻用；gyan.dev essentials_build 全解码精简版）
 Write-Host "       Copying bundled ffmpeg (lookahead detection)..." -ForegroundColor Gray
@@ -171,7 +172,7 @@ Copy-IfExists "yt-dlp.exe" $BaseBuild
 # Runtime DLLs
 Write-Host "       Copying runtime DLLs..." -ForegroundColor Gray
 $runtimeDlls = @(
-    "lua51.dll", "d3dcompiler_43.dll",
+    "d3dcompiler_43.dll",
     "sqlite3.dll", "libcrypto-3.dll", "libssl-3.dll", "libffi-8.dll",
     "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
     "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
@@ -179,8 +180,12 @@ $runtimeDlls = @(
     "vcruntime140_threads.dll"
 )
 foreach ($dll in $runtimeDlls) { Copy-IfExists $dll $BaseBuild }
-# 日用核心与 Highway 的 MinGW 运行库必须随 Base 独立部署。
-foreach ($dll in @('libhwy.dll', 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
+# 核心的直接／传递导入及 WebUI 的 Lua ABI 运行库必须随 Base 独立部署。
+$requiredRuntimeDlls = @(
+    'libhwy.dll', 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll',
+    'vulkan-1.dll', 'zlib1.dll', 'lua51.dll'
+)
+foreach ($dll in $requiredRuntimeDlls) {
     Copy-Item -LiteralPath (Join-Path $RootDir $dll) -Destination $BaseBuild -ErrorAction Stop
 }
 Copy-IfExists "luajit.exe" $BaseBuild
@@ -188,6 +193,12 @@ Copy-IfExists "luajit.exe" $BaseBuild
 # Lua runtime
 Write-Host "       Copying Lua runtime..." -ForegroundColor Gray
 Invoke-CopyTo $BaseBuild @("lua", "mime", "socket")
+foreach ($module in @('lua/socket.lua', 'lua/socket/url.lua', 'lua/mime.lua', 'lua/ltn12.lua',
+        'socket/core.dll', 'mime/core.dll')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $BaseBuild $module) -PathType Leaf)) {
+        throw "01 Base 缺少 WebUI 的 LuaSocket 文件：$module"
+    }
+}
 
 # MPV data
 Invoke-CopyTo $BaseBuild @("mpv", "doc")

@@ -305,18 +305,13 @@ elseif o.log_path:match('^/:var%%(.*)%%') then
 end
 local log_fullpath = utils.join_path(o.log_path, o.log_file)
 
---create log_path if it doesn't exist
+local persistence = dofile(mp.find_config_file('script-modules/safe-file.lua')
+	or mp.command_native({'expand-path', '~~/script-modules/safe-file.lua'}))
 local log_path = utils.split_path(log_fullpath)
-if utils.readdir(log_path) == nil then
-    local is_windows = package.config:sub(1, 1) == "\\"
-    local windows_args = { 'powershell', '-NoProfile', '-Command', 'mkdir', string.format("\"%s\"", log_path) }
-    local unix_args = { 'mkdir', '-p', log_path }
-    local args = is_windows and windows_args or unix_args
-    local res = mp.command_native({name = "subprocess", capture_stdout = true, playback_only = false, args = args})
-    if res.status ~= 0 then
-        msg.error("Failed to create log_path save directory "..log_path..". Error: "..(res.error or "unknown"))
-        return
-    end
+local ready, dir_error = persistence.ensure_directory(log_path)
+if not ready then
+    msg.error('无法初始化路径复制目录 ' .. log_path .. '：' .. tostring(dir_error))
+    return
 end
 
 local log_length_text = 'length='

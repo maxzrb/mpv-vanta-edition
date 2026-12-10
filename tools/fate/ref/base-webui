@@ -1,0 +1,9 @@
+01 Base core and LuaSocket runtime present
+mpv.com version PASS
+mpv.exe bundled DLLs PASS
+GET / 200 packaged index.html
+GET /webui.js 200 packaged webui.js
+GET /webui.css 200 packaged webui.css
+GET /api/status 200 sample loaded and paused
+POST /api/play 200 D3D11 playback advanced
+POST /api/pause 200 playback paused

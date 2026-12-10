@@ -1,9 +1,7 @@
 require 'mp.options'
 require 'mp.msg'
-utils = require 'mp.utils'
-local socket = require("socket")
-local dec64 = require("mime").decode("base64")
-local url = require("socket.url")
+local utils = require 'mp.utils'
+local socket, dec64, url
 
 local MSG_PREFIX = "[webui] "
 local VERSION = "3.0.0"
@@ -13,8 +11,7 @@ function string.starts(String, Start)
 end
 
 local function script_path()
-  -- https://stackoverflow.com/questions/6380820/get-containing-path-of-lua-file/35072122#35072122
-  return debug.getinfo(1).source:match("@?(.*/)")
+  return mp.get_script_directory() or debug.getinfo(1, 'S').source:match('^@?(.*[/\\])')
 end
 
 local options = {
@@ -27,7 +24,7 @@ local options = {
   ipv4 = true,
   ipv6 = true,
   audio_devices = '',
-  static_dir = script_path() .. "webui-page",
+  static_dir = utils.join_path(script_path(), "webui-page"),
   htpasswd_path = "",
   collections = "",
 }
@@ -1048,6 +1045,24 @@ if options.disable then
   mp.register_event("file-loaded", function() mp.unregister_event(message) end)
   return
 end
+
+-- Windows 便携包从可执行文件旁加载 LuaSocket 和 MIME，启动目录可在包外。
+if package.config:sub(1, 1) == '\\' then
+  local exe_dir = mp.command_native({'expand-path', '~~exe_dir/'})
+  if exe_dir and utils.file_info(utils.join_path(exe_dir, 'lua/socket.lua')) then
+    package.path = utils.join_path(exe_dir, 'lua/?.lua') .. ';' .. package.path
+    package.cpath = utils.join_path(exe_dir, '?.dll') .. ';' .. package.cpath
+  end
+end
+
+local loaded, socket_module, mime_module, url_module = pcall(function()
+  return require 'socket', require 'mime', require 'socket.url'
+end)
+if not loaded then
+  mp.msg.error('WebUI 无法加载 LuaSocket：' .. tostring(socket_module))
+  return
+end
+socket, dec64, url = socket_module, mime_module.decode('base64'), url_module
 
 local passwd = get_passwd(options.htpasswd_path)
 local servers = init_servers()

@@ -16,6 +16,7 @@ if windows then
         int __stdcall MoveFileExW(const wchar_t *, const wchar_t *, unsigned long);
         int __stdcall DeleteFileW(const wchar_t *);
         int __stdcall CreateDirectoryW(const wchar_t *, void *);
+        unsigned long __stdcall GetFileAttributesW(const wchar_t *);
         int __stdcall GetFileSizeEx(void *, int64_t *);
         unsigned long __stdcall GetLastError(void);
         unsigned long __stdcall GetCurrentProcessId(void);
@@ -47,13 +48,45 @@ local function failure(action)
     return action .. '（Windows 错误 ' .. tonumber(kernel.GetLastError()) .. '）'
 end
 
-function M.ensure_directory(path)
-    if not windows then return nil, '可靠文件保存需要 Windows LuaJIT 接口' end
+local function ensure_windows_directory(path, parents)
     local name = wide(path)
     if not name then return nil, '文件路径不是有效的 UTF-8' end
     if kernel.CreateDirectoryW(name, nil) ~= 0 then return true end
-    if tonumber(kernel.GetLastError()) == 183 then return true end
-    return nil, failure('创建状态目录失败')
+    local code = tonumber(kernel.GetLastError())
+    if code == 183 then
+        -- 同时创建成功的目录可以复用，同名普通文件仍是错误。
+        local attrs = tonumber(kernel.GetFileAttributesW(name))
+        if attrs ~= 0xffffffff and math.floor(attrs / 16) % 2 == 1 then return true end
+    elseif code == 3 and parents then
+        local parent = path:match('^(.+)[/\\][^/\\]+$')
+        if parent and not parent:match('^%a:$') and not parent:match('^[/\\][/\\][^/\\]+$') then
+            local ok, err = ensure_windows_directory(parent, true)
+            if not ok then return nil, err end
+            return ensure_windows_directory(path, false)
+        end
+    end
+    return nil, '创建状态目录失败（Windows 错误 ' .. code .. '）'
+end
+
+function M.ensure_directory(path)
+    if type(path) ~= 'string' or path:find('\0', 1, true) then return nil, '状态目录路径无效' end
+    if path == '' then return true end
+    if windows then
+        local trimmed = path:gsub('[/\\]+$', '')
+        if trimmed ~= '' and not trimmed:match('^%a:$') then path = trimmed end
+        return ensure_windows_directory(path, true)
+    end
+    local mp = require 'mp'
+    local args = {'mkdir', '-p', '--', path}
+    if package.config:sub(1, 1) == '\\' then
+        local literal = path:gsub("'", "''")
+        args = {'powershell', '-NoProfile', '-NonInteractive', '-Command',
+            "$ErrorActionPreference='Stop'; [void][IO.Directory]::CreateDirectory('" .. literal .. "')"}
+    end
+    local result = mp.command_native({name = 'subprocess', args = args, playback_only = false,
+        capture_stderr = true})
+    if result and result.status == 0 then return true end
+    return nil, result and (result.error or result.stderr) or '创建状态目录失败'
 end
 
 function M.read(path)

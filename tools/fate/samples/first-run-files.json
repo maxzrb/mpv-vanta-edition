@@ -1,0 +1,13 @@
+{
+  "directory": "共享目录 [固定]/父目录/子目录/",
+  "workers": 4,
+  "file_collision": "同名普通文件",
+  "media": ["初始化样本.mkv", "重启样本.mkv"],
+  "video": "testsrc2=size=320x180:rate=24",
+  "frames": 48,
+  "state_files": {
+    "history": "mpvHistory.log",
+    "bookmark": "mpvBookmark.log",
+    "path-copy": "mpvClipboard.log"
+  }
+}
