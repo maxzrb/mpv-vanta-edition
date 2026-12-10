@@ -1,0 +1,4 @@
+cadence 1x default vo-drops=yes
+cadence 2x default vo-drops=yes
+pool 128 MiB 5/134217728 seek=5/134217728 next=5/134217728
+pool 100 MiB 4/104857600 5/124416000 seek=5/124416000 next=4/104857600

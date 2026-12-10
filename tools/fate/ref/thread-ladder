@@ -1,0 +1,20 @@
+plan name=4k-16 initial=4 ceiling=12 boundary=0 ladder=4/8/16/24/32
+plan name=4k-24 initial=4 ceiling=20 boundary=0 ladder=4/8/16/24/32
+plan name=4k-8 initial=4 ceiling=4 boundary=0 ladder=4/8/16/24/32
+plan name=4k-fixed8 initial=8 ceiling=12 boundary=0 ladder=4/8/16/24/32
+plan name=4k-fixed8-cores8 initial=4 ceiling=4 boundary=0 ladder=4/8/16/24/32
+plan name=4k-boundary12 initial=4 ceiling=20 boundary=12 ladder=4/8/16/24/32
+plan name=8k-16 initial=4 ceiling=12 boundary=0 ladder=4/8/16/24/32
+frame-delay name=1080p24-light delay=4
+frame-delay name=2160p60-16c delay=8
+frame-delay name=2160p24-8c-1gib delay=0
+frame-delay name=1080p120-16c delay=0
+frame-delay name=4320p60-16c-memory-bound delay=0
+dynamic name=one-window-climb steps=0.0:4:hold,1.1:4:hold,3.2:12:climb,4.3:12:hold,6.4:12:cap,7.5:12:cap,9.6:12:cap changes=1 final=12 cap
+dynamic name=healthy steps=0.0:4:hold,1.1:4:hold,3.2:4:healthy changes=0 final=4 healthy
+dynamic name=presentation-stalled steps=0.0:4:hold,2.1:4:healthy,4.3:4:healthy changes=0 final=4 healthy
+dynamic name=decode-short-with-vo-backlog steps=0.0:4:hold,1.1:4:hold,3.2:8:climb changes=1 final=8 climb
+dynamic name=decode-meets-demand-with-vo-drops steps=0.0:4:hold,2.1:4:hold,4.3:4:healthy changes=0 final=4 healthy
+dynamic name=idle steps=0.0:4:hold,1.1:4:hold,3.2:4:hold changes=0 final=4 hold
+dynamic name=blocked-reset steps=0.0:4:hold,1.1:4:hold,3.2:12:climb,3.5:12:hold,5.0:12:hold,7.1:12:cap changes=1 final=12 cap
+dynamic name=counter-reset steps=0.0:4:hold,2.1:4:hold,4.2:4:healthy,6.3:12:climb changes=1 final=12 climb

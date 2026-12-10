@@ -1,0 +1,396 @@
+diff --git a/filters/f_async_queue.c b/filters/f_async_queue.c
+index 498ffee..5bd268b 100644
+--- a/filters/f_async_queue.c
++++ b/filters/f_async_queue.c
+@@ -27,6 +27,9 @@ struct async_queue {
+     int64_t samples_size; // queue size in the cfg.sample_unit
+     size_t byte_size; // queue size in bytes (using approx. frame sizes)
+     int num_frames;
++    uint64_t pump_ticks;
++    uint64_t bound_ticks;
++    uint64_t starved_ticks;
+     struct mp_frame *frames;
+     int eof_count; // number of MP_FRAME_EOF in frames[], for draining
+     struct mp_filter *conn[2]; // filters: in (0), out (1)
+@@ -42,6 +45,9 @@ static void reset_queue(struct async_queue *q)
+     q->eof_count = 0;
+     q->samples_size = 0;
+     q->byte_size = 0;
++    q->pump_ticks = 0;
++    q->bound_ticks = 0;
++    q->starved_ticks = 0;
+     for (int n = 0; n < 2; n++) {
+         if (q->conn[n])
+             mp_filter_wakeup(q->conn[n]);
+@@ -222,6 +228,22 @@ int mp_async_queue_get_frames(struct mp_async_queue *queue)
+     return res;
+ }
+ 
++void mp_async_queue_get_stats(struct mp_async_queue *queue,
++                              struct mp_async_queue_stats *stats)
++{
++    struct async_queue *q = queue->q;
++    mp_mutex_lock(&q->lock);
++    *stats = (struct mp_async_queue_stats){
++        .frames = q->num_frames,
++        .max_samples = q->cfg.max_samples,
++        .max_bytes = q->cfg.max_bytes,
++        .pump_ticks = q->pump_ticks,
++        .bound_ticks = q->bound_ticks,
++        .starved_ticks = q->starved_ticks,
++    };
++    mp_mutex_unlock(&q->lock);
++}
++
+ struct priv {
+     struct async_queue *q;
+     struct mp_filter *notify;
+@@ -249,6 +271,11 @@ static void process_in(struct mp_filter *f)
+     mp_assert(q->conn[0] == f);
+ 
+     mp_mutex_lock(&q->lock);
++    q->pump_ticks += 1;
++    if (is_full(q))
++        q->bound_ticks += 1;
++    if (q->num_frames < 3)
++        q->starved_ticks += 1;
+     if (!q->reading) {
+         // mp_async_queue_reset()/reset_queue() is usually called asynchronously,
+         // so we might have requested a frame earlier, and now can't use it.
+diff --git a/filters/f_async_queue.h b/filters/f_async_queue.h
+index 46dafcd..63a15ea 100644
+--- a/filters/f_async_queue.h
++++ b/filters/f_async_queue.h
+@@ -51,6 +51,20 @@ int64_t mp_async_queue_get_samples(struct mp_async_queue *queue);
+ // buffered in the access filters are not included.
+ int mp_async_queue_get_frames(struct mp_async_queue *queue);
+ 
++struct mp_async_queue_stats {
++    int64_t frames;
++    int64_t max_samples;
++    int64_t max_bytes;
++    uint64_t pump_ticks;
++    uint64_t bound_ticks;
++    uint64_t starved_ticks;
++};
++
++// 读取 3FP 式解码策略所需的准入、占用和 pump tick 计数。
++// 计数在队列生命周期内累计，调用方按窗口取增量。
++void mp_async_queue_get_stats(struct mp_async_queue *queue,
++                              struct mp_async_queue_stats *stats);
++
+ // Create a filter to access the queue, and connect it. It's not allowed to
+ // connect an already connected end of the queue. The filter can be freed at
+ // any time.
+diff --git a/filters/f_decoder_wrapper.c b/filters/f_decoder_wrapper.c
+index 7a2ed91..7f9d6e9 100644
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -21,6 +21,7 @@
+ #include <stdbool.h>
+ #include <math.h>
+ #include <assert.h>
++#include <stdatomic.h>
+ 
+ #include <libavutil/buffer.h>
+ #include <libavutil/common.h>
+@@ -53,6 +54,9 @@
+ #include "f_lavfi.h"
+ #include "filter_internal.h"
+ 
++// 进程级单调计数：线程梯子升档会重建视频链，计数不能随解码器实例归零。
++static _Atomic uint64_t mp_decoded_frames_total;
++
+ struct dec_queue_opts {
+     bool use_queue;
+     int64_t max_bytes;
+@@ -574,6 +578,25 @@ int mp_decoder_wrapper_get_frames_dropped(struct mp_decoder_wrapper *d)
+     return res;
+ }
+ 
++void mp_decoder_wrapper_get_stats(struct mp_decoder_wrapper *d,
++                                  struct mp_decoder_wrapper_stats *stats)
++{
++    struct priv *p = d->f->priv;
++    *stats = (struct mp_decoder_wrapper_stats){0};
++    if (p->queue) {
++        struct mp_async_queue_stats qs;
++        mp_async_queue_get_stats(p->queue, &qs);
++        stats->queue_frames = qs.frames;
++        stats->queue_max_samples = qs.max_samples;
++        stats->queue_max_bytes = qs.max_bytes;
++        stats->queue_pump_ticks = qs.pump_ticks;
++        stats->queue_bound_ticks = qs.bound_ticks;
++        stats->queue_starved_ticks = qs.starved_ticks;
++    }
++    stats->decoded_frames = atomic_load_explicit(&mp_decoded_frames_total,
++        memory_order_relaxed);
++}
++
+ double mp_decoder_wrapper_get_container_fps(struct mp_decoder_wrapper *d)
+ {
+     struct priv *p = d->f->priv;
+@@ -1182,6 +1205,8 @@ static void read_frame(struct priv *p)
+     }
+ 
+ output_frame:
++    if (p->header->type == STREAM_VIDEO && frame.type == MP_FRAME_VIDEO)
++        atomic_fetch_add_explicit(&mp_decoded_frames_total, 1, memory_order_relaxed);
+     process_output_frame(p, frame);
+     p->eof_output = frame.type == MP_FRAME_EOF;
+     mp_pin_in_write(pin, frame);
+diff --git a/filters/f_decoder_wrapper.h b/filters/f_decoder_wrapper.h
+index b39d3f5..4115512 100644
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -51,6 +51,19 @@ void mp_decoder_wrapper_set_extra_hw_frames(struct mp_decoder_wrapper *d, int n)
+ void mp_decoder_wrapper_set_frame_drops(struct mp_decoder_wrapper *d, int num);
+ int mp_decoder_wrapper_get_frames_dropped(struct mp_decoder_wrapper *d);
+ 
++struct mp_decoder_wrapper_stats {
++    int64_t queue_frames;
++    int64_t queue_max_samples;
++    int64_t queue_max_bytes;
++    uint64_t queue_pump_ticks;
++    uint64_t queue_bound_ticks;
++    uint64_t queue_starved_ticks;
++    uint64_t decoded_frames;
++};
++
++void mp_decoder_wrapper_get_stats(struct mp_decoder_wrapper *d,
++                                  struct mp_decoder_wrapper_stats *stats);
++
+ double mp_decoder_wrapper_get_container_fps(struct mp_decoder_wrapper *d);
+ 
+ // Whether to prefer spdif wrapper over real decoders on next reinit.
+diff --git a/player/command.c b/player/command.c
+index ab2b30c..55fa9db 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -775,6 +775,120 @@ static int mp_property_frame_drop_dec(void *ctx, struct m_property *prop,
+                              mp_decoder_wrapper_get_frames_dropped(dec));
+ }
+ 
++static struct mp_decoder_wrapper *get_video_decoder(MPContext *mpctx)
++{
++    return mpctx->vo_chain && mpctx->vo_chain->track
++        ? mpctx->vo_chain->track->dec : NULL;
++}
++
++static int mp_property_video_decoded_frames(void *ctx, struct m_property *prop,
++                                            int action, void *arg)
++{
++    struct mp_decoder_wrapper *dec = get_video_decoder(ctx);
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++    struct mp_decoder_wrapper_stats stats;
++    mp_decoder_wrapper_get_stats(dec, &stats);
++    return m_property_int64_ro(action, arg, (int64_t)stats.decoded_frames);
++}
++
++static int mp_property_video_queue_frames(void *ctx, struct m_property *prop,
++                                          int action, void *arg)
++{
++    struct mp_decoder_wrapper *dec = get_video_decoder(ctx);
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++    struct mp_decoder_wrapper_stats stats;
++    mp_decoder_wrapper_get_stats(dec, &stats);
++    return m_property_int64_ro(action, arg, stats.queue_frames);
++}
++
++static int mp_property_video_queue_max_samples(void *ctx, struct m_property *prop,
++                                               int action, void *arg)
++{
++    struct mp_decoder_wrapper *dec = get_video_decoder(ctx);
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++    struct mp_decoder_wrapper_stats stats;
++    mp_decoder_wrapper_get_stats(dec, &stats);
++    return m_property_int64_ro(action, arg, stats.queue_max_samples);
++}
++
++static int mp_property_video_queue_pump_ticks(void *ctx, struct m_property *prop,
++                                              int action, void *arg)
++{
++    struct mp_decoder_wrapper *dec = get_video_decoder(ctx);
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++    struct mp_decoder_wrapper_stats stats;
++    mp_decoder_wrapper_get_stats(dec, &stats);
++    return m_property_int64_ro(action, arg, (int64_t)stats.queue_pump_ticks);
++}
++
++static int mp_property_video_queue_bound_ticks(void *ctx, struct m_property *prop,
++                                               int action, void *arg)
++{
++    struct mp_decoder_wrapper *dec = get_video_decoder(ctx);
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++    struct mp_decoder_wrapper_stats stats;
++    mp_decoder_wrapper_get_stats(dec, &stats);
++    return m_property_int64_ro(action, arg, (int64_t)stats.queue_bound_ticks);
++}
++
++static int mp_property_video_queue_starved_ticks(void *ctx, struct m_property *prop,
++                                                 int action, void *arg)
++{
++    struct mp_decoder_wrapper *dec = get_video_decoder(ctx);
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++    struct mp_decoder_wrapper_stats stats;
++    mp_decoder_wrapper_get_stats(dec, &stats);
++    return m_property_int64_ro(action, arg, (int64_t)stats.queue_starved_ticks);
++}
++
++static int mp_property_video_presented_frames(void *ctx, struct m_property *prop,
++                                              int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    if (!mpctx->video_out)
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_int64_ro(action, arg,
++                               vo_get_present_count(mpctx->video_out));
++}
++
++static int mp_property_video_upload_total_ns(void *ctx, struct m_property *prop,
++                                             int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    if (!mpctx->video_out)
++        return M_PROPERTY_UNAVAILABLE;
++    struct voctrl_performance_data *data = talloc_ptrtype(NULL, data);
++    if (vo_control(mpctx->video_out, VOCTRL_PERFORMANCE_DATA, data) <= 0) {
++        talloc_free(data);
++        return M_PROPERTY_UNAVAILABLE;
++    }
++    int64_t value = (int64_t)data->upload_total_ns;
++    talloc_free(data);
++    return m_property_int64_ro(action, arg, value);
++}
++
++static int mp_property_video_upload_count(void *ctx, struct m_property *prop,
++                                          int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    if (!mpctx->video_out)
++        return M_PROPERTY_UNAVAILABLE;
++    struct voctrl_performance_data *data = talloc_ptrtype(NULL, data);
++    if (vo_control(mpctx->video_out, VOCTRL_PERFORMANCE_DATA, data) <= 0) {
++        talloc_free(data);
++        return M_PROPERTY_UNAVAILABLE;
++    }
++    int64_t value = (int64_t)data->upload_count;
++    talloc_free(data);
++    return m_property_int64_ro(action, arg, value);
++}
++
+ static int mp_property_mistimed_frame_count(void *ctx, struct m_property *prop,
+                                             int action, void *arg)
+ {
+@@ -4733,6 +4847,15 @@ static const struct m_property mp_properties_base[] = {
+     {"display-height", mp_property_display_resolution},
+     {"decoder-frame-drop-count", mp_property_frame_drop_dec},
+     {"frame-drop-count", mp_property_frame_drop_vo},
++    {"video-decoded-frame-count", mp_property_video_decoded_frames},
++    {"video-presented-frame-count", mp_property_video_presented_frames},
++    {"video-queue-frame-count", mp_property_video_queue_frames},
++    {"video-queue-max-samples", mp_property_video_queue_max_samples},
++    {"video-queue-pump-ticks", mp_property_video_queue_pump_ticks},
++    {"video-queue-bound-ticks", mp_property_video_queue_bound_ticks},
++    {"video-queue-starved-ticks", mp_property_video_queue_starved_ticks},
++    {"video-upload-total-ns", mp_property_video_upload_total_ns},
++    {"video-upload-count", mp_property_video_upload_count},
+     {"vo-delayed-frame-count", mp_property_vo_delayed_frame_count},
+     {"vo-presentation-delay", mp_property_vo_presentation_delay},
+     {"percent-pos", mp_property_percent_pos},
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index 1f07c0e..fc4edeb 100644
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -116,6 +116,8 @@ struct mppl_video {
+     struct hwdec_slot el_hwdec;
+     struct timer_pool *sw_upload_timer;
+     struct mp_pass_perf sw_upload_perf;
++    uint64_t upload_total_ns;
++    uint64_t upload_count;
+ 
+     // Allocated DR buffers
+     mp_mutex dr_lock;
+@@ -1014,6 +1016,10 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
+             return false;
+         }
+         p->sw_upload_perf = timer_pool_measure(p->sw_upload_timer);
++        if (p->sw_upload_perf.count) {
++            p->upload_total_ns += p->sw_upload_perf.last;
++            p->upload_count += 1;
++        }
+     }
+ 
+     // Update chroma location, must be done after initializing planes
+@@ -2164,6 +2170,8 @@ void mppl_video_perfdata(struct mppl_video *p, struct voctrl_performance_data *p
+ {
+     copy_frame_info_to_mp(&p->perf_fresh, &perf->fresh, &p->hwdec.perf, &p->sw_upload_perf);
+     copy_frame_info_to_mp(&p->perf_redraw, &perf->redraw, NULL, NULL);
++    perf->upload_total_ns = p->upload_total_ns;
++    perf->upload_count = p->upload_count;
+ }
+ 
+ void mppl_video_load_hwdecs(struct mppl_video *p, struct mp_hwdec_devices *devs,
+diff --git a/video/out/vo.c b/video/out/vo.c
+index 5ca16ce..bd46968 100644
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -67,6 +67,9 @@ extern const struct vo_driver video_out_tct;
+ extern const struct vo_driver video_out_sixel;
+ extern const struct vo_driver video_out_kitty;
+ 
++// 进程级单调计数：seek 与线程升档都会重建视频链，呈现计数不能归零。
++static _Atomic int64_t mp_present_count_total;
++
+ static const struct vo_driver *const video_out_drivers[] =
+ {
+     // high-quality and well-supported VOs first:
+@@ -1361,6 +1364,9 @@ static bool render_frame(struct vo *vo)
+ 
+         mp_mutex_lock(&in->lock);
+         in->dropped_frame = prev_drop_count < vo->in->drop_count;
++        if (!in->dropped_frame && !frame->repeat)
++            atomic_fetch_add_explicit(&mp_present_count_total, 1,
++                                      memory_order_relaxed);
+         in->rendering = false;
+ 
+         in->refresh_kind = have_feedback ? vsync.refresh_kind : VO_REFRESH_UNKNOWN;
+@@ -1600,6 +1606,11 @@ int64_t vo_get_drop_count(struct vo *vo)
+     return r;
+ }
+ 
++int64_t vo_get_present_count(struct vo *vo)
++{
++    return atomic_load_explicit(&mp_present_count_total, memory_order_relaxed);
++}
++
+ void vo_increment_drop_count(struct vo *vo, int64_t n)
+ {
+     mp_mutex_lock(&vo->in->lock);
+diff --git a/video/out/vo.h b/video/out/vo.h
+index 1ad5d69..5278b60 100644
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -178,6 +178,8 @@ struct mp_frame_perf {
+ 
+ struct voctrl_performance_data {
+     struct mp_frame_perf fresh, redraw;
++    uint64_t upload_total_ns;
++    uint64_t upload_count;
+ };
+ 
+ struct voctrl_screenshot {
+@@ -560,6 +562,7 @@ void vo_seek_reset(struct vo *vo);
+ void vo_destroy(struct vo *vo);
+ void vo_set_paused(struct vo *vo, bool paused);
+ int64_t vo_get_drop_count(struct vo *vo);
++int64_t vo_get_present_count(struct vo *vo);
+ void vo_increment_drop_count(struct vo *vo, int64_t n);
+ int64_t vo_get_delayed_count(struct vo *vo);
+ double vo_get_presentation_delay(struct vo *vo);

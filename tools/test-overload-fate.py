@@ -48,16 +48,18 @@ def fixtures():
     return sources
 
 
-def configuration():
+def configuration(fixed_threads=True):
     config = Path(tempfile.mkdtemp(prefix='config-', dir=OUT))
     for folder in ['scripts', 'script-modules', 'script-opts', 'files']:
         (config / folder).mkdir()
-    for name in ['safe-file.lua', 'preference-store.lua', 'overload-policy.lua']:
+    for name in ['safe-file.lua', 'preference-store.lua', 'overload-policy.lua',
+                 'decode-thread-policy.lua', 'decode-pool-policy.lua']:
         shutil.copy2(ROOT / 'portable_config/script-modules' / name, config / 'script-modules' / name)
     shutil.copy2(ROOT / 'portable_config/scripts/decode-performance.lua', config / 'scripts/decode-performance.lua')
     shutil.copy2(ROOT / 'portable_config/script-opts/decode-performance.conf', config / 'script-opts/decode-performance.conf')
+    thread_option = 'vd-lavc-threads=2\n' if fixed_threads else ''
     (config / 'mpv.conf').write_text('load-scripts=no\nscripts=~~/scripts/decode-performance.lua\n'
-                                   'hwdec=no\nvideo-sync=audio\nvd-lavc-threads=2\nhr-seek=no\n',
+                                   'hwdec=no\nvideo-sync=audio\n' + thread_option + 'hr-seek=no\n',
                                    encoding='utf-8', newline='\n')
     return config
 
@@ -156,6 +158,8 @@ def boundaries(backend, sources):
                    'overload-boundary-' + backend + '-' + action)
         try:
             p.wait_video()
+            p.command('set_property', 'pause', True)
+            wait(lambda: p.get('pause'), lambda value: value is True, '固定暂停状态')
             assert p.get('user-data/decode-performance')['catchup-enabled'], '命令行开关必须优先于保存的关闭状态'
             p.command('script-message', 'decode-performance-reference', 'yes')
             if action == 'off':
@@ -200,8 +204,8 @@ def boundaries(backend, sources):
     return rows
 
 
-def continuing_catchup(backend, media):
-    config = configuration()
+def continuing_catchup(backend, media, thread_diagnostics):
+    config = configuration(fixed_threads=False)
     replay = config / 'replay.lua'
     shutil.copy2(HOST_ROOT / 'tools/fate/samples/overload-playback.lua', replay)
     # 短样本循环播放；缩短观测窗口，不改变生产中的默认时序。
@@ -231,13 +235,28 @@ def continuing_catchup(backend, media):
         assert not state()['catchup-active']
         sensor(sensors['normal'])
         p.command('set_property', 'pause', False)
-        deadline, dropped = time.monotonic() + 7, 0
-        while time.monotonic() < deadline and not state()['catchup-active']:
+        # VO 掉帧但解码输出仍接近片源时不能进入；先单独跑这一类误判样本。
+        deadline, dropped = time.monotonic() + 2.2, 0
+        while time.monotonic() < deadline:
             dropped += sensors['drop_delta']
             sensor(dict(sensors['normal'], dropped=dropped))
             time.sleep(.3)
-        wait(state, lambda v: v['catchup-active'] and not v['reload-active'], '持续掉帧进入')
+        assert not state()['catchup-active'], '呈现侧掉帧不得触发参考帧追赶'
+        # 同一持续掉帧叠加解码供帧不足后才允许进入。
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline and not state()['catchup-active']:
+            dropped += sensors['drop_delta']
+            sensor(dict(sensors['decode'], dropped=dropped))
+            time.sleep(.3)
+        wait(state, lambda v: v['catchup-active'] and not v['reload-active'], '解码供帧不足进入')
         assert state()['catchup-switches'] == 1
+        if thread_diagnostics:
+            # 追赶期间若实际解码供帧仍不足，线程梯子必须继续升档，不能被参考帧模式锁死。
+            initial_threads = state()['threads']
+            sensor(dict(sensors['normal'], decode_rate=8))
+            wait(state, lambda v: v['threads'] > initial_threads and not v['reload-active'],
+                 '参考帧追赶期间线程升档')
+            sensor(sensors['normal'])
         # 暂停保护与恢复后两次同模式重新同步。
         p.command('set_property', 'pause', True)
         sensor(sensors['late'])
@@ -247,10 +266,9 @@ def continuing_catchup(backend, media):
         assert initial_opens >= 2, '必须实际打开解码器并经历模式重建'
         selection = {k: p.get(k) for k in ['vid', 'aid', 'sid', 'secondary-sid']}
         p.command('set_property', 'pause', False)
-        wait(state, lambda v: v['catchup-resyncs'] >= 1 and not v['reload-active'], '首次模式内重新同步')
-        first = time.monotonic()
-        wait(state, lambda v: v['catchup-resyncs'] >= 2 and not v['reload-active'], '再次模式内重新同步')
-        assert time.monotonic() - first >= 4.5, '重新同步必须限频'
+        wait(state, lambda v: v['catchup-resyncs'] >= 1 and not v['reload-active'], '模式内重新同步')
+        time.sleep(2)
+        assert state()['catchup-resyncs'] == 1, '同一参考帧模式只允许一次同步补救'
         sensor(sensors['normal'])
         assert state()['catchup-switches'] == 1
         assert decoder_opens() == initial_opens, '同模式定位不得重新创建解码器'
@@ -263,7 +281,7 @@ def continuing_catchup(backend, media):
         p.command('script-message', 'decode-performance-catchup', 'off')
         wait(state, lambda v: not v['catchup-active'] and not v['reload-active'], '明确关闭恢复全帧')
         assert p.get('vd-lavc-skipframe') == 'default'
-        result = dict(backend=backend, passed=True, log=str(p.log), repeated_resyncs=2,
+        result = dict(backend=backend, passed=True, log=str(p.log), single_resync=1,
                       decoder_opens_during_resync=0)
     finally:
         p.close()
@@ -292,8 +310,14 @@ def hardware_reference_counts(backend, hwdec, sources, native_av1):
             timestamps.append([int(pts) for pts in frames])
         normal, nonref = timestamps
         if codec == 'av1':
-            dropped = {pts * 1000 for pts in SAMPLE['av1_nonref_pts_ms']} if native_av1 else set()
-            assert dropped <= set(normal), (backend, dropped, normal)
+            # 硬件帧时间戳按解码器时间基取整，按毫秒最近邻找出非参考帧。
+            dropped = set()
+            if native_av1:
+                for target_ms in SAMPLE['av1_nonref_pts_ms']:
+                    target = target_ms * 1000
+                    nearest = min(normal, key=lambda pts: abs(pts - target))
+                    assert abs(nearest - target) <= 2000, (backend, target, normal)
+                    dropped.add(nearest)
             assert nonref == [pts for pts in normal if pts not in dropped], (backend, dropped, nonref)
         counts.append(f'{codec}={len(normal)}/{len(nonref)}')
     return ' '.join(counts)
@@ -330,7 +354,7 @@ def hardware_catchup(backend, hwdec, sources, native_av1):
         deadline, dropped = time.monotonic() + 5, 0
         while time.monotonic() < deadline and not ready():
             dropped += sensors['drop_delta']
-            sensor(dict(sensors['normal'], dropped=dropped))
+            sensor(dict(sensors['decode'], dropped=dropped))
             time.sleep(.3)
 
     def assert_output(skipframe):
@@ -349,6 +373,12 @@ def hardware_catchup(backend, hwdec, sources, native_av1):
         assert not state()['catchup-active']
         sensor(sensors['normal'])
         p.command('set_property', 'pause', False)
+        deadline, dropped = time.monotonic() + 2.2, 0
+        while time.monotonic() < deadline and not state()['catchup-active']:
+            dropped += sensors['drop_delta']
+            sensor(dict(sensors['normal'], dropped=dropped))
+            time.sleep(.3)
+        assert not state()['catchup-active'], '仅 VO 掉帧不得进入硬解参考帧模式'
         drops_until(lambda: state()['catchup-active'])
         wait(state, lambda v: v.get('catchup-mode') == 'hardware-reference' and not v['reload-active'],
              '硬解持续掉帧进入非参考帧模式')
@@ -407,8 +437,11 @@ def main():
         line = f'{backend} user-interruption-override-video-only-quality PASS'
         lines.append(line)
         print(line, flush=True)
-        rows.append(continuing_catchup(backend, sources['av1']))
-        line = f'{backend} sustained-drops-sticky-repeat-sync-no-decoder-reopen PASS'
+        rows.append(continuing_catchup(backend, sources['av1'], native_av1))
+        if native_av1:
+            line = f'{backend} sustained-drops-sticky-single-sync-catchup-thread-climb-no-decoder-reopen PASS'
+        else:
+            line = f'{backend} sustained-drops-sticky-single-sync-no-decoder-reopen PASS'
         lines.append(line)
         print(line, flush=True)
         hwdec = 'd3d11va' if backend == 'd3d11' else 'd3d11va-copy'

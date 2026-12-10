@@ -1,0 +1,21 @@
+{
+  "cadence": {
+    "source": "testsrc2=size=640x360:rate=120",
+    "seconds": 18,
+    "display_fps": 60,
+    "observe_seconds": 7,
+    "minimum_vo_drops": 32,
+    "speeds": [1, 2]
+  },
+  "pool": {
+    "source": "color=0x204060:size=3840x2160:rate=30",
+    "seconds": 24,
+    "pixel_format": "yuv420p10le",
+    "budgets_mib": [128, 100],
+    "seek_seconds": 2,
+    "phases": [
+      {"seconds": 4.5, "rates": {"pump": 100, "bound": 90, "starved": 0, "dropped": 8, "decoded": 36, "presented": 10, "upload": 0}},
+      {"seconds": 8.5, "rates": {"pump": 100, "bound": 20, "starved": 0, "dropped": 0, "decoded": 30, "presented": 30, "upload": 0}}
+    ]
+  }
+}

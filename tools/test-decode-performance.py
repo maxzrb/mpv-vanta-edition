@@ -22,22 +22,31 @@ def state(name):
     row={'phase':name,**{k:p.get(k) for k in ['path','time-pos','hwdec','hwdec-current','vd-lavc-threads','vd-lavc-o','video-params','user-data/decode-performance']}}
     rows.append(row);print(json.dumps(row,ensure_ascii=False),flush=True)
 try:
-    wait(lambda:(p.get('user-data/decode-performance') or {}).get('frame_delay') is not None)
+    wait(lambda:(p.get('video-params') or {}).get('pixelformat') is not None
+         and p.get('vd-lavc-threads') == 4)
     state('auto-fallback');assert rows[-1]['video-params']['pixelformat']=='yuv444p12'
-    assert rows[-1]['hwdec-current']=='no' and int(rows[-1]['vd-lavc-o']['max_frame_delay'])==rows[-1]['user-data/decode-performance']['frame_delay']
+    assert rows[-1]['hwdec-current']=='no' and rows[-1]['vd-lavc-o']=={}
+    p.command('set_property','pause',False)
+    wait(lambda:(p.get('user-data/decode-performance') or {}).get('frame_delay') is not None
+         and (p.get('vd-lavc-threads') or 0)>4)
+    state('auto-fallback-scaled')
+    assert int(rows[-1]['vd-lavc-o']['max_frame_delay'])==rows[-1]['user-data/decode-performance']['frame_delay']
+    assert rows[-1]['vd-lavc-threads']<=12
+    p.command('set_property','pause',True)
     p.command('seek',25,'absolute+exact');wait(lambda:not p.get('seeking') and 24.9<(p.get('time-pos') or 0)<25.1)
-    state('seek');assert rows[-1]['vd-lavc-o']==rows[0]['vd-lavc-o']
+    state('seek');assert rows[-1]['vd-lavc-o']==rows[-2]['vd-lavc-o']
     small=root/'tmp/modernization/validation/compat-hevc10.mkv'
     assert small.exists(),small
     p.command('loadfile',str(small),'replace',-1,{'start':'0'})
     wait(lambda:(p.get('path') or '')==str(small) and (p.get('video-params') or {}).get('pixelformat') is not None)
-    state('hevc');assert rows[-1]['vd-lavc-o']=={} and rows[-1]['vd-lavc-threads']==0
+    state('hevc');assert rows[-1]['vd-lavc-o']=={} and rows[-1]['vd-lavc-threads']==4
     p.command('loadfile',str(media),'replace')
-    wait(lambda:(p.get('user-data/decode-performance') or {}).get('frame_delay') is not None)
+    wait(lambda:(p.get('video-params') or {}).get('pixelformat') is not None
+         and p.get('vd-lavc-threads') == 4)
     state('reload')
     log_offset=len(p.log.read_text(encoding='utf-8'))
     p.command('script-message','decode-performance-hwdec','no')
-    wait(lambda:'playback restart complete @' in p.log.read_text(encoding='utf-8')[log_offset:] and p.get('hwdec-current')=='no' and (p.get('vd-lavc-o') or {}).get('max_frame_delay') is not None and p.get('time-pos') is not None)
+    wait(lambda:'playback restart complete @' in p.log.read_text(encoding='utf-8')[log_offset:] and p.get('hwdec-current')=='no' and p.get('vd-lavc-threads')==4 and p.get('time-pos') is not None)
     state('manual-soft')
     subtitle=out/'external-lifecycle.srt'
     subtitle.write_text('1\n00:00:00,000 --> 00:01:30,000\n字幕保留验证\n',encoding='utf-8')
@@ -48,7 +57,7 @@ try:
     p.command('set_property','file-local-options/vf',[])
     log_offset=len(p.log.read_text(encoding='utf-8'))
     p.command('script-message','decode-performance-hwdec','no')
-    wait(lambda:'playback restart complete @' in p.log.read_text(encoding='utf-8')[log_offset:] and (p.get('vd-lavc-o') or {}).get('max_frame_delay') is not None and p.get('sid')==selected and not p.get('seeking'))
+    wait(lambda:'playback restart complete @' in p.log.read_text(encoding='utf-8')[log_offset:] and p.get('sid')==selected and not p.get('seeking'))
     assert [t['filename'] for t in p.get('playlist')]==playlist
     assert p.get('option-info/vf/set-locally') is True and p.get('pause') is True
     assert any(t.get('external-filename')==str(subtitle) and t.get('selected') for t in p.get('track-list'))

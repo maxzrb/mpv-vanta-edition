@@ -10,6 +10,30 @@ helper = runpy.run_path(str(ROOT / 'tools/test-overload-fate.py'))
 Player, wait = helper['Player'], helper['wait']
 
 
+def sampled_rate(samples, prop):
+    points = [sample for sample in samples if sample.get(prop) is not None]
+    if len(points) < 2:
+        return None
+    elapsed = points[-1]['wall'] - points[0]['wall']
+    return (points[-1][prop] - points[0][prop]) / elapsed if elapsed > 0 else None
+
+
+def presentation_stall(samples, minimum=0.75):
+    longest = 0.0
+    current_start = None
+    previous = None
+    for sample in samples:
+        if sample.get('pause') or sample.get('seeking') or sample.get('video-presented-frame-count') is None:
+            current_start, previous = None, sample
+            continue
+        if previous is None or sample['video-presented-frame-count'] > previous['video-presented-frame-count']:
+            current_start = sample['wall']
+        elif current_start is not None:
+            longest = max(longest, sample['wall'] - current_start)
+        previous = sample
+    return longest if longest >= minimum else 0.0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('media', type=Path)
@@ -48,7 +72,11 @@ def main():
                     slow = True
                 data = {k: p.get(k) for k in ['time-pos', 'avsync', 'frame-drop-count',
                         'decoder-frame-drop-count', 'vd-lavc-skipframe', 'hwdec-current',
-                        'speed', 'pause', 'seeking', 'user-data/decode-performance']}
+                        'estimated-vf-fps', 'container-fps', 'speed', 'pause', 'seeking',
+                        'video-decoded-frame-count', 'video-presented-frame-count',
+                        'vd-lavc-threads', 'vd-lavc-o', 'vd-queue-enable',
+                        'vd-queue-max-samples',
+                        'user-data/decode-performance']}
                 data['wall'] = wall
                 samples.append(data)
                 if not data['seeking'] and not data['user-data/decode-performance']['reload-active']:
@@ -74,10 +102,29 @@ def main():
         errors = [line for line in log.splitlines() if '[e]' in line or '[f]' in line or 'Lua error:' in line]
         assert not errors, errors[:10]
         normal = [s for s in samples if s['wall'] >= 8 and s['wall'] < 30 and s['speed'] == 1]
+        reference = []
+        if enabled:
+            in_reference = False
+            for sample in samples:
+                if (not sample['seeking'] and sample['vd-lavc-skipframe'] == 'nonref'
+                        and not sample['user-data/decode-performance']['reload-active']):
+                    in_reference = True
+                if in_reference:
+                    reference.append(sample)
         row = dict(enabled=enabled, samples=samples, errors=errors, log=str(p.log),
                    output_states=output_states,
                    normal_speed_last_avsync=normal[-1]['avsync'],
                    normal_speed_max_abs_avsync=max(abs(s['avsync']) for s in normal if s['avsync'] is not None),
+                   normal_decoded_fps=sampled_rate(normal, 'video-decoded-frame-count'),
+                   normal_presented_fps=sampled_rate(normal, 'video-presented-frame-count'),
+                   normal_presentation_stall_seconds=presentation_stall(normal),
+                   normal_threads=normal[-1]['vd-lavc-threads'],
+                   normal_frame_delay=normal[-1]['vd-lavc-o'],
+                   normal_drop_delta=normal[-1]['frame-drop-count'] - normal[0]['frame-drop-count'],
+                   catchup_presented_fps=sampled_rate(reference, 'video-presented-frame-count'),
+                   catchup_presentation_stall_seconds=presentation_stall(reference),
+                   catchup_max_abs_avsync=max((abs(s['avsync']) for s in reference
+                                               if s['avsync'] is not None), default=None),
                    audio_underrun_log_lines=sum('underrun' in line.lower() for line in log.splitlines()),
                    audio_underruns=sum('Audio device underrun detected.' in line for line in log.splitlines()),
                    recovery_test=('30秒后以0.25倍速降低解码需求，验证可选恢复' if args.auto_recover

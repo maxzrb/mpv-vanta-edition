@@ -1,0 +1,22 @@
+plan name=4k10-30 bytes=24883200 mib=23.730 lookahead=7 rung=1 budget=256.0 cap=5 queue=5 initial=3
+plan name=4k8-30 bytes=12441600 mib=11.865 lookahead=7 rung=0 budget=128.0 cap=7 queue=7 initial=3
+plan name=4k12-444-30 bytes=49766400 mib=47.461 lookahead=7 rung=2 budget=384.0 cap=3 queue=3 initial=3
+plan name=4k10-120 bytes=24883200 mib=23.730 lookahead=16 rung=2 budget=384.0 cap=5 queue=5 initial=3
+plan name=8k10-30 bytes=99532800 mib=94.922 lookahead=7 rung=4 budget=640.0 cap=2 queue=2 initial=2
+plan name=8k10-60 bytes=99532800 mib=94.922 lookahead=11 rung=4 budget=640.0 cap=2 queue=2 initial=2
+plan name=1080p10-30 bytes=6220800 mib=5.933 lookahead=7 rung=0 budget=128.0 cap=7 queue=7 initial=3
+plan name=4k10-partial-rung bytes=24883200 mib=23.730 lookahead=11 rung=1 budget=200.0 cap=5 queue=5 initial=3
+plan name=4k10-budget-below-one-frame bytes=24883200 mib=23.730 lookahead=7 rung=0 budget=16.0 cap=5 queue=1 initial=1
+dynamic name=climb-two-rungs steps=0.0:0:1:128.0:hold,2.1:1:2:256.0:pool,4.2:1:2:256.0:hold,6.3:2:3:384.0:pool,8.4:2:3:384.0:hold,10.5:2:3:384.0:hold,12.6:2:3:384.0:hold,14.7:2:3:384.0:hold,16.8:2:3:384.0:hold changes=2 final=2 hold
+dynamic name=preclimb steps=0.0:0:1:128.0:hold,2.1:1:2:256.0:pool changes=1 final=1 pool
+dynamic name=present-limited steps=0.0:0:1:128.0:hold,2.1:0:1:128.0:present changes=0 final=0 present
+dynamic name=decode-limited steps=0.0:0:1:128.0:hold,2.1:0:1:128.0:decode changes=0 final=0 decode
+dynamic name=preclimb-cap steps=0.0:2:3:384.0:hold,2.1:2:3:384.0:climb changes=0 final=2 climb
+dynamic name=healthy-keeps-opening-rung steps=0.0:3:5:512.0:hold,2.1:3:5:512.0:hold,4.2:3:5:512.0:hold,6.3:3:5:512.0:hold,8.4:3:5:512.0:hold changes=0 final=3 hold
+dynamic name=stalled steps=0.0:0:1:128.0:hold,2.1:0:1:128.0:stalled changes=0 final=0 stalled
+dynamic name=skip-rungs-without-extra-frame steps=0.0:0:1:128.0:hold,2.1:2:2:384.0:pool changes=1 final=2 pool
+dynamic name=no-growth-at-frame-cap steps=0.0:0:5:128.0:hold,2.1:0:5:128.0:climb,4.2:0:5:128.0:climb changes=0 final=0 climb
+dynamic name=bounded-growth-and-hold steps=0.0:0:4:100.0:hold,2.1:0:4:100.0:climb,4.2:0:5:120.0:pool,6.3:0:5:120.0:hold,8.4:0:5:120.0:hold,10.5:0:5:120.0:hold,12.6:0:5:120.0:hold,14.7:0:5:120.0:hold,16.8:0:5:120.0:hold,18.9:0:5:120.0:climb,21.0:0:5:120.0:climb changes=1 final=0 climb
+dynamic name=growth-stays-within-system-budget steps=0.0:0:4:100.0:hold,2.1:0:4:100.0:climb,4.2:0:4:100.0:climb changes=0 final=0 climb
+dynamic name=growth-disabled steps=0.0:0:4:100.0:hold,2.1:0:4:100.0:climb,4.2:0:4:100.0:climb changes=0 final=0 climb
+dynamic name=preclimb-cannot-skip-past-cap steps=0.0:0:1:128.0:hold,2.1:0:1:128.0:climb,4.2:3:2:512.0:pool changes=1 final=3 pool

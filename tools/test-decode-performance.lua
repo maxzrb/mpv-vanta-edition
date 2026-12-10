@@ -1,5 +1,6 @@
 -- 验证资源不足、手动参数、硬解隔离和解码切换的所有权，不依赖视频文件。
 local props, hooks, events, messages, writes, commands, observers = {}, {}, {}, {}, {}, {}, {}
+local periodic, now = {}, 0
 local total, available = 32 * 1024^3, 20 * 1024^3
 local function Copy(t)
     if type(t) ~= 'table' then return t end
@@ -11,7 +12,16 @@ local mp = {}
 function mp.get_property_native(k, default) local v = props[k]; if v == nil then return default end; return Copy(v) end
 function mp.get_property(k, default) local v = props[k]; if v == nil then return default end; return tostring(v) end
 function mp.get_property_number(k, default) return tonumber(props[k]) or default end
-function mp.get_property_bool(k, default) if props[k] == nil then return default end; return props[k] end
+function mp.get_property_bool(k, default)
+    local v = props[k]
+    if v == nil then return default end
+    if type(v) == 'string' then
+        if v == 'yes' or v == 'true' then return true end
+        if v == 'no' or v == 'false' or v == '' then return false end
+        return (tonumber(v) or 0) ~= 0
+    end
+    return not not v
+end
 function mp.set_property_native(k, v)
     writes[k] = Copy(v)
     if k:match('^file%-local%-options/') then props[k:sub(20)] = Copy(v) end
@@ -36,16 +46,30 @@ end
 function mp.register_script_message(name, callback) messages[name] = callback end
 function mp.add_key_binding(_, _, callback) events.toggle = callback end
 function mp.command_native(command) commands[#commands + 1] = Copy(command) end
+function mp.command(command)
+    commands[#commands + 1] = command
+    local threads = command:match('vd%-lavc%-threads%s+(%d+)')
+    if threads then props['vd-lavc-threads'] = tonumber(threads) end
+    local delay = command:match('vd%-lavc%-o%s+max_frame_delay=(%d+)')
+    if delay then props['vd-lavc-o'] = props['vd-lavc-o'] or {}; props['vd-lavc-o'].max_frame_delay = delay end
+    return true
+end
 function mp.add_timeout(_, callback) events.timeout = callback end
 function mp.find_config_file(name)
     if name == 'script-modules/overload-policy.lua' then return 'portable_config/' .. name end
+    if name == 'script-modules/decode-pool-policy.lua' then return 'portable_config/' .. name end
+    if name == 'script-modules/decode-thread-policy.lua' then return 'portable_config/' .. name end
     return 'tools/test-preference-store-stub.lua'
 end
-function mp.get_time() return 0 end
-function mp.add_periodic_timer() return {kill = function() end} end
+function mp.get_time() return now end
+function mp.add_periodic_timer(_, callback)
+    periodic[#periodic + 1] = callback
+    return {kill = function() end}
+end
 function mp.osd_message() end
 package.loaded.mp = mp
-package.loaded['mp.msg'] = {info = function() end, warn = function() end, error = function(e) error(e) end}
+package.loaded['mp.msg'] = {info = function() end, verbose = function() end,
+    warn = function() end, error = function(e) error(e) end}
 package.loaded['mp.options'] = {read_options = function() end}
 package.loaded['mp.utils'] = {file_info = function(path) return path == 'local.mkv' and {} or nil end}
 package.loaded.ffi = {os = 'Windows', cdef = function() end, sizeof = function() return 64 end,
@@ -60,30 +84,92 @@ local function RunHook(name)
     for _, item in ipairs(list) do item.callback() end
 end
 
-local function Start(codec, policy, threads, avopts)
+local function Start(codec, policy, threads, avopts, decoder)
+    if events['start-file'] then events['start-file']() end
     props = {['current-tracks/video'] = {codec = codec, ['demux-w'] = 3840, ['demux-h'] = 2160},
         ['vd-lavc-threads'] = threads or 0, ['vd-lavc-o'] = avopts or {}, hwdec = policy,
+        ['property-list'] = {'video-decoded-frame-count', 'video-presented-frame-count'},
         path = 'local.mkv', ['time-pos'] = 12.5, pause = true, seekable = true,
+        ['video-decoded-frame-count'] = 0, ['video-presented-frame-count'] = 0,
         vid = 1, aid = 2, sid = 3, ['secondary-sid'] = 'no'}
+    if decoder then props.vd = decoder end
     writes, commands = {}, {}
     RunHook('on_loaded')
 end
 Start('hevc', 'no')
-assert(not writes['file-local-options/vd-lavc-o'] and not writes['file-local-options/vd-lavc-threads'])
+assert(props['vd-lavc-threads'] == 4 and writes['file-local-options/vd-lavc-threads'] == 4)
+assert(props['vd-queue-enable'] == 'yes' and tonumber(props['vd-queue-max-samples']) == 3)
+
+-- 没有核心诊断属性时保留自动线程，不能把旧核心误固定成 4 线程。
+props['video-decoded-frame-count'] = nil
+props['video-presented-frame-count'] = nil
+props['property-list'] = {}
+props['vd-lavc-threads'] = 0
+RunHook('on_loaded')
+assert(props['vd-lavc-threads'] == 0)
+
+-- 动态线程梯子必须按实际供帧缺口一次升到 16 核预算上限 12，避免逐档多次重建。
+local old_getenv = os.getenv
+os.getenv = function(name)
+    if name == 'NUMBER_OF_PROCESSORS' then return '16' end
+    return old_getenv(name)
+end
+Start('hevc', 'no')
+props.pause = false
+now = 1.1
+props['vd-lavc-threads'] = 0
+RunHook('on_loaded')
+props['container-fps'] = 60
+props['video-decoded-frame-count'] = 60
+props['video-presented-frame-count'] = 0
+now = 3.2
+periodic[#periodic]()
+assert(props['vd-lavc-threads'] == 12)
+events['playback-restart']()
+now = 4.3
+periodic[#periodic]()
+assert(props['vd-lavc-threads'] == 12)
+props['video-decoded-frame-count'] = 120
+now = 6.4
+periodic[#periodic]()
+assert(props['vd-lavc-threads'] == 12)
+os.getenv = old_getenv
+
+-- 通用准入池按帧字节开档；达到五帧上限后，压力不会触发只涨内存的空升档。
+Start('hevc', 'no')
+props.pause = false
+props['video-params'] = {w = 3840, h = 2160, pixelformat = 'yuv420p10le'}
+props['container-fps'] = 30
+props['current-tracks/video']['decoder-desc'] = 'HEVC 主配置'
+events.observe()
+assert(tonumber(props['vd-queue-max-samples']) == 5)
+assert(tonumber(props['vd-queue-max-bytes']) == 256 * 1024 * 1024)
+props['video-queue-pump-ticks'] = 100
+props['video-queue-bound-ticks'] = 90
+props['video-queue-starved-ticks'] = 0
+props['frame-drop-count'] = 5
+props['video-decoded-frame-count'] = 80
+props['video-presented-frame-count'] = 40
+now = 8.5
+periodic[#periodic]()
+assert(tonumber(props['vd-queue-max-bytes']) == 256 * 1024 * 1024)
+
+Start('vp9', 'no', 0, nil, 'libvpx-vp9')
+assert(props['vd-lavc-threads'] == 4)
 Start('av1', 'no', 8)
 assert(props['vd-lavc-threads'] == 8 and props['vd-lavc-o'].max_frame_delay == nil)
 Start('av1', 'no', 0, {max_frame_delay = '12'})
-assert(props['vd-lavc-threads'] == 0 and props['vd-lavc-o'].max_frame_delay == '12')
+assert(props['vd-lavc-threads'] == 4 and props['vd-lavc-o'].max_frame_delay == '12')
 available = 512 * 1024^2
 Start('av1', 'no')
-assert(props['vd-lavc-threads'] == 0 and props['vd-lavc-o'].max_frame_delay == nil)
+assert(props['vd-lavc-threads'] == 4 and props['vd-lavc-o'].max_frame_delay == nil)
 available = 20 * 1024^3
 Start('av1', 'd3d11va')
 assert(props['vd-lavc-threads'] == 0 and props['vd-lavc-o'].max_frame_delay == nil)
 Start('av1', 'no', 8)
 props['vd-lavc-threads'], props.vd = 0, 'libaom-av1'
 RunHook('on_loaded')
-assert(props['vd-lavc-threads'] == 0 and props['vd-lavc-o'].max_frame_delay == nil)
+assert(props['vd-lavc-threads'] == 4 and props['vd-lavc-o'].max_frame_delay == nil)
 Start('av1', 'auto-safe')
 props['current-tracks/video']['decoder-desc'] = 'Alliance for Open Media AV1'
 props['hwdec-current'] = 'd3d11va'
@@ -91,7 +177,7 @@ props['video-params'] = {w = 3840, h = 2160, pixelformat = 'd3d11'}
 events.observe()
 assert(props['vd-lavc-o'].max_frame_delay == nil and #commands == 0)
 Start('av1', 'no', 0, {skip_loop_filter = 'default'})
-assert(tonumber(props['vd-lavc-o'].max_frame_delay) > 4)
+assert(props['vd-lavc-threads'] == 4 and props['vd-lavc-o'].max_frame_delay == nil)
 assert(props['vd-lavc-o'].skip_loop_filter == 'default')
 props['vd-lavc-o'].other_user_option = 'a,b=c'
 props['file-local-options'] = {'target-trc', 'vf'}
@@ -125,6 +211,7 @@ RunHook('on_load')
 assert(props.hwdec == 'no' and props.start == '12.5' and props.pause == true)
 assert(props['hr-seek'] == 'yes')
 RunHook('on_loaded')
+assert(props['vd-lavc-threads'] == 4)
 events['playback-restart']()
 assert(props['hr-seek'] == 'no')
 
