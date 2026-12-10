@@ -1,5 +1,144 @@
 # STATUS.md — MPV 便携配置项目
 
+## v1.7.0 发布检查（2026-12-11，Asia/Shanghai）
+
+发布流程逐项检查，构建与发布进度在此更新。
+
+- [x] 1. 工作区与 Git：`git fetch origin` 后 `master` 与 `origin/master` 同步（领先 0）。改动已按功能整理为提交：3FP 解码策略、AVS／场景与核心运行时、01 Base WebUI 与首次启动、HQ 色彩与 OSD 展示、本发布记录。
+- [x] 2. 3.2 大改动 Gate：核心替换与 Lua 链接方式变更，用户 2026-12-11 明确确认豁免，由用户决定。
+- [x] 3. 文档与记录：`docs/codex/STATUS.md`、`version/工作进度.md`、`version/版本迭代记录.md`、`README.MD` 已按 v1.7.0 更新；包内 README 文本版本号一致。
+- [x] 4. 功能验证：本轮定向 FATE 全部通过（场景六帧、ANGLE 缺库、LuaSocket 16,384 次、准入池 21 行、3FP 实播准入池）；Lua 语法与 `git diff --check` 通过。未重跑全套 FATE。
+- [ ] 5. 构建：`build-all-packages.ps1 -Version 1.7.0 -IncludePrivate` 待执行。
+- [ ] 6. 构建后验证：`7z t`、SHA-256、门禁检查、`.vanta-version` 字节校验、私包合并与安装器核对。
+- [ ] 7. 提交、标签与推送：功能提交、构建记录提交、`v1.7.0` 标签、`git push origin master --tags`。
+- [ ] 8. GitHub Release 与 ModelScope：上传公开资产，核验远端大小与 SHA-256；私包不上传。
+- [ ] 9. 发布后收尾：更新 STATUS 与版本记录，确认工作树干净，然后按用户要求关机。
+
+
+## 软解准入池升档后保持预算（2026-12-11 00:31，Asia/Shanghai）
+
+- 移除动态准入池在连续健康窗口后的常规降档和额外一帧预算回收。当前软解播放段只自动加深，供帧恢复、暂停和片内定位保持已升高的预算。换片按新片参数重新计算。
+- 软解常规内存上限、严重缺帧时最多有界增一帧、预爬升判定及用户队列设置仍由既有策略约束。
+- `test-decode-pool-fate.py` 的 21 行输出逐字匹配参考。根 `mpv.exe` 在独立桌面通过 `test-3fp-live-fate.py --pool-only`。128 MiB 从头到尾保持 5 帧；100 MiB 压力下由 4 帧增至 5 帧（118.7 MiB），健康时和片内定位后保持 5 帧，换片重新从 4 帧起步。
+
+## 根核心已替换并复测（2026-12-11 00:21，Asia/Shanghai）
+
+- 根目录 `mpv.exe` 和 `mpv.com` 已替换为最终候选，SHA-256 分别为 `015EBF288B715C44CC066255A5B33F866CA9F6C62DE12E1F4C7D0BAAD3B8D8C5`、`CC5FB355C7EA54458B27866FCDCE8C37E7D1AC1839275ED3138458315A6EE2F8`。上版两文件备份在 `backup/core-targeted-runtime-20261211-001815/`，两端哈希见其中的 `promotion.json`。
+- 替换后的根 `mpv.exe` 从独立桌面通过四行定向 FATE，包括场景六帧逐字匹配既有 framemd5、缺 EGL 的显式 ANGLE 正常失败与 WGL 自动回退、16,384 次 UDP/MIME/GC。D3D11 场景首帧约 0.36 秒，从隔离测试目录提供配套 DLL 后同一个根核心的显式 ANGLE 首帧约 0.16 秒。
+- 根核心播放用户 4K AV1 12-bit 原片至 92.09 秒，呈现 2,093 帧，156 次 WebUI 请求成功，`nonref` 追赶运行且重同步计数为 0，退出码 0。其后从包外调用根 `umpv.exe`，两次加载均使用根 `mpv.exe`、同一 PID 35716，实际程序哈希与候选一致。
+- 核心达到发布候选的定向验收要求。正式发布仍需依据 [发布流程](../../发布流程.md) 第 3.2 节处理核心替换和 Lua 链接方式变更，并完成版本号确认、提交整理及公开包与本地私包的产物验收。
+
+## 场景首帧、ANGLE 缺库与 LuaSocket 崩溃修复候选（2026-12-11 00:12，Asia/Shanghai）
+
+- 独立候选位于 `C:\Users\maxzr\.codex\worktrees\mpv-avs-scene-20261210\candidate-targeted-final`。`mpv.exe` SHA-256 为 `015EBF288B715C44CC066255A5B33F866CA9F6C62DE12E1F4C7D0BAAD3B8D8C5`，`mpv.com` SHA-256 为 `CC5FB355C7EA54458B27866FCDCE8C37E7D1AC1839275ED3138458315A6EE2F8`。根目录仍为本轮基线 `1D37241E…019A1E0F`。
+- 修复场景解析中的同名 JSON 符号绑定、ANGLE 加载失败后误用 EGL 清理入口，以及 LuaJIT 静态与动态运行时共享状态。源码补丁和本地链接配置见 [Windows 核心运行时补丁](../../tools/patches/mpv/core-runtime.md)。
+- 仅运行原生 `fate-libplacebo-scene` 及 mpv 定向回归。原生 FATE 和候选的六帧 RGBA framemd5 均精确匹配参考。缺 EGL 的显式 ANGLE 正常报初始化失败，OpenGL 自动切 WGL，并通过 16,384 次回环 UDP／MIME／GC；同一固定输入在根核心复现场景超时和访问冲突。
+- 最终候选在独立 Windows 桌面实测 D3D11 场景约 0.37 秒首帧，有配对 EGL/GLES DLL 的显式 ANGLE 正常呈现。用户 4K AV1 12-bit 原片从头播至 92.09 秒，实际呈现 2,088 帧，157 次 WebUI 状态请求成功，`nonref` 已启用且重同步计数为 0，进程正常退出。
+
+## 核心最终核验（2026-12-10 23:40，Asia/Shanghai）
+
+- 根核心及回滚哈希、FFmpeg／mpv 构建清单、当前 01 Base 干净暂存启动播放、默认 WebUI、首次启动目录、umpv、AVS2／AVS3、FFmpeg 原生场景 FATE 均通过。与冻结的 shinchiro 20261204 构建对照，归一化 FFmpeg 组件集合已经补齐三项差异。
+- 双后端过载 16 行分两次运行匹配参考。Vulkan 最后一项连续执行超时，单项在当前和回滚均通过。3FP 动态池实播参考通过。线程梯子新增计数回退重建采样窗口，固定 FATE 20 行通过。
+- 默认配置 4K AV1 12-bit 样片 45 秒重测完成，末 20 秒当前 23.93 fps、回滚 23.96 fps，重同步均为零。强制 HQ 1× 参考帧阶段约 19.33 fps。首次默认配置曾在约 26 秒因 `lua51.dll+0x80ad` 的 `0xC0000005` 退出，故障日志留档。AV1 level 初始档未交付。
+- 两版通过 83 行位深矩阵，也通过新增的 32-bit 浮点 RGB 与 HEVC Main10 P010 硬解交接。16 个色块中心软硬解 GPU 读回差值为零。此次复核 HQ／3FP 既有日志实际有 75 项，早期摘要的 58 项为计数错误。CB1 六张固定截图、OSD 字库和统计版式本轮通过。
+- mpv 的 `libplacebo_scene` 注册有效，双轨 `lavfi-complex` 在首帧前超时。当前与回滚核心的 ANGLE 路径均缺 `LIBEGL.DLL`，WGL 与 DXInterop 出帧正常。详细验收与证据路径见 [核心最终核验](../modernization/核心最终核验-20261210.md)。
+
+## 色彩位深与呈现一致性验收（2026-12-10 23:16，Asia/Shanghai）
+
+- 新增 `color-depth-matrix` FATE，固定输入覆盖 planar YUV 4:2:0／4:2:2／4:4:4 的 8／9／10／12／14／16-bit、常用 full／limited、Rec.709／BT.2020／Display P3／DCI-P3／PQ／HLG，另覆盖 P010、P012、P016、P210、P212、P216、P410、P412、P416 和 GBRP 8／9／10／12／14／16-bit。83 行参考 SHA-256 为 `369E5F3C74ED046AFC439A9582F555C9691CF4C6C3A7141982A2DC207E3908C7`。
+- D3D11 FP16、BGRA8、RGB10A2 与 Vulkan FP16、RGB10A2 的呈现检查全部通过。当前核心和回滚核心在同一独立桌面回归中的实际输出均与固定参考逐字节一致，当前为 `1D37241E…019A1E0F`，回滚为 `67F5D852…99B1DFE0B`。
+- `render-precision.lua` 现优先读取 `component-depth`，兼容逐分量数组，并正确识别 P210／P212／P216／P410、NV20、packed 10／12／16-bit、Gray 和 GBR 浮点格式。Lua 精度单测通过。
+- 既有 HQ SDR 16 项、HQ/3FP 高位深／ACM／HDR 58 项、HLG 近黑 6 项均在独立桌面重跑通过。所有 GUI 测试没有切换或干扰主桌面前景窗口。
+- 本轮只改诊断识别与测试材料，不改视频处理阈值、生产色彩管线或核心。未提交、打包或发布。详细报告为 `docs/modernization/色彩位深与呈现一致性-20261210.md`。
+
+## 参考帧同步补救改为单次（2026-12-10 21:32，Asia/Shanghai）
+
+- 参考帧模式和硬解仅同步模式增加独立 2 秒解码供帧窗口。只有声画落后至少 750 ms、持续 2 秒、且实际解码供帧达到需求 90% 时才允许一次 exact resync。
+- 同一供帧窗口仍不足时不再重新定位，因为 exact seek 不能提高解码吞吐。单次同步补救后继续卡顿会停止本文件后续自动重复同步，状态原因明确标记为“解码供帧仍不足，已停止重复重新同步”。
+- 修复前策略允许 10／20／40／60 秒反复同步，容易在当前卡顿样本上重复出现“保持参考帧模式并重新同步”。现在最多一次，用户手动跳转、线程升档和准入池不受影响。
+- 过载策略 FATE 新增并逐字通过三项：持续落后只同步一次、供帧不足不触发同步、硬解供帧有余量时允许一次。真实 mpv `continuing_catchup` 单测通过，结果 `single_resync=1`、模式内 resync 解码器重开为 0。
+- 未重跑完整硬件矩阵。根核心哈希不变，本轮未提交、打包或发布。
+
+## 3FP 线程供帧与 4K AV1 追赶修复（2026-12-10 21:26，Asia/Shanghai）
+
+- 撤销会直接开 32 线程／32 帧延迟的冷启动方案。线程梯子保持 3FP 的 4 线程起步、`4/8/16/24/32` 档位和 16 逻辑核减 4 后的 12 线程上限，当前机器实际最高 12。
+- 健康判定改为用同一实际窗口的解码供帧率对比片源需求；VO 呈现低但解码足够时不再误升档，解码不足而呈现更低时也不会被积压掩盖。梯子按实测缺口一次跳到所需档位，避免逐档重复重建。
+- 追赶状态不再阻断线程梯子。AV1 线程升档会在同一视频链事务中协调 `max_frame_delay`，并按最坏帧字节和内存预算限制；自动硬解回退后只把当前文件固定为软解，避免再次探测硬解时把 AV1 私有选项传给不支持的后端。
+- 当前根核心长测该样本：12 线程／12 帧延迟，`nonref` 稳定段呈现约 `23.977 fps`，最大绝对声画差 `0.000164s`，`catchup-resyncs=0`、OBU 错误 0、无效 AVOption 0，VO drain 仅存在于进入追赶前。线程梯子只升不降，本文件内保持，换片或用户改解码方式时重置。
+- 针对性 FATE 与单测通过：线程梯子、准入池预算、过载判定、解码脚本单测及“追赶期间仍可升档且模式内重定位不重开解码器”真实 mpv 用例。按用户要求未重跑无关完整硬件矩阵。根核心哈希未变，本轮未提交、打包或发布。
+
+## 当前根核心已补齐 AVS／场景组件（2026-12-10 20:10，Asia/Shanghai）
+
+- 已备份替换前的 `mpv.exe`／`mpv.com` 到 `backup/core-avs-scene-20261210-194841/`，备份哈希 `67F5D852…99B1DFE0B`／`037F530E…F9F69236` 已逐项核对。根目录现为候选核心，`mpv.exe` 为 `1D37241EDAD2F1CFFAA011ED9367AA68567312D3E878BC39506858D6019A1E0F`，`mpv.com` 为 `469FE26822116CA195DBD3851A53B68FD78B61E19A1FB29ABB9798BD260D40DB`。
+- FFmpeg 继续基于 `e9abcb89` 和 AV1 nonref 补丁，新增 `libdavs2`、`libuavs3d`、`libplacebo_scene`。davs2 使用 shinchiro 同源 `f5043505` 的 10-bit 标量静态构建，uavs3d 使用 `0e20d2c2` 的 1.2.0 十位构建并实际包含 SSE4.2／AVX2 对象，libplacebo 继续使用已验证的 7.391.0。
+- 原始 FFmpeg FATE 的 AVS2 BQSquare、AVS3 PartyScene、AVS3 MarketPlace 和 `libplacebo_scene` 四项目标全部通过。新增固定输入、参考摘要和 `MAKEFILES` 扩展位于 `tools/fate/`。两份 AVS3 已由候选核心自动探测并以 `libuavs3d` 解码，8 位输出 `yuv420p`，10 位输出 `yuv420p10`。
+- 进程内枚举候选与根核心后，解码器 548→550，仅新增 `libdavs2`、`libuavs3d`，滤镜 548→549，仅新增 `libplacebo_scene`。编码器 224、硬件配置 151、硬件设备 8、解封装 377、封装 188、输入／输出协议 41／32、输入／输出设备 5／0 均无变化。61 项 mpv 特性和 54 项 PE 直接／延迟导入集合完全相同。
+- 候选核心在独立 Win32 桌面通过 3FP 1×／2× 无错误追赶、100／128 MiB 动态池、D3D11／Vulkan 过载、AV1 nonref `192/189`、HQ 静态 HDR、HQ 动态 HDR／色彩精度、HLG 黑边、CB1 Profile 7 六条路由、OSD 共享字体和统计面板固定字号。六张 CB1 截图及 OSD 截图哈希与此前核心一致。
+- 新增 mpv 裸 AVS3 探测补丁和 uavs3d 横幅输出补丁，均通过正向／反向应用检查。AVS2 加速路径在当前 GCC 16／Windows 上产生与上游标量参考不同的像素，官方 CLI 还会在固定样本触发非法指令，因此候选保留标量解码。后续优化应先修复该路径再证明输出一致。
+- 替换后再次用根目录 `mpv.exe`／`mpv.com` 运行 AVS、3FP、D3D11／Vulkan 过载、HQ 静态／动态 HDR、HLG、CB1、OSD、统计 OSD 和 umpv。全部通过，umpv 两次打开文件复用同一暂存核心和同一 PID。根核心 `--vf=lavfi=help` 实际列出 `libplacebo_scene`。
+- 本轮已完成本地根核心替换，未提交、打包或发布。详细报告为 `docs/modernization/AVS解码与场景滤镜候选核心-20261210.md`，证据位于 `tmp/modernization/avs-scene-fate/`。
+
+## 首次启动 files 目录复测（2026-12-10 18:50，Asia/Shanghai）
+
+- simplehistory、simplebookmark 和 smartcopypaste_II 共用可重复执行的目录创建函数。Windows LuaJIT 使用原生 CreateDirectoryW，确认同名项为目录才复用，缺父目录时递归补齐。
+- 从缺少 `portable_config/files` 的 01 Base 暂存目录运行当前核心，再用不同固定样本重启。两次都正常写入历史、书签和路径复制日志，保留首次记录，目录已存在错误均为 0。原 01 Base／WebUI FATE 也通过。
+
+## 01 Base 与默认 WebUI 独立验证（2026-12-10 18:42，Asia/Shanghai）
+
+- 01 Base 现在必收 `zlib1.dll`、`vulkan-1.dll`、`lua51.dll`，核对 LuaSocket／MIME 配套文件。WebUI 以 mpv.exe 所在目录定位便携模块，从包外启动也能加载。
+- 干净暂存目录使用当前核心、Windows 系统 PATH、独立应用数据且无 Lua 路径覆盖。实际进程加载包内九个目标 DLL，D3D11 播放样本，默认 8060 返回页面、资源和状态，HTTP 播放与暂停均通过。
+
+## 3FP 供帧与准入池复测（2026-12-10 18:30，Asia/Shanghai）
+
+- 过载现在以同一实际时间窗的解码帧增量和 VO 掉帧增量判断供帧，需求按片源帧率乘倍速。120 fps H.264 固定样本在 D3D11 60 Hz 的 2× 实播中约 241 解码帧／秒，842 次 VO 掉帧，参考帧模式切换为 0。D3D11／Vulkan 原有过载 FATE 与 AV1 nonref 参考通过。
+- 准入池的开档和普通升档受配置预算及开片时系统内存上限约束，跳过实际不增加帧数的档位。持续两窗严重缺帧才允许临时多一帧，超额同时受配置、25% 比例、单帧字节和系统上限约束，三窗健康后归还。当前核心实测 128 MiB 保持 5 帧；100 MiB 从 4 帧增至 5 帧、字节限额 124,416,000，再恢复至 4 帧、104,857,600 字节。
+- 新增固定输入和参考输出的当前核心复测。活动 EXE 哈希仍为验收时的 67F5D852…B1DFE0B。下文 18:10 记录保留修复前的复现结果。
+
+## 最近一次核心验收（2026-12-10 18:10，Asia/Shanghai）
+
+- 活动核心与 12 月 10 日构建目录逐字节一致。对 12 月 9 日回滚核心的 FFmpeg 运行时枚举和 mpv 特性集无删项，目标七项均补齐。对 SHA-256 已验证的 shinchiro 20261204 x86_64，另有 AVS2／AVS3 解码器和 `libplacebo_scene` 三项差异。回滚副本独立启动、播放正常，umpv 两次打开文件共用同一路径和 PID。
+- 01 Base 文件清单在隔离目录中可复现 `0xc0000135`。本机补入 `zlib1.dll` 即恢复，`vulkan-1.dll` 由系统目录提供。默认 Lua 搜索路径使 WebUI 找不到随包 LuaSocket。临时补齐测试进程的 Lua 路径后，过载及统计 FATE 通过。
+- 两项行为验收未通过。120 fps 样本在 2× 下把纯 VO 掉帧误判为软解过载。准入池固定窗口可把配置的 128 MiB 改成 384 MiB，帧上限仍为 5。其余证据和 SIMD 对照见文末本次记录。
+
+## 2026-12-10 17:25 核心补齐 shinchiro 缺失组件
+
+- 已将根目录 `mpv.exe` / `mpv.com` 替换为补齐缺失组件后的完整核心；旧核心备份在 `backup/core-complete-20261210/`（`mpv-old.exe` / `mpv-old.com`）。旧核心 SHA-256 仍为 `B759D7CE02C6550055D72001B1FB9A878675BFCD3387CE6D87004AEF60BA6ACB`（177,505,904 字节），新核心 SHA-256 为 `67F5D85257CDBD4F24CB0EDD9310B670D210C40DAF3D4F2BA91E49799B1DFE0B`（191,137,746 字节），`mpv.com` 为 `037F530E996B92674229FB0E8D590D6F39DFD36762069546044C2622F9F69236`（28,096 字节）。
+- 新核心仍为 `mpv v0.42.0-dev-g1eab28e7b-vanta-cb1`、libplacebo `7.391.0`、FFmpeg `9.1.git-e9abcb89-vanta-av1-nonref`；继续包含 HQ 3FP 静态 HDR、CB1、OSD 字体共享和 3FP 解码诊断补丁。
+- 相对 12-09 核心新增启用 `libaribcaption`、`libzvbi`、`libbs2b`、`libopenmpt`、`libsvtav1`、AviSynth 和 FFmpeg OpenAL；`cuda-llvm` 在 12-09 构建中已实际为 `CONFIG_CUDA_LLVM=1`，本轮显式固定并保留。
+- 依赖真实性审计：AMF 头为真实 `1.5.3.0`，`AMF/core/Version.h` 的 SHA-256 与 GPUOpen 官方 `v1.5.3` 原始文件逐字节一致；CUDA 为 `12.9.79`（`CUDART_VERSION 12090`），shaderc `2026.3.1`，SPIRV-Cross `0.66.0`，libplacebo `PL_API_VER 391`。新增库版本分别为 libaribcaption `1.1.2`、libzvbi `0.2.44`、libbs2b `3.1.0`、libopenmpt `0.8.7`、SVT-AV1 `4.2.0`、AviSynth+ `3.7.3`（官方提交 `21fdc997`）、OpenAL `1.25.2`；未修改或伪造任何版本宏。
+- 构建：`libaribcaption` 以 CMake/Ninja 静态构建，启用 DirectWrite、Fontconfig 和系统 FreeType；AviSynth 仅安装官方提交的 `HEADERS_ONLY` 头文件；OpenAL 使用独立 pkg-config 覆盖层补齐 `ole32/propsys/uuid/winmm/imm32/version/avrt` 静态依赖；FFmpeg 完整前缀为 `ffmpeg-9.1-cb1-complete-prefix`（脚本 `ffmpeg-cb1-static/configure-complete.sh`），mpv 在独立 `build-complete` 目录重链（脚本 `mpv-cb1-build/configure-complete.sh` 与 `native-complete.ini`）。
+- 验证：静态 API 探针确认 `libaribcaption`、`libzvbi_teletextdec`、`libsvtav1`、`avisynth`、`libopenmpt`、`bs2b`、`openal` 全部可枚举；独立 Win32 桌面完成 H.264 1080p 与 8K AV1 的 `d3d11va-copy` 硬件解码、320×180 AV1 的 D3D11 与 Vulkan 真实呈现、OpenAL 音频输出、`bs2b` 立体声滤波和 `libopenmpt` 模块解码，均正常退出。
+- 根目录新核心复核：`--version`、8K AV1 硬件解码、D3D11 呈现、Vulkan 呈现以及完整 `portable_config` 加载全部通过；非系统导入 DLL 仍只有 `libgcc_s_seh-1.dll`、`libhwy.dll`、`vulkan-1.dll`、`zlib1.dll`，运行继续使用根目录已有 `libstdc++-6.dll`、`libwinpthread-1.dll`。核心体积相对旧版增加约 13.6 MB（13.0 MiB）。
+- `umpv.exe` 是 umpv-go 单实例启动器（Go 1.23.12，当前 1.5.1），不内嵌 FFmpeg 或 mpv 核心；它启动同目录 `mpv.exe`，因此替换根目录核心后自动使用新核心，无需另建“umpv 核心”。若用户另有一份独立命名的核心文件，需要提供路径再单独处理。
+- 本轮未提交、推送、打包或发布；构建脚本、前缀和日志保留在仓库外工作树，新增公开特性仍待正式发布流程验收。
+
+## 2026-12-09 核心替换为 CB1 正式重建版
+
+- 已将根目录 `mpv.exe` / `mpv.com` 替换为基于 `1eab28e7b` 的 CB1 正式重建版；旧核心备份在 `backup/core-cb1-rebuild-20261209/`（`mpv-old.exe` / `mpv-old.com`）。
+- 新核心版本 `mpv v0.42.0-dev-g1eab28e7b-vanta-cb1`，libplacebo `7.391.0`，FFmpeg `9.1.git-e9abcb89-vanta-av1-nonref`；已应用 HQ 3FP 静态 HDR、CB1、OSD 字体共享和 3FP 解码诊断补丁。
+- 新核心 SHA-256 为 `B759D7CE02C6550055D72001B1FB9A878675BFCD3387CE6D87004AEF60BA6ACB`（177,505,904 字节）。导入的非系统 DLL 仅 `libgcc_s_seh-1.dll`、`libhwy.dll`、`vulkan-1.dll`、`zlib1.dll`（运行还依赖已有 `libstdc++-6.dll`、`libwinpthread-1.dll`）。
+- 已确认 `cb1-hdr10`、`cb1-sdr`、`hq-3fp-color`、`video-decoded-frame-count`、`video-presented-frame-count` 存在；在独立 Win32 桌面通过 D3D11 VO、H.264 D3D11VA、4K AV1 D3D11VA 和 Vulkan `d3d11va-copy` 冒烟播放，未抢前台。
+- 当时对比 shinchiro 20261204 认为缺 `libaribcaption`、`libzvbi`、`libbs2b`、`libopenmpt`、`libsvtav1`、AviSynth、FFmpeg OpenAL、CUDA-LLVM；后续 2026-12-10 审计确认 `CUDA-LLVM` 已实际启用（`CONFIG_CUDA_LLVM=1`），其余 7 项已补齐。
+- 本轮未提交、推送、打包或发布；`mpv-cb1-test.exe` 仅作为备份副本留在 `backup/core-cb1-rebuild-20261209/`。
+
+## 当前快照（2026-12-09 18:20，Asia/Shanghai）
+
+- 已确认 mpv 过载追赶存在与 3FP 旧版同类的误判：旧规则只看 `frame-drop-count`（VO 掉帧），显示节律、字幕或渲染压力也会在解码有余量时触发 `nonref`。现要求掉帧路径同时满足 `estimated-vf-fps < 片源帧率×速度×90%`；持续声画落后路径保留 VSP 式触发。未新增关键帧第三档。
+- 变更文件：`overload-policy.lua`、`decode-performance.lua`、`decode-performance.conf`、过载 FATE 样本／参考／真实核心夹具、README、专项文档。策略 FATE 13 行、真实核心 D3D11／Vulkan FATE 全部通过；120 fps 强制 60 Hz 样本产生 383 次 VO 掉帧但未误切，4K 12-bit 4:4:4 软解样本实际进入并自动恢复。
+- 统计 OSD 已改为 CPU 第一行、显卡从第二行起固定占位；原生采样到达前即显示显卡名称和“采样中”。同一面板首次排版后锁定字号，采样只换文字不重算。`stats-layout` FATE 与完整配置实测采样前后均为 `332.444444／343.111111`，不再从 `320.000000` 跳高。
+- 真实 `mpv.exe` 已在 Win32 独立桌面完成当前配置复核：1499×866 窗口、默认 24 号字，首次排版／GPU 采样完成／稳定后三次 layout 均为 `288／scale=1`，采样前 GPU 行已显示 `AMD Radeon RX 6600: 采样中/采样中`，采样后只换文字。另加仅绘制层的顶部内缩，首行不再被窗口裁切，不参与 layout 测量。前台进程标题前后一致。
+- 最新候选核心 `mpv-3fp-test.exe` 已在独立桌面 `VantaStatsLive-live09-latest` 重跑：三次 layout 仍为 `244.766744／288／scale=1`，采样前 GPU 占位为真，截图确认 GPU 行不换行、字号不跳动；最新核心的 Vulkan、LittleCMS 2、libavdevice 均已启用，`AV1-SoftDecode-Vulkan` 配置组实际创建 `winvk` 上下文、AMD Radeon RX 6600 设备和 1920×1080 首帧，相关启动缺项错误消失。
+- 已按用户“严格移植 3FP、不得自设保守边界”的要求重做软解策略：线程梯子面向所有 CPU 软解，从 `4` 起按 `4/8/16/24/32`、2 秒窗口只升不降，上限 `min(max_threads,64,逻辑处理器数-4)`；准入池同样不限编码，预算 `128/256/384/512/768/2048 MiB`、帧上限 `4/4/6/8/12/24`、look-ahead `ceil(fps×150ms)+2`、单路 `8/5/3/2` 帧、期初 3 帧。删除旧版的 AV1-only、4K/8K-only、AV1 level 和保守像素格式估算。
+- 2026-12-10 21:26 已取代此处的“线程梯子只改线程”实现：AV1 线程与受内存预算限制的帧延迟改为同一视频链事务协调，其它编码仍只改线程。准入池判定继续使用核心新增的 pump/bound/starved、解码/呈现计数和上传累计时间；`bound≥0.95` 无掉帧可预爬升到第 2 档，连续 3 个健康窗口回退。
+- 新增 `tools/patches/mpv/3fp-decode-diagnostics.patch`，按 `1eab28e7b5 → hq-3fp-static-hdr → mpv-cb1 → 3fp-decode-diagnostics` 在干净源码上逐步应用通过。解码帧和呈现帧改为进程级单调计数，避免线程升档重建视频链后归零；呈现计数排除重复帧。
+- 补丁已于 23:08 从 `a → b` 重新生成（15,337 字节，SHA-256 `8AAD3ECC…A17CE57E`，无 BOM／CRLF），仓库外正反向应用和产物逐文件比对通过。2026-12-09 已用 FFmpeg 9.1 git 最新提交 `c287508b` 重建静态前缀（版本 `9.1-latest-9.1-git-c287508-vanta-av1-nonref`）、配对 libplacebo 7.391.0（D3D11＋Vulkan＋LittleCMS 2）和 mpv 候选核心；mpv 启用 `libavdevice`、`vulkan`、`lcms2`、`d3d11`、`luajit`、`zimg`。
+- 最新链接曾误选缺少 glslang／SPIRV-Tools 传递依赖的 `libshaderc_combined.a`；最终用 pkg-config 覆盖层只把 shaderc 指回 `libshaderc_shared.dll`，FFmpeg、libplacebo 等仍保持静态库。核心实际导入 `libshaderc_shared.dll`、`libspirv-cross-c-shared.dll`、`vulkan-1.dll`。
+- 最新候选核心作为 `mpv-3fp-test.exe` 放回本机，大小 56,385,369 字节，SHA-256 `BAC332D68786B11C24DFF953EE4B8A37860C91A87F33767595116DA36D181D17`；原 `mpv.exe` 未覆盖，SHA-256 仍为 `996D2C616CDCB42D19526301E7EE316921BEA46F090E37478A1CFCF4C6673455`。旧 f808 测试入口备份在 `backup/3fp-core/mpv-3fp-test-f808.exe`，SHA-256 `6D57FF37FCBAA77556607197723C558F14E8C9B88DC6EE2E9149B85CF0DD34D3`。
+- 新增线程梯子 FATE（8 核预算钳制、16／24 核上限、边界、单窗口升档、呈现停住、暂停重置）与准入池 FATE（4K/8K 各像素格式、开局档、预爬升及上限、呈现/解码受限、健康回退、停住），`test-thread-ladder-fate.py`、`test-decode-pool-fate.py`、`test-decode-performance.lua` 全部通过。
+- 最新核心动态升档已验证：8K 10-bit AV1 循环源在单核亲和、1× 播放和 `display-vdrop` 下产生确定的解码饥饿，实际 `vd-lavc-threads` 为 `4 → 8 → 12`，`thread-ladder-steps=2`；末次采样解码 669 帧、呈现 361 帧，80 个采样点无计数回退。mpv 用原生视频链重建和定位完成升档，没有重建整个播放器；单核限制只用于稳定制造饥饿，不是 8K 性能排名。
+- 修正启动阶段误报：脚本现在通过空闲态 `property-list` 判断核心是否声明 `video-decoded-frame-count` 与 `video-presented-frame-count`。旧核心明确为假，新核心明确为真；不再因为解码器尚未创建而误报“缺少 3FP 解码属性”。
+- 本轮仅本地修改，未提交、未推送、未打包、未发布；`master` 相对 `origin/master` 领先 2，工作树另有用户原有未跟踪文件。候选核心不启用 `libarchive`、`libcurl`、`javascript`、`vapoursynth`、`dvdnav`、`libbluray`、OpenGL、`rubberband`、`uchardet`，不能替代完整生产包的外设／网络能力。详细记录见专项文档和本文件末尾条目。
+
 ## 04 Config v1.6.11 重建覆盖（2026-12-05 15:00，Asia/Shanghai）
 
 - 用户指定重新构建并覆盖 `04-mpv-config-v1.6.11.7z`。已完整重读《发布流程.md》，不修改流程或打包脚本；本次仅同步 04 包内 README、规范行尾并清理公开边界禁止文件，不触发 3.2 节大改动 Gate。
@@ -5192,3 +5331,261 @@ mpv稳定段保持D3D11硬解、准确sRGB、1280×720，输出／解码新增�
 - 已完整阅读《发布流程.md》。只构建安装器候选，不创建 Release、不上传；安装器修复不触发大改动 Gate。工作树仍未提交，正式发布前需按流程分组提交。
 - 发布产物：`VantaInstaller/publish/win-x64/VantaInstaller-win-x64-v0.3.16.exe` 与 `release/VantaInstaller-win-x64-v0.3.16.exe`，69,714,739 字节，SHA-256 `C68DF7AC0866AC9D692EB6C962D01355EE0B12BFD8F8109B4A9F7FB4D80E5033`。未替换已发布的 v0.3.15。
 - 验证：单文件独立目录启动并正常退出，PE FileVersion `0.3.16.0`；完整 RescanRegression、全部 FATE、Release 构建和现代化检查通过。未上传 GitHub／ModelScope。
+
+## 2026-12-08 19:00 — 过载追赶误判修正
+
+- 用户提供 3FP 作者修复测试版 `C:\Users\maxzr\Downloads\FFF.Player.exe`；PE ProductVersion 为上游提交 `a8b51be2d34ded10a341fd474a2effed1fc2c949`。对照该提交与父提交，旧判定以“解码后未呈现比例”推断解码浪费，修复版区分确认解码瓶颈和呈现瓶颈，并要求解码供帧低于需求。
+- 本地根因确认：`overload-policy.lua` 的持续掉帧路径只使用 `frame-drop-count`，该属性为 VO 掉帧；在低声画差下达到 2 秒 3 帧／5% 即进入 `nonref`，无法区分显示节律、字幕、缩放或渲染压力。已新增 `estimated-vf-fps` 供帧门禁，阈值为片源帧率×速度的 90%，指标缺失时不凭掉帧进入；持续声画落后路径保持原触发。
+- 代码：`portable_config/script-modules/overload-policy.lua` 新增 `supply_deficit` 并接入完整解码判定；`decode-performance.lua` 透传输出帧率并新增 `catchup_supply_ratio`；`decode-performance.conf` 增加 0.9 默认值及注释。未改解码器切换事务、硬解隔离、恢复退避或用户偏好。
+- 固定回归：`tools/fate/samples/overload.json` 扩为 13 个策略用例，新增“呈现掉帧但解码有余量不进入”“输出帧率缺失时不凭掉帧进入”；`tools/fate/samples/overload-playback.lua` 回放 `estimated-vf-fps` 传感；`tools/test-overload-fate.py` 增加仅 VO 掉帧断言。`tools/test-overload-policy-fate.py`、`test-overload-fate.py` 双后端及 16 行参考全部通过，AV1 帧数仍为 `192/189`。
+- 实播：120 fps、640×360、H.264，`video-sync=display-resample` 与 60 Hz 覆盖，约 9 秒累计 383 次 VO 掉帧，`avsync` 约 0、`estimated-vf-fps` 保持 120；过载追赶保持 `default`。4K 12-bit 4:4:4 AV1 软解样本 30 秒内进入 `nonref`，降至 0.25 倍速后恢复 `default`；状态序列 `default,nonref,default`。证据在 `tmp/modernization/overload-catchup-20261208/`。
+- 文档：README、`tools/fate/README.md`、`docs/modernization/过载追赶与解码协调-20261114.md` 已同步新判定。`python -m py_compile`、Lua 语法、JSON、`git diff --check` 通过；未提交、未推送、未打包、未发布，未使用 computer-use 或 GitHub Actions。
+
+## 2026-12-08 19:24 — 统计 OSD 固定字号
+
+- 用户反馈统计 OSD 在 CPU／GPU 样本出现后多一行并重新计算字号，画面跳动。复现：完整配置、1280×720、`stats-font_size=30`，首次排版 `canvas_height=320.000000`，原生 GPU 数据到达后变为 `332.444444`；根因是原布局把 CPU 与 GPU 标题放在同一行，显卡条目只在采样成功后追加。
+- 修复：CPU 固定独占第一行；GPU 从第二行起固定占位，采样未完成时按已识别且未排除的显卡名称显示“采样中/采样中”；采样完成后只替换该行文字。`layout_lock` 保存本次面板首次测高的画布与字号，后续重绘不重算；切页、搜索、窗口／OSD 尺寸变化、自动字号开关及关闭面板时清除。
+- 固定样本：`tools/fate/samples/stats-layout.json`、`tools/fate/ref/stats-layout`，运行 `python -X utf8 tools/test-stats-layout-fate.py` 通过。采样前 GPU 行数为 0、完成后为 1，两次画布高度均为 `332.444444`。完整配置同片实测首次及采样完成后均为 `343.111111`（scale `0.839378`）；截图在 `tmp/modernization/stats-layout-fate/`，可见打开时 CPU 与 GPU 已分占两行。
+- 回归：`python -X utf8 tools/test-stats-lifecycle.py`、stats Lua 语法、FATE Python 编译均通过。README、`stats.conf`、`tools/fate/README.md` 与 `docs/modernization/统计OSD固定字号-20261208.md` 已同步。未提交、未推送、未打包、未发布。
+- 用户要求不要抢占当前前台桌面。最终两项 GUI 回归改在 Win32 独立桌面 `VantaStatsLayoutTest`／`VantaStatsLifecycleTest` 中运行，均退出码 0；当前前台进程标题在测试前后完全一致，未发生桌面切换。运行器与输出仅保存在忽略目录 `tmp/modernization/stats-layout-fate/`。
+
+## 2026-12-08 20:34 — 3FP 准入池、动态池与 level 初始档位
+
+> 本节描述的 AV1／4K／8K／level 收窄方案已被 22:40 的严格重制取代，不再代表当前实现。
+
+- 用户询问 3FP 的 8 帧缓冲池、动态池和 level 初始档位预测能否用于 mpv。核对公开提交 `a8b51be2d34ded10a341fd474a2effed1fc2c949` 及 PR #77：3FP 的软件池预算为 128／256／384／512／768／2048 MiB，帧数上限 4／4／6／8／12／24；单路帧上限按每帧字节收紧到 8／5／3／2。动态池只用 2 秒窗口，连续 3 个健康窗口回退，变化后 settle 2 秒；解码或呈现瓶颈不加深。
+- mpv 映射：`vd-queue-*` 提供解码后准入队列，多数参数可运行时修改；`vd-queue-enable` 只在解码器打开前设置一次。`vd-lavc-dav1d-frame-delay`／`max_frame_delay` 仍是解码器帧并行，与输出队列分开。mpv 未暴露 codec level，因此按 AV1 luma 帧尺寸和样本率查表估算 level，作为初始档位。
+- 新增 `portable_config/script-modules/decode-pool-policy.lua`：按 AV1 level、帧字节、源帧率和 3FP 预算表预测线程／帧延迟／池上界；4K／5K／6K 用 8 线程，8K 用 4 线程；4K 10-bit 池上界 5 帧，8K 2 帧。动态状态机初始 3 帧（8K 为 2），仅在 VO 掉帧、解码输出不低于需求、显示帧率不被面板限制时加深；连续 3 个健康窗口回退一档。
+- `decode-performance.lua` 已接入：解码器打开前按保守像素格式设置 8 线程／8 帧并行，播放重启后用真实 `video-params` 精修池上界；用户显式设置线程、帧延迟或 `vd-queue-*` 时让出。硬解成功把 `max-samples` 降为 1 休眠，软解回退后恢复；正常换片／空闲／卸载恢复原队列，追赶或解码切换的内部重开保留池。
+- 固定 4K AV1 10-bit 30 fps、150 帧、`vo=null`、`--untimed`，独立桌面各 5 次：新 8／8＋池最小 1.029 s、中位 1.034 s；关池中位 1.044 s；mpv 自动中位 1.042 s；旧 32／32 最小 1.407 s、中位 1.434 s。新策略比旧耗时低约 27.9%，旧比新慢约 38.7%；池的纯吞吐开销约 1%。
+- 真实核心接线：显式软解 4K AV1 10-bit 为 `threads=8`、dav1d 延迟 8、`vd-queue-max-samples=3`、bytes `248832000`、level `5.0`、池 `3/5`；4K 8-bit 池上界 8 帧；4K 12-bit 4:4:4 池 `3/3`；换到 HEVC 后队列、线程、dav1d 延迟和池字段全部恢复。`auto-safe` 4K AV1 10-bit 走 `d3d11va` 时队列 `max-samples=1` 休眠；12-bit 4:4:4 无硬解时回退软解并恢复 `3/3`。
+- 新增 FATE：`tools/fate/samples/decode-pool.lua`、`tools/fate/samples/decode-pool-run.lua`、`tools/fate/ref/decode-pool`、`tools/test-decode-pool-fate.py`，11 组预测与 7 组动态窗口逐字通过。`test-decode-performance.lua`、`test-overload-fate.py`（D3D11／Vulkan 全部生命周期与帧数）、`test-stats-layout-fate.py`（采样前后 `332.444444`）和 `test-stats-lifecycle.py` 均通过。
+- 文档：`docs/modernization/3FP解码池与档位预测-20261208.md`、`decode-performance.conf`、`tools/fate/README.md`。所有真实播放／GPU／窗口测试在独立 Win32 桌面运行，前台窗口标题前后不变；未提交、未推送、未打包、未发布，未使用 computer-use 或 GitHub Actions。
+
+## 2026-12-08 23:08 — 严格 3FP 补丁复核与真实 OSD 桌面测试
+
+- 重新从 `tmp/modernization/strict-3fp-core/a` 与 `b` 生成 `tools/patches/mpv/3fp-decode-diagnostics.patch`：15,337 字节，SHA-256 `8AAD3ECC93CE10B1F872CACD7BD4AFB71A52EB3F043C7F085BF94D10A17CE57E`，无 BOM、无 CRLF，`tools/patches` 与临时树哈希一致。
+- 在仓库外干净检查树 `C:\Users\maxzr\.codex\worktrees\strict-3fp-check-20261208-225026` 执行 `git apply --check`、`git apply`、`git apply -R --check` 全部通过；应用产物与 `b` 树逐文件 diff 为空。生产顺序仍为 `1eab28e7b5 → hq-3fp-static-hdr → mpv-cb1 → 3fp-decode-diagnostics`。
+- 现有 `mpv.exe` 在 Win32 独立桌面 `VantaStatsLive-live05` 完成真实配置复核：1499×866、默认 24 号字，首次排版、GPU 采样完成、稳定后三次 `user-data/stats/layout` 均为 `content_height=244.766744`、`scale=1`、`canvas_height=288`。采样前 GPU 行已存在，采样后只换文字，未新增行位或重算字号。
+- 发现并修正旧窗口下首行“文件:”贴顶裁切：仅对覆盖层绘制内容注入 `\pos(0,font_size×0.45)` 顶部内缩，不进入布局测量；修正后首行完整，layout 与 GPU 行位不变。截图在 `tmp/modernization/stats-layout-fate/live-live05-*.png`。
+- `test-stats-layout-fate.py`、`test-stats-lifecycle.py` 在 `VantaStatsLayoutTest2`／`VantaStatsLifecycleTest2` 独立桌面再次通过；线程梯子 FATE、准入池 FATE、`test-decode-performance.lua` 通过；前台进程标题在测试前后完全一致。
+- 构建限制未变：`C:\msys64\usr\local` 的 FFmpeg 9.1 库为 Android arm64（`.pc` 指向 `arm64-v8a`、`-landroid`），没有配对的 Windows FFmpeg 9.1 开发前缀，无法链接带诊断补丁的新 `mpv.exe`。因此动态升档仍只能由策略 FATE 和现有核心“保留自动线程”烟雾测试覆盖，未宣称实机已生效。
+- 本轮仅本地修改，未提交、未推送、未打包、未发布；未使用 computer-use 或 GitHub Actions。
+
+### 2026-12-10 18:10 会话 · 12 月 10 日核心独立验收
+
+- 读取随仓库提供的 AGENTS、HandShake、当前状态及 FATE 说明。Git `pull --ff-only` 已是最新，本地 `master` 仍比 `origin/master` 领先 2 个提交，本轮保留已有工作树修改。
+- 基线为 12 月 9 日 CB1 回滚副本、12 月 10 日活动核心及官方 shinchiro 20261204 x86_64 发布资产。两份 shinchiro 归档的 SHA-256 与 GitHub 资产摘要一致。两代 Vanta 的 EXE／COM 分别与各自实建目录一致。活动 FFmpeg 上游 `e9abcb89f6b9742694020a1bc3fecc6c22f59ba1` 及 mpv 上游 `1eab28e7b5adab874dbe3dc5bb3883ec34be3d94` 均核对了官方提交。AMF 1.5.3.0 头文件与官方逐字节一致，CUDA 头 API 12090，构建日志中的 shaderc 为 2026.3.1、SPIRV-Cross 为 0.66.0，libplacebo 运行时 7.391.0／API 391。
+- 从真实 EXE 内部枚举 FFmpeg。旧→新解码器 546→548、编码器 223→224、滤镜 547→548、设备输入 4→5、设备输出 0→0、解封装器 374→377、封装器 188→188、硬件设备后端 8→8、编解码器硬件配置记录 151→151、输入协议 41→41、输出协议 32→32。按名称逐项无删项。补齐 libaribcaption、libzvbi_teletextdec、libsvtav1、bs2b、AviSynth、libopenmpt、FFmpeg OpenAL。CUDA-LLVM 两代为 1。实际使用核心完成 SVT-AV1 15 帧编码回读、libopenmpt 解码、bs2b、OpenAL 音频输出、8K AV1 D3D11VA copy。AviSynth 只核验注册及头，OpenAL 采集只核验注册。
+- shinchiro FFmpeg CLI 独有 `libdavs2`、`libuavs3d`、`libplacebo_scene`。Vanta 独有 `libaom-av1` 解码、3 个 Vulkan 编码器和 19 个 Vulkan 滤镜。拆开容器别名后两边封装 189、解封装 383，设备、协议和 8 个硬件后端名称一致。mpv 61 个构建特性新旧一致，Vanta 相对 shinchiro 多 caca、cdda，shinchiro 有 debug。独立 libmpv 未构建。GPU-next D3D11、Vulkan 和 WGL 实播成功，ANGLE 启动失败且日志明确为缺失 LIBEGL.DLL。
+- PE 直接导入的四个非系统库为 libgcc_s_seh-1.dll、libhwy.dll、vulkan-1.dll、zlib1.dll，传递依赖为 libstdc++-6.dll、libwinpthread-1.dll。当前根目录齐全。以 01 Base 清单复制文件并只保留 Windows PATH 时，`mpv.com --version` 和 5 帧解码均返回 `0xc0000135`。补上 zlib1.dll 即恢复，本机 Windows 已有 Vulkan Loader。回滚副本使用完整 DLL 独立运行，EXE 和 COM 的版本与 5 帧样本均通过。umpv 使用测试专用管道依次打开 AV1 和 H.264，两次路径对应同一份 mpv.exe、同一 PID。
+- 默认 Lua 搜索路径的新旧核心及 shinchiro 均无法加载随包 socket／mime。测试子进程通过 LUA_PATH／LUA_CPATH 指向现成文件后，通过已有双后端过载 FATE 和统计布局 FATE。也通过统计生命周期及实际 ASS 内容对照，RX 6600 采样前后的 GPU 行均紧接 CPU，画布高度均为 332.444444。共享字库 FATE 的 10 张截图及目录载入数 3／2 一致。
+- 线程梯子、准入池、过载策略的固定样本与参考均匹配。现有 Lua 无编码白名单，用户覆盖、硬解、不可定位流等分支保留。真实 8K AV1 限单核制造负载，在一个进程内跑到 4→8→12，解码／呈现计数到 847／368 且无回退。已核对诊断属性，队列原始累计值会随队列重建回落。当前无按 AV1 level 选择初始档位。
+- 复现两项未通过。120 fps H.264 同一固定样本，D3D11 60 Hz 下 1× 保持完整解码，2× 约 6 秒误切 nonref。切换前测得约 235.4 解码帧／秒（阈值 216），775 次 VO 掉帧、0 次 decoder 掉帧，声画差绝对值小于 0.04 秒。`estimated-vf-fps` 源自 PTS 间隔，倍速后仍约 120。另一项为设置 128 MiB 后，以 4K 10 位和固定压力窗口触发动态池，实际 `vd-queue-max-bytes` 变成 384 MiB，帧上限始终 5。动态加档直接写入 action.budget，跳档采用理论深度而非当前有效帧限。分别保留期望、实际以及时间序列。
+- HQ 双后端通过静态 HDR 12 项、高位深与动态 HDR 75 行参考、HLG 黑边和普通流的 HDR10+ 保持。流级 HDR10+ 声明专用构建分支未跑。AV1 nonref 固定样本验证 192→189 及三个省略 PTS。CB1 以 FFmpeg FATE Profile 7 MP4、MKV 样本验证标准／SDR／HDR10 路由，CB1 生效时 RPU 为 base，两种容器的对应截图哈希一致。未测 HDMI TV-led、实际 HDR 面板或长时 FEL。
+- SIMD 通过活动核心内置 dav1d 1.5.4 对同一样本作运行时分派 A/B。i5-12600KF，`vo=null`、无音频、无时钟、每档三次交替取中位。单位秒，自动／只到 SSE4.1／关闭 dav1d SIMD。4K 180 帧 1 线程 2.706／3.029／7.960，8 线程 1.062／1.178／2.367。8K 120 帧 1 线程 4.128／4.343／10.071，8 线程 2.043／1.999／2.620。独立同版 dav1d CLI 的 4K 默认和无 SIMD 的像素 MD5 相同。完整二进制已经用 x86-64-v3 编译，机器实际有 AVX2，未测 AVX-512。后续优化优先用实际供帧与上传时间定位线程、队列和复制热点，LTO／PGO 作为单变量候选。
+- 原始证据位于 `tmp/modernization/core-acceptance-20261210/`。新增测试夹具、参考、输出及临时依赖只在忽略目录。只追加本状态和中文进度记录，未改产品文件、二进制或版本迭代记录。
+
+### 2026-12-10 18:30 会话 · 修复过载误切与动态池预算
+
+- 过载判定改用实际时间窗内的核心解码帧增量，对照片源帧率乘倍速，同时使用同一窗口的 VO 掉帧增量。倍速、计数回退、不可用计数、暂停和事务保护会清空相关窗口。持续声画落后的独立路径和软硬解规则继续受既有 FATE 覆盖。
+- 准入池以单路帧上限与预算可容纳帧数计算有效容量。常规开档和动态普通升档受当前文件常规预算约束，跳过净增帧数为零的档位。128 MiB／4K 10-bit 已达五帧上限的用例保持 128 MiB。就绪后重跑 Tune 不抹掉同规格已取得的动态状态，动态设置失败时按所有权恢复。
+- 预算内无可增帧档位时，连续两个有效窗口满足解码供帧至少 90%、呈现低于需求 75%、实际持续掉帧及原有队列／上传条件，允许按估算帧字节只临时多准入一帧。增量上限同时受 `pool_growth_mib`（默认 64）、常规预算 25%、一帧字节、开片时系统预算及单路 640 MiB 约束。设置 `pool_growth_mib=0` 关闭例外。连续三个健康窗口优先归还临时预算。
+- FATE 固定样本对照通过。运行 `test-overload-policy-fate.py`、`test-decode-pool-fate.py`、`test-thread-ladder-fate.py`、`luajit.exe tools/test-decode-performance.lua`。当前 `mpv.exe` 在隔离桌面通过原 D3D11／Vulkan 过载及硬解／AV1 nonref 回归，并通过新增 `test-3fp-live-fate.py` 的四行参考。
+- 新实时用例采样 1×／2× 的 VO 掉帧为 190／842，解码输出约 120.0／240.9 帧每秒，解码器掉帧和参考模式切换都是 0。池用例实际生效的帧上限与选项值相符，128 MiB 为 5 帧，100 MiB 压力与恢复的序列为 4／5／4 帧、104857600／124416000／104857600 字节。池的诊断压力输入来自固定夹具，队列属性和执行来自真实核心。双后端原过载夹具使用测试进程 Lua 路径绕过已记录的 WebUI 问题。
+- 实播样本、诊断和规范化输出在 `tmp/modernization/3fp-live-fate/`，运行日志在 `tmp/modernization/3fp-fix-20261210/`。Git 同步无远端差异，保留原工作树改动，未提交、未替换核心。Python 编译和 Git 空白检查通过。
+
+### 2026-12-10 18:42 会话 · 01 Base DLL 与默认 WebUI 修复
+
+- `build-01-base.ps1` 把 zlib、Vulkan Loader 和 Lua ABI DLL 放入必需清单。mpv.exe／mpv.com 以及已有核心依赖继续从同一根目录复制。暂存阶段核对 socket、MIME 的 Lua 文件和两个 core.dll，缺项直接报错。
+- `portable_config/scripts/simple-mpv-webui/main.lua` 在 Windows 便携目录从 `~~exe_dir/` 添加包内 Lua 及 DLL 搜索路径。WebUI 禁用时无需载入这些模块。页面目录从脚本目录计算，允许从其他工作目录启动。
+- 新增 `tools/test-base-webui-fate.py` 和 FATE 样本／参考。PowerShell 夹具执行实际构建器暂存步骤，使用含中文和空格的全新目录。当前核心 SHA-256 67F5D852…B1DFE0B 与暂存副本一致，默认 WebUI 配置文件摘要一致。只使用 Windows 系统 PATH、独立应用数据目录，且无 Lua 搜索路径环境覆盖。
+- 九行规范化输出逐字匹配。mpv.com 版本成功，确认实际加载了暂存目录的 zlib1.dll、vulkan-1.dll、LuaSocket／MIME core.dll、lua51.dll 和四个 GCC／Highway 运行库。默认 D3D11 实际播放随包 FFmpeg 生成的 H.264／AAC 样本。默认 8060 的首页、JS、CSS 与包内文件逐字节一致，状态、播放、暂停 API 均返回 200 并核对了播放器状态。
+- WebUI 日志无报错。完整配置的历史、书签及路径复制脚本首次并发创建 files 目录时仍有目录已存在的日志。验收使用默认配置和包外工作目录，通过独立 Windows 桌面执行。证据在 `tmp/modernization/base-webui-fate/run-xmhzg6_4/` 及同级 `actual.txt`。
+- Lua 语法、Python 编译、Git 空白检查通过。`git pull --ff-only` 已是最新，master 比 origin/master 领先 2，保留已有未提交修改。仅验证本地 01 暂存目录，未生成新发布归档。
+
+### 2026-12-10 18:50 会话 · 修复首次启动 files 目录竞争
+
+- 三个脚本原先分别先检查目录，再由 PowerShell mkdir 创建；其他线程抢先创建时会报 DirectoryExist 并直接停止初始化。统一改用 `script-modules/safe-file.lua` 的 `ensure_directory`。
+- Windows LuaJIT 通过 CreateDirectoryW 创建、GetFileAttributesW 确认竞争后已存在的是目录；支持递归补齐父目录。同名普通文件在目标或父路径上仍返回错误。非 LuaJIT 的 Windows 路径可用 .NET Directory.CreateDirectory，Unix 维持 mkdir -p。
+- 新增固定样本 `tools/fate/samples/first-run-files.json` 和七行参考。四个 LuaJIT 进程同时创建带中文、空格和方括号的嵌套目录，用例还验证复用不改已有内容、目标或父目录为普通文件时应失败。
+- 当前 mpv.exe 与干净暂存副本 SHA-256 均为 67F5D852…B1DFE0B。从包外、系统 PATH、没有 files 的 01 Base 暂存目录首次启动。真实写入 mpvHistory.log、mpvBookmark.log、mpvClipboard.log，路径复制走正常绑定，剪贴板输出替换为夹具文件。用不同媒体重启后再次写入、保留首次记录；三脚本错误及 DirectoryExist 都为 0。
+- `test-first-run-files-fate.py`、原 `test-base-webui-fate.py`、`test-safe-file.py`、`test-state-storage.py` 均通过。Lua 语法、Python 编译与 Git 空白检查通过。证据在 `tmp/modernization/first-run-files-fate/actual.txt` 和 `tmp/modernization/base-webui-fate/files-jmg14x39/`。Git 已同步，master 保留原先的本地提交与工作树改动，本轮改动尚未提交。
+
+### 2026-12-10 19:40 会话 · AVS2、AVS3 与 libplacebo_scene 本地候选
+
+- 读取 AGENTS、HandShake 当前状态和 FATE 说明，在
+  `C:\Users\maxzr\.codex\worktrees\mpv-avs-scene-20261210` 建立隔离构建。
+  FFmpeg 基线保持 `e9abcb89f6b9742694020a1bc3fecc6c22f59ba1` 及 AV1
+  nonref 修改，mpv 源码为 CB1 重建树，构建提交为 `b31a1db`，继续应用 HQ
+  3FP、CB1、OSD 字体共享和 3FP 诊断补丁。
+- libplacebo 复用
+  `libplacebo-cb1-static-prefix` 的 7.391.0／API 391，静态库 SHA-256 为
+  `963123FCA1DF444AA8C7CB38AF4DDF05A67EA6D829F9044CEEF9DDC4BEAD44FE`。
+  链接搜索顺序改为该库优先，修复了旧 `msys-static-libs/libplacebo.a`
+  缺少 `pl_queue_set_status`、`pl_scene_create_json` 和
+  `pl_compositor_render` 实现造成的假缺失。没有升级 libplacebo。
+- davs2 固定 shinchiro 同源
+  `f50435051b72c168c2b566c544e27fcff71ba61a`，10-bit 静态构建，版本字符串
+  1.6.227、pkg-config 1.6.1。uavs3d 固定
+  `0e20d2c291853f196c68922a264bcd8471d75b68`，版本 1.2.0，静态十位构建。
+  uavs3d 构建目录包含 `decore/sse` 和 `decore/avx2` 对象，实际使用
+  SSE4.2／AVX2 编译。
+- AVS2 的 shinchiro 同源优化构建在 GCC 16／Windows 上与上游参考发生像素
+  差异，官方 shinchiro CLI 在同一固定样本触发 `0xC000001D`。改用同分支
+  `--disable-asm` 十位构建后，100 帧输出重新匹配上游
+  `cf9babd3440b696c998179071a608b85`。候选不采用未通过像素验证的 AVX
+  路径。
+- 新增 `tools/patches/mpv/avs3-raw-probe.patch`。FFmpeg 的裸 AVS3 probe
+  要求文件名扩展名，而 mpv 常规探测会清空文件名，原行为会把两份 `.avs3`
+  误交给 AVS2。补丁仅在 `.avs3` 时保留扩展名，正常 mpv 探测策略不变。
+- 新增 `tools/patches/uavs3d/version-banner-stderr.patch`。uavs3d 创建横幅
+  原写标准输出，会污染 `ffmpeg ... -f hash -` 的摘要输出，现改到标准错误。
+  两份补丁均对索引基线 `git apply --cached --check` 通过，对工作树反向
+  `git apply --reverse --check` 通过。
+- 固定 AVS2 样本来自 `pkuvcl/avs2stream`
+  `96065ae3`，SHA-256
+  `96a662310aae4365b3ad3018040465ea82eb8a77f246cbf15ceb373ccc3096b8`。
+  AVS3 PartyScene 与 MarketPlace 来自 `uavs3/avs3stream`
+  `e9fcc4ea`，SHA-256 分别为
+  `d69c071e2c5769bc33694b094ea029e8eb59f71ed1f3c0e081231fbe258a1bec`
+  和 `dd30d5a46bd7baee710bebb9ce00f975eb5c762d9c283576692bca6b7f03a515`。
+  三份样本都先核对 blob 大小、Git blob 和 SHA，再用上游重建 MD5 或独立
+  davs2 CLI 作参考。
+- `tools/fate/avs-scene.mak` 增加四个原生 FFmpeg FATE 目标，输入和参考
+  分别为 AVS2 `cf9babd3…08b85`、AVS3 PartyScene `d22455be…ef09b6`、
+  AVS3 MarketPlace `ea46707d…e48ff0f`，以及固定两层 64×48 RGBA 场景的
+  六帧 framemd5。最终结果
+  `TEST avs2-bqsquare / avs3-party / avs3-market / libplacebo-scene`
+  全部退出码 0，日志在仓库外 `fate-final.log`。
+- `tools/test-avs-scene-fate.py` 使用候选 `mpv.com` 自动打开裸 AVS 文件。
+  AVS2 解码格式为 416×240 `yuv420p`，AVS3 PartyScene 为 832×480
+  `yuv420p`，AVS3 MarketPlace 为 1920×1080 `yuv420p10`。两份 AVS3
+  都实际选择 `libuavs3d`，未使用强制 demuxer。
+- 在候选进程内通过 FFmpeg API 枚举并与根核心比较。解码器 548→550，
+  只新增 `libdavs2`、`libuavs3d`。滤镜 548→549，只新增
+  `libplacebo_scene`。编码器 224、硬件配置 151、硬件设备 8、解封装
+  377、封装 188、输入协议 41、输出协议 32、输入设备 5、输出设备 0
+  均不变。名称逐项没有删除。
+- 候选和根核心各枚举 61 项 mpv 构建特性，名称集合完全相同。用
+  `pefile` 拆开 PE 直接和延迟导入后，两边均为 54 项且集合完全相同。
+  完整结果在 `tmp/modernization/avs-scene-fate/core-inventory-final.json`。
+- 已有回归使用候选 EXE 在独立 Win32 桌面完成。`test-3fp-live-fate.py`
+  输出 1×／2× 均为 `default vo-drops=yes`，128 MiB 池保持 5 帧，
+  100 MiB 池为 `4/104857600 → 5/124416000 → 4/104857600`。
+- D3D11／Vulkan 过载全部通过。两组 AV1 均为 `192/189`，AV1 三个
+  nonref PTS 通过最近邻量化核对，H.264 为 `192/105`，HEVC 为
+  `192/97`，VP9 为 `192/192`。测试同时修正了旧夹具把毫秒值乘 1000
+  后要求逐微秒相等的问题，现允许解码时间基量化误差 2000 微秒，但仍
+  要求省略帧集合和顺序完全一致。
+- HQ 静态 HDR 双后端 12 项通过，HQ 输出及动态 HDR／ACM 全部参考通过，
+  HLG 黑边双后端有限值、黑位与近黑顺序通过。CB1 Profile 7 MP4／MKV
+  的标准／SDR／HDR10 六条路由与旧参考一致，六张截图 SHA 也与旧核心
+  相同。OSD 共享字体 10 张截图及 3／2 字体计数通过，统计 OSD 前后
+  均为 `gpu=0→1, canvas=332.444444`。
+- 第一次 HQ HDR10+ 保持用例在独立桌面启动时碰到一次 IPC 取属性超时，
+  未改变任何像素结果，原样重跑通过。`Player.wait_video` 现捕获启动期
+  IPC 超时并在 20 秒窗口内重试，已知进程退出时仍立即报错。修改后的
+  HQ HDR10+ 和统计面板 FATE 再次通过。
+- 根目录当前核心和备份均未改动，候选只在隔离工作树。新增／修改文件为
+  `tools/fate/README.md`、`tools/fate/avs-scene.mak`、
+  `tools/fate/samples/avs-scene*.json`、`tools/fate/ref/avs-*`、
+  `tools/fate/ref/libplacebo-scene`、`tools/test-avs-scene-fate.py`、
+  两份新补丁、专项报告、本状态和中文进度记录。
+- Python 编译、FATE、补丁正反向检查、`git diff --check` 和编码检查通过。
+  根核心仍为 67F5D852…B1DFE0B，`master` 相对 `origin/master` 领先 2，
+  工作树保留本轮和此前未提交修改。未提交、替换、打包或发布。
+
+### 2026-12-10 20:10 会话 · 替换根核心并复测
+
+- 先备份根目录原 `mpv.exe`／`mpv.com` 到
+  `backup/core-avs-scene-20261210-194841/`。两个备份分别保持原哈希
+  `67F5D852…B1DFE0B` 和 `037F530E…F9F69236`，随后复制候选并核对新哈希
+  `1D37241E…019A1E0F` 和 `469FE268…60D40DB`。
+- 根目录 `mpv.com --version` 正常运行，版本为
+  `mpv v0.42.0-dev-g1eab28e7b-vanta-cb1`、libplacebo 7.391.0、
+  FFmpeg `9.1.git-e9abcb89-vanta-av1-nonref-avs-scene`。
+- 根目录 `mpv.com` 用自动 demux 打开三份固定 AVS 码流。AVS2 为
+  416×240 yuv420p，AVS3 PartyScene 为 832×480 yuv420p，AVS3
+  MarketPlace 为 1920×1080 yuv420p10，均选择预期库并返回 0。
+- 与根核心同构建的 FFmpeg CLI 再次输出 AVS2
+  `cf9babd3440b696c998179071a608b85`、AVS3
+  `d22455bea7f05a74e2f7e98a80ef09b6` 和
+  `ea46707dd7200b23c51878c03e48ff0f`。两层 64×48 场景六帧 framemd5
+  与 `ref/libplacebo-scene` 逐字一致。根 `mpv.com --vf=lavfi=help`
+  实际列出 `libplacebo_scene`，测试输出新增该注册检查并通过。
+- 根核心 `test-3fp-live-fate.py` 通过。1×／2× 均有 VO 掉帧且保持
+  `default`，128 MiB 池为 5 帧，100 MiB 压力序列为
+  `4/104857600 → 5/124416000 → 4/104857600`。
+- 根核心 D3D11／Vulkan 过载共 16 行通过。AV1 非参考帧仍为
+  `192/189`，H.264 `192/105`，HEVC `192/97`，VP9 `192/192`。
+- HQ 静态 HDR 双后端 12 项、HQ 输出／动态 HDR／色彩精度全部行、HDR10+
+  保持及 HLG 黑边双后端均通过。
+- CB1 Profile 7 MP4／MKV 的标准／SDR／HDR10 六条路由和六张截图哈希与
+  原参考完全一致。OSD 共享字体 10 张截图及 `3/2` 字体计数通过。统计页
+  首排和 GPU 样本后均为 `canvas=332.444444`。
+- umpv 在独立暂存目录依次打开 AV1 和 H.264，两次 `path` 均正确，进程
+  PID 相同，实际可执行文件都为暂存目录中的新 `mpv.exe`。
+- 直接以 mpv `lavfi` 多输入包装调用 `libplacebo_scene` 的初始化会停住。
+  本轮按组件验收确认根核心注册该滤镜，并用同一构建的 FFmpeg 原生 FATE
+  完成实际 Vulkan 六帧像素验证。该限制不影响本次相对旧核心的回退判断，
+  后续若需要把多输入场景滤镜直接用于 mpv 播放链，需要另修 lavfi 集成。
+- 根目录回归证据在 `tmp/modernization/avs-scene-fate/root-*.log`、
+  `root-avs.log`、`root-cb1-routes.txt`、`root-installed-fate.log` 和
+  `root-umpv.json`。本轮未提交、打包或发布，工作树保留此前及本轮改动。
+
+### 2026-12-10 21:26 会话 · 3FP 线程供应与 4K AV1 呈现修复
+
+- 用户确认旧解析对照中 32 线程方案只是诊断，不代表生产策略；本轮始终保留 3FP 的 4 线程起步、动态预算和只升不降。16 逻辑核减 4 后的实际上限为 12，不存在生产冷启动 32 线程。
+- `decode-thread-policy.lua` 的供帧判据改为解码帧增量除以实际窗口，对比片源帧率乘速度；大积压加低呈现不再得到 healthy。缺口预测会直接选择所需梯级，减少视频链重建次数。nonref 追赶期间使用 `estimated-vf-fps` 作为实际目标，避免把 24 帧参考输出持续误判成半速供帧。
+- `decode-performance.lua` 在追赶状态仍运行线程梯子。AV1 升档先撤下视频轨，线程与受内存预算约束的 `max_frame_delay` 在同一次命令事务中写入，并以首帧恢复结束过渡锁。事务期间内部暂停／定位不再清空追赶窗口；当前文件确认软解后固定 `hwdec=no`，防止自动硬解重新探测时污染 AV1 私有选项。
+- 实测 4 线程仅加帧延迟无法达到实时，8 线程／8 帧延迟已经可在 nonref 稳定约 24 帧，12 线程／12 帧延迟同样稳定。最终样本自动升到 12 而非 32，用户可见过渡为启动并行一次加追赶模式切换一次，未再出现后续 exact resync 抖动。
+- 当前根 `mpv.exe`、默认 `auto-safe` 回退软解、WASAPI 音频、完整配置 45 秒：视频解码器打开 4 次（初始、线程事务双开、追赶切换），进入 nonref 后呈现 `23.977 fps`，最大声画差 `0.000164s`，exact resync 0，OBU 解析错误 0，`AVOption 'max_frame_delay' not found` 0。启动 4 线程阶段仍有 1 次音频欠载和瞬态 A/V 警告，均发生在线程事务前，不在追赶稳定段。
+- 通过：`test-thread-ladder-fate.py`、`test-decode-pool-fate.py`、`test-overload-policy-fate.py`、`luajit.exe tools/test-decode-performance.lua`、`test-decode-performance.py` 的生命周期用例，以及真实核心 `continuing_catchup`：追赶中 4→12 升档、两次模式内 resync 期间解码器重开为 0。该真实用例单独运行通过。
+- 完整 `test-overload-fate.py` 在 Vulkan 旧边界用例被暂停状态竞态中断，未将整个矩阵计为通过；该边界已增加固定暂停等待，但按用户要求不再重复无意义的全矩阵。证据在 `tmp/modernization/overload-compare/root-final-long.json`、`root-autosafe-fixed.json`、`3fp-direct12.json` 和 `thread-delay-matrix.json`。
+- 本轮修改 `decode-thread-policy.lua`、`decode-performance.lua`、`decode-performance.conf`、线程梯子 FATE、解码脚本单测、真实追赶 FATE、基准采样及专项文档。根核心 SHA-256 仍为 `1D37241E…019A1E0F`，备份仍为 `67F5D852…99B1DFE0B`。未提交、推送、打包或发布。
+
+### 2026-12-10 21:32 会话 · 停止参考帧模式重复同步
+
+- 用户反馈卡顿时“保持参考帧并保持同步”会持续触发。代码确认旧 `overload-policy.lua` 在持续落后时按 10／20／40／60 秒无限退避重试，而且没有用实际解码供帧判断 exact seek 是否有意义。
+- `overload-policy.lua` 新增 `sync_max_retries`，默认 1，增加独立解码供帧采样。参考帧与 `sync_only` 分支只有供帧达到需求 90% 才进入同步，失败一次后设置 `sync_suppressed`。
+- `decode-performance.lua` 和配置增加 `catchup_sync_max_retries=1`，状态新增 `catchup-sync-suppressed`，抑制时原因显示“解码供帧仍不足，已停止重复重新同步”。
+- 固定策略 FATE 现为 18 行：`reference-sync-single-attempt`、`reference-insufficient-supply-no-sync`、`hardware-sync-headroom-one-attempt` 和原硬件用例全部通过。真实 mpv `continuing_catchup` 通过，`single_resync=1`、`decoder_opens_during_resync=0`。
+- 证据更新到 `tools/fate/samples/overload.json`、`tools/fate/ref/overload-policy`、`tools/fate/ref/overload-av1-nonref`、`tools/fate/ref/overload`、`tools/test-overload-fate.py` 和 `tools/fate/README.md`。未运行无关完整矩阵，未提交、推送、打包或发布。
+
+### 2026-12-10 23:16 会话 · 彩色位深、元数据与交换链一致性
+
+- 用户要求补充 8／10／12-bit 之外的高精度输入输出边界，并从独立 Windows 桌面执行全部 GUI 测试。矩阵最终覆盖 6 个位深、3 种 YUV 采样、full／limited、4 类 SDR／广色域和 2 类 HDR 传递函数，另加 9 种 Pxxx 半平面和 6 种 GBRP。
+- 固定 FFV1 样本逐格式回读与原帧字节一致。真实 mpv 核对源像素格式、`component-depth`、范围、矩阵、原色和传递函数。D3D11 `rgba16hf`、`bgra8`、`rgb10_a2` 与 Vulkan `rgb10a2` 均与独立参考和预定量化阈值一致。
+- 当前核心与回滚核心分别得到 11,817 字节的 83 行输出，二者及 `tools/fate/ref/color-depth-matrix` 的 SHA-256 都是 `369E5F3C74ED046AFC439A9582F555C9691CF4C6C3A7141982A2DC207E3908C7`。
+- `test-hq-sdr-fate.py`、`test-hq-3fp-output-fate.py`、`test-hq-hlg-black-edge-fate.py` 均为独立桌面退出码 0。GPU 读回偶发在创建新的 Frida／D3D11 上下文时停滞，绕开注入的最小核心初始化对 16-bit 4:2:0／4:2:2／4:4:4 全部成功；矩阵已集中复用 D3D11 进程，最终当前与回滚运行均稳定通过。
+- 9／14-bit 没有对应消费级交换链，因此验证为软件解码无损和内部正确，最终按实际 8／10／16-bit 输出量化。FP16 的 14／16-bit 输入按半精度 ULP 而非虚构的 16 个有效位判定。FFV1 浮点输入需要实验版本，未纳入容器，FP16 工作纹理与 32-bit 浮点处理继续由既有无损管线 FATE 覆盖。
+- 修改 `portable_config/script-modules/render-precision.lua`、`tools/test-render-precision.lua`、`tools/test-color-depth-matrix-fate.py`，新增 `tools/fate/samples/color-depth-matrix.json` 与 `tools/fate/ref/color-depth-matrix`，更新 FATE／工具 README 和专项报告。证据在 `tmp/modernization/color-depth-matrix-fate/` 与 `tmp/modernization/color-depth-acceptance-20261210/`。未改核心，未提交、打包或发布。
+
+### 2026-12-10 23:40 会话 · 最终复验与缺口补测
+
+- 三个 CodeArts DeepSeek 子代理核对构建与运行库、3FP 策略、色彩与 OSD 边界。主任务在未切换前台的独立 Windows 桌面复测。根核心与候选实建文件及现有回滚哈希匹配。
+- 本轮更新 `decode-thread-policy.lua` 与线程梯子样本／参考，更新 `test-3fp-live-fate.py` 及测试健康段，补充 `render-precision.lua` 和 Lua 单测。色彩矩阵要求解码参数实际存在并核对位深。新增 `test-color-input-paths-fate.py`、固定 JSON 与五行参考，并补齐 FATE 使用说明。
+- 两版均通过 83 行矩阵及 5 行浮点／P010 增量测试，九行干净包／WebUI、七行首次启动、AVS 裸流、四项 FFmpeg 原生目标、HDR10+ 保持、CB1 六张截图、OSD 共享字库、统计版式和 umpv 沙箱验证通过。过载 16 行由连续执行前 15 行和 Vulkan 单项组成，逐字与参考一致。
+- 复跑确认场景滤镜的 mpv 首帧超时、两版 ANGLE 的 EGL 运行时缺失，以及默认样片首次 LuaJIT 原生崩溃，后续默认配置 45 秒在当前和回滚各通过一次。FATE、样片数据和日志见 `tmp/modernization/final-core-acceptance/`，结论见 `docs/modernization/核心最终核验-20261210.md`。
+- `master` 相对本地 `origin/master` 领先 2 个提交，工作树保留原改动及本轮变更。未提交、打包、发布或替换核心。
+
+### 2026-12-11 00:12 会话 · 三项核心故障定向修复
+
+- 场景故障由反汇编确认。libplacebo 的 `json_skip_all_skippables()` 绑定到 mpv 的强符号 `json_skip_whitespace()`，两者状态结构不同。为 libplacebo 场景解析器启用内部链接，重建静态库。复用 Meson 构建目录时使用显式 `-Dpkg_config_path` 和清缓存，确保 FFmpeg 与 mpv 的元数据均指向同一新版静态归档。
+- ANGLE 的 `angle_load()` 失败路径在创建图形资源前直接返回。旧核心在缺库的显式 ANGLE 和 OpenGL 自动探测中均以 `0xC0000005` 退出。4K AV1 原崩溃栈经过 `lua51.dll!lua_pushstring` 和 LuaSocket。旧 mpv 静态定义 Lua API，Socket/MIME 导入另一份 LuaJIT DLL。候选通过 MinGW 导入库、导入表及实际加载清单确认三者共用随包 `lua51.dll`，其原始哈希为 `599EDFB52E47063D78425774016423155224061DE56E563865416A6569E7B5BD`。
+- 本地构建目录和复现配置见同工作树 `mpv-build-targeted`、`configure-mpv-targeted.sh`、`native-targeted.ini` 与两个 pkg-config 覆盖目录。新回归入口为 `tools/test-core-runtime-fate.py --mpv <候选>\mpv.exe`。固定场景逐帧比较时关闭抖动，并保留默认抖动的独立桌面实播。
+- 证据位于 `tmp/modernization/targeted-core-fixes/`。旧版与最终候选输出分别为 `baseline-comparison.log` 和 `candidate-comparison.log`，原生 FATE 记录在 `native-fate.log`，图形呈现见 `candidate-vo.log`，最终 AV1 数据见 `av1-final/actual.json` 与 `av1-final-live.log`。两个前置 Lua 链接复测分别在默认配置以及启用追赶时播至片尾，157 次 HTTP 与 2,088 帧的结果对应最终候选。目标运行均使用独立 Windows 桌面。
+- `master` 相对本地 `origin/master` 领先 2 个提交，保留现有工作区修改。本轮交付本地候选与补丁、参考样本和验收记录。
+
+### 2026-12-11 00:21 会话 · 根目录核心替换与发布判断
+
+- 替换前核对旧根核心和最终候选的双文件哈希，确认随包 LuaJIT、LuaSocket、MIME 及其余核心依赖与候选一致。将旧文件复制到根 `backup/core-targeted-runtime-20261211-001815/` 并核对哈希，然后替换根目录两个入口。根 `mpv.com --version` 从包外正常返回候选构建版本。
+- 三项回归与实播均在独立桌面使用实际根二进制。证据位于 `tmp/modernization/targeted-core-fixes/` 下的 `root-comparison.log`、`root-vo.log`、`av1-root/actual.json`、`root-umpv-actual.json`。本轮只运行定向 FATE，未重跑原生或完整 FATE。
+- 已阅读发布流程并执行 `git fetch origin`、`git diff --check`，本地 `master` 领先 `origin/master` 两个提交且仍有工作区改动。检查 01 打包器会读取实际根 `mpv.exe`／`mpv.com`，并收录必需的 `lua51.dll` 和 LuaSocket 模块。根版本标记为 `1.6.11`。本轮仅评估发布，下一正式版本尚未指定，未构建新正式归档，未提交、打标签或上传。
+
+### 2026-12-11 00:31 会话 · 去掉软解准入池的自动回退
+
+- 固定诊断输入在旧策略下复现常规档位回落和额外一帧预算归还，以及再次受压后重新扩容。回退路径会重写文件内队列的帧数和字节上限。核心通过异步队列重新应用这些设置，线程梯子的解码器重建属于另一条路径。
+- 修改 `decode-pool-policy.lua`、`decode-performance.lua` 及对应配置注释，清除健康窗口的回退分支。已升高的额度在健康恢复、暂停或片内跳转中保留；换片和切换解码路径沿用原有生命周期。调整定向 FATE 的固定输入、参考及实播入口，核对健康段、片内定位和换片后的生效队列上限。
+- 旧策略差异见 `tmp/modernization/decode-pool-fate/budget-hold-baseline.log`，固定参考通过输出为同目录 `actual.txt`，独立桌面实播见 `budget-hold-live.log` 和 `tmp/modernization/3fp-live-fate/actual-pool.txt`。Lua 语法和 Python 编译检查通过。核心 SHA-256 仍为 `015EBF28…3B8D8C5`；`git fetch origin` 后本地 `master` 领先 2，工作区保留既有修改。

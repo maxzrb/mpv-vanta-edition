@@ -1,0 +1,2 @@
+Vanta Qwen ASR v1.7.0
+CPU / Vulkan / Intel NPU
