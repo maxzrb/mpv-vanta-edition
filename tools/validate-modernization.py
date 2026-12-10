@@ -76,14 +76,15 @@ class GPUCounter:
 
 
 class Player:
-    def __init__(self, args, name, before_resume=None, executable=None):
+    def __init__(self, args, name, before_resume=None, executable=None, *, cwd=None, env=None):
         self.pipe_name = r'\\.\pipe\vanta-test-' + uuid.uuid4().hex
         self.log = OUT / (name + '.log')
         self.process = subprocess.Popen([str(executable or ROOT / 'mpv.exe'), *args,
                                          '--input-ipc-server=' + self.pipe_name,
                                          '--log-file=' + str(self.log), '--idle=yes', '--keep-open=yes',
                                          '--ontop=no', '--save-position-on-quit=no', '--save-watch-history=no'],
-                                        cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        cwd=cwd or ROOT, env=env,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                         creationflags=4 if before_resume else 0)
         if before_resume:
             try:
@@ -142,8 +143,12 @@ class Player:
     def wait_video(self):
         started = time.monotonic()
         while time.monotonic() - started < 20:
-            if self.get('video-params') and self.get('time-pos') is not None:
-                return
+            try:
+                if self.get('video-params') and self.get('time-pos') is not None:
+                    return
+            except (OSError, RuntimeError, TimeoutError):
+                if self.process.poll() is not None:
+                    raise RuntimeError('播放器在视频初始化时退出')
             time.sleep(.1)
         raise RuntimeError('视频没有开始播放')
 

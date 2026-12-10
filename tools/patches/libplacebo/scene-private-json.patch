@@ -1,0 +1,28 @@
+diff --git a/3rdparty/json.h b/3rdparty/json.h
+--- a/3rdparty/json.h
++++ b/3rdparty/json.h
+@@ -56,7 +56,9 @@
+ #define JSON_ATTRIBUTE(a) __attribute__((a))
+ #endif
+ 
+-#if defined(_MSC_VER) || defined(__WATCOMC__)
++#if defined(SHEREDOM_JSON_STATIC)
++#define json_weak static inline
++#elif defined(_MSC_VER) || defined(__WATCOMC__)
+ #define json_weak __inline
+ #elif defined(__clang__) || defined(__GNUC__) || defined(__TINYC__)
+ #define json_weak JSON_ATTRIBUTE(weak)
+diff --git a/src/json.h b/src/json.h
+--- a/src/json.h
++++ b/src/json.h
+@@ -19,7 +19,10 @@
+ 
+ #include "common.h"
+ 
++// 场景解析器只在此处使用，避免静态链接时绑定到宿主的同名 JSON 函数。
++#define SHEREDOM_JSON_STATIC
+ #include "../3rdparty/json.h"
++#undef SHEREDOM_JSON_STATIC
+ 
+ static inline const char *json_errstr(size_t error)
+ {

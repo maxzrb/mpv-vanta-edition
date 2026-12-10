@@ -1,0 +1,4 @@
+libplacebo_scene: 6 frames match libplacebo-scene
+ANGLE without LIBEGL.DLL: initialization failed cleanly
+OpenGL auto without LIBEGL.DLL: WGL presented video
+LuaSocket packet count=16384, MIME=bXB2LWx1YQ==

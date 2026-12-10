@@ -1,0 +1,4 @@
+avs2-bqsquare libdavs2 416x240 yuv420p PASS
+avs3-party libuavs3d 832x480 yuv420p PASS
+avs3-market libuavs3d 1920x1080 yuv420p10le PASS
+mpv libplacebo_scene registered

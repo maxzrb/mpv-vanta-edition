@@ -1,0 +1,10 @@
+{
+  "scene_inputs": [
+    "color=red:s=64x48:r=4:d=1.5,format=rgba",
+    "color=lime:s=64x48:r=4:d=1.5,format=rgba"
+  ],
+  "scene_frames": 6,
+  "scene_params": {"dither": false},
+  "angle_input": "testsrc2=s=320x180:r=24:d=0.25",
+  "angle_frames": 6
+}

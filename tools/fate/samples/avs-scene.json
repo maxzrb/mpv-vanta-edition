@@ -1,0 +1,34 @@
+{
+  "decoders": [
+    {
+      "id": "avs2-bqsquare",
+      "format": "avs2",
+      "decoder": "libdavs2",
+      "file": "avs2-bqsquare.avs2",
+      "source": "https://raw.githubusercontent.com/pkuvcl/avs2stream/96065ae3d3f940ebad5a0b84251b3cf27ecf201c/ES/BQSquare_416x240_60_ra/test.avs2",
+      "sha256": "96a662310aae4365b3ad3018040465ea82eb8a77f246cbf15ceb373ccc3096b8",
+      "size": "416x240",
+      "pixel_format": "yuv420p"
+    },
+    {
+      "id": "avs3-party",
+      "format": "avs3",
+      "decoder": "libuavs3d",
+      "file": "avs3-party.avs3",
+      "source": "https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/PartyScene_832x480_50_ra/test.avs3",
+      "sha256": "d69c071e2c5769bc33694b094ea029e8eb59f71ed1f3c0e081231fbe258a1bec",
+      "size": "832x480",
+      "pixel_format": "yuv420p"
+    },
+    {
+      "id": "avs3-market",
+      "format": "avs3",
+      "decoder": "libuavs3d",
+      "file": "avs3-market.avs3",
+      "source": "https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/MarketPlace_1920x1080_60_10bit_ra/test.avs3",
+      "sha256": "dd30d5a46bd7baee710bebb9ce00f975eb5c762d9c283576692bca6b7f03a515",
+      "size": "1920x1080",
+      "pixel_format": "yuv420p10le"
+    }
+  ]
+}

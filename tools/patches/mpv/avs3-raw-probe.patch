@@ -1,0 +1,17 @@
+diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
+index 1b9b087..e4a48c2 100644
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -514,9 +514,10 @@ static int lavf_check_file(demuxer_t *demuxer, enum demux_check check)
+     // enough. Strip URL parameters and match extension.
+     bstr ext = mp_get_ext(bstr_split(bstr0(priv->filename), "?#", NULL));
+     AVProbeData avpd = {
+-        // Disable file-extension matching with normal checks, except for HLS
++        // 常规探测不使用扩展名。HLS 与 FFmpeg 的裸 AVS3 探测需要保留扩展名。
+         .filename = !bstrcasecmp0(ext, "m3u8") || !bstrcasecmp0(ext, "m3u") ||
+-                    check <= DEMUX_CHECK_REQUEST ? priv->filename : "",
++                    !bstrcasecmp0(ext, "avs3") || check <= DEMUX_CHECK_REQUEST ?
++                    priv->filename : "",
+         .buf_size = 0,
+         .buf = av_malloc(PROBE_BUF_SIZE + AV_INPUT_BUFFER_PADDING_SIZE),
+         .mime_type = lavfdopts->allow_mimetype ? mime_type : NULL,

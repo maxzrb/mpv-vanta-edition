@@ -1,0 +1,13 @@
+diff --git a/video/out/opengl/context_angle.c b/video/out/opengl/context_angle.c
+index a6c9afd..bbcae33 100644
+--- a/video/out/opengl/context_angle.c
++++ b/video/out/opengl/context_angle.c
+@@ -510,7 +510,7 @@ static bool angle_init(struct ra_ctx *ctx)
+ 
+     if (!angle_load()) {
+         MP_VERBOSE(vo, "Failed to load LIBEGL.DLL\n");
+-        goto fail;
++        return false;
+     }
+ 
+     // Create the underlying EGL device implementation

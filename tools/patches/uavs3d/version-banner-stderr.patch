@@ -1,0 +1,13 @@
+diff --git a/source/decoder/uavs3d.c b/source/decoder/uavs3d.c
+index 7b0491d..7b99a71 100644
+--- a/source/decoder/uavs3d.c
++++ b/source/decoder/uavs3d.c
+@@ -1057,7 +1057,7 @@ void* __cdecl uavs3d_create(uavs3d_cfg_t * dec_cfg, uavs3d_lib_output_callback_t
+ {
+     uavs3d_dec_t *ctx;
+ 
+-    printf("libuavs3d(%2d): %s_%s, %s\n", BIT_DEPTH, VERSION_STR, VERSION_TYPE, VERSION_SHA1);
++    fprintf(stderr, "libuavs3d(%2d): %s_%s, %s\n", BIT_DEPTH, VERSION_STR, VERSION_TYPE, VERSION_SHA1);
+ 
+ #if CHECK_RAND_STRM
+     srand((int)time(0));
