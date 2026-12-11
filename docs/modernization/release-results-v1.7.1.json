@@ -1,0 +1,108 @@
+{
+  "version": "1.7.1",
+  "tag": "v1.7.1",
+  "tag_commit": "e3f2d976a03243af9b6ed5f304015e89544e05f1",
+  "published_at": "2026-12-12T00:55:01+08:00",
+  "github": {
+    "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.7.1",
+    "is_draft": false,
+    "is_prerelease": false,
+    "is_latest": true,
+    "asset_count": 6,
+    "assets_verified": true,
+    "assets": [
+      {
+        "name": "01-mpv-base-v1.7.1.7z",
+        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/01-mpv-base-v1.7.1.7z",
+        "size": 154745433,
+        "sha256": "69f7ec08bc6933f5c657f06f9bd91e618265d701e5bb853a5ac9818772d44f72"
+      },
+      {
+        "name": "02-mpv-extras-v1.7.1.7z.001",
+        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/02-mpv-extras-v1.7.1.7z.001",
+        "size": 1992294400,
+        "sha256": "4f0a9ef87d3fa2933ec1b43ab5bb8e24994e88960728798b4b3a63c2465eb67b"
+      },
+      {
+        "name": "02-mpv-extras-v1.7.1.7z.002",
+        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/02-mpv-extras-v1.7.1.7z.002",
+        "size": 762404043,
+        "sha256": "ca5201581bf2d8d9f412415d911c8f02cf20974f31e02dc681d5b28283fb2099"
+      },
+      {
+        "name": "03-mpv-qwen-asr-v1.7.1.7z",
+        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/03-mpv-qwen-asr-v1.7.1.7z",
+        "size": 1942954111,
+        "sha256": "6d42050364f242a88705d87a2ebf7a8c01f266423b58918fb9a3c8b9732bd827"
+      },
+      {
+        "name": "04-mpv-config-v1.7.1.7z",
+        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/04-mpv-config-v1.7.1.7z",
+        "size": 5424257,
+        "sha256": "0ba4ec9ded7357debe69408ce925cfea531760e3116ecea13d507aa2901be535"
+      },
+      {
+        "name": "VantaInstaller-win-x64-v0.3.16.exe",
+        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/VantaInstaller-win-x64-v0.3.16.exe",
+        "size": 69714739,
+        "sha256": "c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033"
+      }
+    ]
+  },
+  "modelscope": {
+    "dataset": "AerithDream/mpv-vanta-edition",
+    "revision": "master",
+    "path": "v1.7.1",
+    "passed": true,
+    "assets": [
+      {
+        "name": "01-mpv-base-v1.7.1.7z",
+        "http": 206,
+        "size": 154745433,
+        "sha256": "69f7ec08bc6933f5c657f06f9bd91e618265d701e5bb853a5ac9818772d44f72",
+        "passed": true
+      },
+      {
+        "name": "02-mpv-extras-v1.7.1.7z.001",
+        "http": 206,
+        "size": 1992294400,
+        "sha256": "4f0a9ef87d3fa2933ec1b43ab5bb8e24994e88960728798b4b3a63c2465eb67b",
+        "passed": true
+      },
+      {
+        "name": "02-mpv-extras-v1.7.1.7z.002",
+        "http": 206,
+        "size": 762404043,
+        "sha256": "ca5201581bf2d8d9f412415d911c8f02cf20974f31e02dc681d5b28283fb2099",
+        "passed": true
+      },
+      {
+        "name": "03-mpv-qwen-asr-v1.7.1.7z",
+        "http": 206,
+        "size": 1942954111,
+        "sha256": "6d42050364f242a88705d87a2ebf7a8c01f266423b58918fb9a3c8b9732bd827",
+        "passed": true
+      },
+      {
+        "name": "04-mpv-config-v1.7.1.7z",
+        "http": 206,
+        "size": 5424257,
+        "sha256": "0ba4ec9ded7357debe69408ce925cfea531760e3116ecea13d507aa2901be535",
+        "passed": true
+      },
+      {
+        "name": "VantaInstaller-win-x64-v0.3.16.exe",
+        "http": 206,
+        "size": 69714739,
+        "sha256": "c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033",
+        "passed": true
+      }
+    ]
+  },
+  "private_package": {
+    "name": "mpv-full-private-v1.7.1.7z",
+    "size": 4893480039,
+    "sha256": "7f2aeb370a6e9a381ce1c9bbc7e4c3d23988447b8b6d528eb257046e3937f4e3",
+    "uploaded": false
+  }
+}

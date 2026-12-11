@@ -1,5 +1,13 @@
 # STATUS.md — MPV 便携配置项目
 
+## v1.7.1 正式发布（2026-12-12，Asia/Shanghai）
+
+- 标签 `v1.7.1` 指向功能、测试与构建记录提交 `e3f2d976a03243af9b6ed5f304015e89544e05f1`，并已随 `master` 推送至远端。
+- GitHub Release [v1.7.1](https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.7.1) 已正式发布，状态为非草稿、非预发布并设为 Latest；6 个公开资产的服务端大小和 SHA-256 与本地清单全部一致。
+- ModelScope 已上传到 `AerithDream/mpv-vanta-edition/v1.7.1/`，6 个公开资产的匿名 Range 请求均返回 HTTP 206，完整大小和 `X-Linked-ETag` 均与本地 SHA-256 一致。
+- 个人私包 `mpv-full-private-v1.7.1.7z` 仅保留在本地，未上传 GitHub Release 或 ModelScope。
+- 发布核验结果已写入 `docs/modernization/release-results-v1.7.1.json`，公开与私包校验单分别位于 `release/SHA256SUMS-v1.7.1.txt` 和 `release/SHA256SUMS-private-v1.7.1.txt`。
+
 ## 发布前安全与稳定性审计（2026-12-11 21:25，Asia/Shanghai）
 
 - 用户明确豁免《发布流程.md》第 3.2 节大改动 Gate，并要求发布前不得存在已知 bug 或漏洞。本轮以该条件继续审计，未修改发布流程。
@@ -34,7 +42,7 @@
 - [x] 可选后端日志：本机为 AMD RX 6600，FFmpeg 探测不存在的 NVIDIA CUDA 时会记录两条可选后端缺失。发布包测试只忽略这两条提示，其他 `[e]`／`[f]`／Lua error 仍会失败；修正提交为 `e701b59`。
 - [x] 安装器与 Qwen：VantaInstaller v0.3.16 从仅含该 exe 的目录启动，窗口标题正确，正常退出码 0。私包 CPU Qwen 识别固定语音并逐字生成参考 SRT。
 - [x] 校验和：全部产物 SHA-256 写入 `version/版本迭代记录.md`，公开与私包清单为 `release/SHA256SUMS-v1.7.1.txt` 和 `release/SHA256SUMS-private-v1.7.1.txt`。
-- [x] 停止点：已在个人私包完成后停止。未创建标签、未推送、未创建 GitHub Release、未上传 ModelScope。
+- [x] 停止点：个人私包完成后先按用户要求暂存；随后用户继续发布，最终结果见顶部“v1.7.1 正式发布”记录。
 
 ## Release 前置检查（2026-12-11 19:50，Asia/Shanghai，未通过）
 
