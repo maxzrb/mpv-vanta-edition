@@ -25,10 +25,16 @@
 - [x] 功能验证：HDR 字幕双后端、内封缓存双后端、HQ 静态与输出、真实 UHD Remux、菜单设置记忆、核心运行时、OSD 字体、统计布局及异常路径已通过。
 - [x] 静态检查：Lua／Python 语法、JSON、UTF-8 无 BOM／LF、`git diff --check`、GCC／Clang 分析、补丁正反向和 PE 防护检查通过。
 - [x] 安装器：`VantaInstaller/` 本轮无改动，沿用已验证的 `VantaInstaller-win-x64-v0.3.16.exe`。
-- [ ] 构建：待执行 `build-all-packages.ps1 -Version 1.7.1 -IncludePrivate`。
-- [ ] 归档验收：待完成 01～04 与私包的 `7z t`、门禁、版本标记、内容并集、播放和 Qwen 检查。
-- [ ] 校验和与私包结果：待写入本文件、版本记录和工作进度。
-- [ ] 停止点：完成个人私包后停止，不创建标签、不推送、不创建 Release、不上传 GitHub 或 ModelScope。
+- [x] 构建：`build-all-packages.ps1 -Version 1.7.1 -IncludePrivate` 退出码 0，01～04 和个人私包全部重新生成。
+- [x] 归档完整性：01、02 两卷、03、04、私包全部通过 `7z t`。公开包文件数为 1350／10527／2078／290，私包 13957 个文件。
+- [x] 归档门禁：公开包不含禁止顶层目录、缓存、生成扩展、项目根 backup、窗口状态或专有 LSFG／Lossless 文件；01 含 `script-assets` 和 `ffmpeg/ffmpeg.exe`，04 不含 `script-assets` 和 `.vanta-version`。最大的 02.001 为 1,992,294,400 字节，低于 GitHub 单文件限制。
+- [x] 版本标记：根目录、01 和私包内 `portable_config/.vanta-version` 均为 5 字节 UTF-8 无 BOM 的 `1.7.1`，04 不含该文件。
+- [x] 私包并集：01→02→03→04 最终覆盖集合与私包逐文件大小和 CRC 一致，私包只额外包含私包说明和 VantaInstaller v0.3.16；包内安装器 SHA-256 与 `release/` 候选一致。
+- [x] 播放验收：新解压的 01 Base、公开包完整并集和私包各通过 6 个真实播放组合，覆盖 D3D11／Vulkan、SDR 兼容 HEVC、HDR10、HLG、标准／HQ 往返、窗口变化和暂停恢复，目标错误为 0。
+- [x] 可选后端日志：本机为 AMD RX 6600，FFmpeg 探测不存在的 NVIDIA CUDA 时会记录两条可选后端缺失。发布包测试只忽略这两条提示，其他 `[e]`／`[f]`／Lua error 仍会失败；修正提交为 `e701b59`。
+- [x] 安装器与 Qwen：VantaInstaller v0.3.16 从仅含该 exe 的目录启动，窗口标题正确，正常退出码 0。私包 CPU Qwen 识别固定语音并逐字生成参考 SRT。
+- [x] 校验和：全部产物 SHA-256 写入 `version/版本迭代记录.md`，公开与私包清单为 `release/SHA256SUMS-v1.7.1.txt` 和 `release/SHA256SUMS-private-v1.7.1.txt`。
+- [x] 停止点：已在个人私包完成后停止。未创建标签、未推送、未创建 GitHub Release、未上传 ModelScope。
 
 ## Release 前置检查（2026-12-11 19:50，Asia/Shanghai，未通过）
 
