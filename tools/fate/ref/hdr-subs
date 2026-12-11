@@ -1,0 +1,17 @@
+initial text=203 image=203 osd=203
+sub-hdr-peak text=400 image=203 osd=203
+image-subs-hdr-peak text=400 image=400 osd=203
+osd-hdr-peak text=400 image=400 osd=400
+native text=400 image=400 osd=400
+native-low text=400 image=100 osd=400
+native-reset text=400 image=1000 osd=400
+force-srgb text=400 image=203 osd=400
+auto-space text=400 image=203 osd=400
+ass text=400 osd=400
+uhd embedded=video external=srgb
+hlg embedded=srgb external=srgb
+sdr embedded=video external=video
+force-rgba-osd before=203 after=400
+first 100 sdr 400 sdr
+restart 100 sdr 400 sdr
+reset auto auto auto auto

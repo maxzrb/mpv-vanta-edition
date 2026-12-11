@@ -1,5 +1,61 @@
 # STATUS.md — MPV 便携配置项目
 
+## 发布前安全与稳定性审计（2026-12-11 21:25，Asia/Shanghai）
+
+- 用户明确豁免《发布流程.md》第 3.2 节大改动 Gate，并要求发布前不得存在已知 bug 或漏洞。本轮以该条件继续审计，未修改发布流程。
+- 发现并复现一个真实功能缺陷：启用 `--force-rgba-osd-rendering=yes` 后，BGRA OSD 只应用文本字幕峰值，`osd-hdr-peak=400` 前后读数均为 203 nit。修复为按 `SUB_LAYER_TEXT`／`SUB_LAYER_OSD` 分别取文本与界面峰值，并加入 `force-rgba-osd before=203 after=400` 固定 FATE 行。
+- 修复版 `mpv.exe` SHA-256 为 `33DB017C7237A3E71D59DBDA4C2A03DD1E7573AEC9129469F723CADD07960E3D`，大小 192,425,438 字节；`mpv.com` 保持 `9DB0CA427568A85858784C5ADC6DF9B9CE24FB8E039006211C8EC8E3EBA2DAF6`。更新后 `hdr-subs.patch` 为 359 行，SHA-256 `3FF3F5A240F0F8B003710D1DADFDE266FF1D726FBF5F77FF0DA0220CD031D771`。
+- HDR 字幕 FATE 的 D3D11、Vulkan 各 17 行逐字匹配参考，覆盖文本／图形／OSD 独立亮度、色彩空间自动判断、主副轨、强制 RGBA OSD、首次设置、重启记忆与自动恢复。HQ 静态 HDR 12/12、HQ 输出 75/75 通过。
+- 内封字幕缓存 FATE 的 D3D11 `files`、`disc`、`limits`、`network`、`settings` 与 Vulkan `files`、`disc`、`network` 全部逐字匹配参考。新增 `settings` 用例从真实菜单命令写入偏好文件，重启后核对属性和菜单勾选状态，再经菜单恢复自动档。
+- 82.15 GiB UHD Remux 在修复版和替换后的根核心上复验通过。首字幕 0.645 秒可用，首次轨切换后连续 8 次 A-B-A 为零底层回退，关闭缓存对照为 6 次；71.5 秒精确定位恢复至 71.113 秒，随后 5 秒零掉帧、零缓存停顿。
+- SRT、双 PGS 和 32 轨对抗测试均播至 EOF，日志错误为 0，私有内存增长分别约 9.4、10.8、27.6 MiB。PQ 纹理映射 64 轮相对普通截图额外增长约 8.8 MiB，没有线性泄漏。
+- GCC `-fanalyzer` 对 `demux.c`、`demux_disc.c`、`demux_lavf.c`、`demux_mkv.c`、`dec_sub.c`、`gpu_next/video.c` 均为 0 输出。Clang 只报告未改动代码和 `MP_TARRAY_APPEND` 宏展开的假阳性，没有新增补丁行缺陷。
+- 修复版相对替换前核心的 PE 导入集合均为 56 项且增减为空；`DYNAMIC_BASE`、`NX_COMPAT`、`HIGH_ENTROPY_VA` 保持启用。Lua、Python、JSON、UTF-8 无 BOM／LF、补丁正反向和 `git diff --check` 通过。
+- 根目录替换前已备份至 `backup/core-before-osd-fix-20261211-210940/`，旧 `mpv.exe` 哈希为 `290DCA1EA40E454505E287D7A3CF13CE4B8E35D4365EA7FAED05D42E052458D3`。修复版通过临时文件校验后替换根 `mpv.exe`，根版本查询、完整配置、右键菜单、设置记忆、核心运行时、OSD 字体、统计布局和统计生命周期复测通过。
+- HQ 快速重建 D3D11 诊断进程时会偶发卡在 GPU 上下文初始化。新旧核心均已在不同测试项复现；HQ 输出回归现仅对“视频尚未开始播放”最多重试三次，像素、元数据和参考比较仍只执行一次。最终根核心 75/75 一次重试标记为零。
+- 当前没有发现新的确定性功能 bug、越界、释放后使用或线程锁顺序漏洞。仍需人工复核的边界是物理 HDR 显示效果、商业 BD-J／多分支原盘和特定显卡驱动组合；这些不属于已复现代码缺陷。
+- Release 仍未创建。按《发布流程.md》第 2 节，用户尚未指定本次 `X.Y.Z`，`version/版本迭代记录.md` 与 `.vanta-version` 未切换，不能自行定号、打标签、打包或上传。
+
+## v1.7.1 发布检查（2026-12-11，Asia/Shanghai）
+
+- [x] 版本号：用户指定在当前 `v1.7.0` 上执行 Z+1，本次目标为 `v1.7.1`。包名、版本记录和 `.vanta-version` 统一使用 `1.7.1`。
+- [x] Git 前置状态：分支 `master`，起始 HEAD `6b2e70a2d78ab308801656b6e4d0e8bf53c8a680`，`git fetch origin` 后与 `origin/master` 同步。现有修改均为本轮 HDR 字幕、内封缓存、FATE 和记录，按功能提交与构建记录提交两步整理。
+- [x] 3.2 大改动 Gate：本次替换自定义 mpv 核心，用户已明确豁免；《发布流程.md》未修改。
+- [x] 文档：`README.MD` 更新安装说明，`version/版本迭代记录.md` 切换当前版本，`version/工作进度.md` 与 STATUS 追加审计记录。构建校验和将在归档完成后补入。
+- [x] 功能验证：HDR 字幕双后端、内封缓存双后端、HQ 静态与输出、真实 UHD Remux、菜单设置记忆、核心运行时、OSD 字体、统计布局及异常路径已通过。
+- [x] 静态检查：Lua／Python 语法、JSON、UTF-8 无 BOM／LF、`git diff --check`、GCC／Clang 分析、补丁正反向和 PE 防护检查通过。
+- [x] 安装器：`VantaInstaller/` 本轮无改动，沿用已验证的 `VantaInstaller-win-x64-v0.3.16.exe`。
+- [ ] 构建：待执行 `build-all-packages.ps1 -Version 1.7.1 -IncludePrivate`。
+- [ ] 归档验收：待完成 01～04 与私包的 `7z t`、门禁、版本标记、内容并集、播放和 Qwen 检查。
+- [ ] 校验和与私包结果：待写入本文件、版本记录和工作进度。
+- [ ] 停止点：完成个人私包后停止，不创建标签、不推送、不创建 Release、不上传 GitHub 或 ModelScope。
+
+## Release 前置检查（2026-12-11 19:50，Asia/Shanghai，未通过）
+
+- 版本号 Gate 未通过。用户尚未指定本次 `X.Y.Z`，当前正式版本仍为 v1.7.0，不能创建标签、包名或 Release。
+- Git 同步检查通过。`git fetch origin` 成功，`master` 与 `origin/master` 为 `0 0`，HEAD 为 `6b2e70a docs: record v1.7.0 release results`。
+- 工作区 Gate 未通过。当前有 10 个已修改文件和 14 个未跟踪文件，包含 HDR 字幕、内封字幕缓存核心补丁、FATE、菜单和记录，尚未按发布提交整理。
+- 3.2 大改动 Gate 已命中。根目录 mpv 核心已从 v1.7.0 版更换为自定义 `hdrsubs-subcache` 核心，涉及核心运行时替换，必须由用户决定豁免或调整发布流程。agent 未修改发布流程。
+- 文档与验证检查部分通过。STATUS、工作进度、FATE 和真实 82.15 GiB UHD Remux 验收均已有记录，完整配置日志无目标错误，Lua 语法与 `git diff --check` 通过。
+- 发布构建未开始。`version/版本迭代记录.md` 尚未切换到新版本，01～04、VantaInstaller、校验和、`.vanta-version` 和私包均未按新版本生成。
+- 处理决定：前置条件和 3.2 Gate 未闭合，本轮停在检查阶段，未构建、未提交、未打标签、未上传 GitHub Release 或 ModelScope。
+
+## 根目录已启用内封字幕缓存核心（2026-12-11 19:21，Asia/Shanghai）
+
+- 根目录 `mpv.exe` 和 `mpv.com` 已切换至最终候选 `v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache`，SHA-256 分别为 `290DCA1E…E052458D3`、`9DB0CA42…3EBA2DAF6`。旧双入口及清单备份在 `backup/core-before-subcache-20261211-191852/`。
+- 新核心为 MKV、M2TS、蓝光目录、ISO 和 HTTP Range 增加有界内封字幕缓存。`auto` 缓存多轨，`yes` 也缓存单轨，压缩包总量默认 32 MiB，每轨默认 4 MiB，并同时受主前向预算约束。
+- 蓝光精确定位和从中途起播会在目标前最多 10 秒重建 PGS 时间线。MKV、M2TS 与蓝光目录、ISO、分段时间轴在 A→B→A、关闭重开和片内定位时均未新增底层跳转。
+- 标准 FATE 中，D3D11 的 `files`、`disc`、`limits`、`network` 全部逐字匹配参考。Vulkan 的 `files`、`disc`、`network` 通过，32 轨压力样本有界回收到 EOF。HDR 字幕 12 项、HQ 输出 75 项、核心运行时、OSD 字体、统计布局与右键菜单通过。
+- 根目录替换后再次通过 `sub-cache-files` FATE、完整配置加载、右键菜单和设置记忆检查。旧 HDR 核心读取新配置时不加载缓存菜单，新增设置键在共享偏好文件中保持原样。
+- 82.15 GiB 的真实 UHD Blu-ray Remux 已通过独立桌面验收。PQ／BT.2020／1000 nit 母版与 MaxCLL 97／MaxFALL 55 正确识别，首字幕约 0.63 秒可用，热缓存连续切轨零底层跳转，关闭缓存对照产生 6 次跳转。5 秒连续播放无掉帧或缓存停顿。
+- 真实文件首次切换到未预热 PGS 轨仍会做一次时间线重建。当前显示器目标是 SDR 80 nit，真实 PQ 解码和交换链格式已验证，物理 HDR 屏幕亮度仍需在 HDR 显示模式下目视复核。
+- 本轮仅本地替换核心，未提交、打包或发布。商业 UHD、BD-J 和多分支原盘的蓝光定位表现仍需用实际盘复核，精确定位会增加最多 10 秒字幕预读。
+
+## 根目录已启用 HDR 字幕核心（2026-12-11 18:23，Asia/Shanghai）
+
+- 根目录 `mpv.exe` 和 `mpv.com` 已切换至 `v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs`。旧版双入口及 SHA-256 清单位于 `backup/core-before-hdr-subs-20261211-182230/`。公开版与本地版本标记仍为 v1.7.0。
+- 构建目录 `C:/Users/maxzr/.codex/worktrees/vanta-hdr-subs-20261211/`，核心补丁 `tools/patches/mpv/hdr-subs.patch`。候选阶段的 FATE 结果见 18:05 日志，本次按用户要求仅核验版本与文件。
+
 ## v1.7.0 发布检查（2026-12-11，Asia/Shanghai）
 
 发布流程逐项检查，构建与发布进度在此更新。
@@ -5596,3 +5652,43 @@ mpv稳定段保持D3D11硬解、准确sRGB、1280×720，输出／解码新增�
 - 构建过程中 03 首次失败：本地 `Qwen-ASR/vendor/numpy` 与 `Lib/site-packages/numpy` 同为 2.4.3 且 908 个文件逐字节一致，冲突仅为复制目标已存在。`tools/pack-qwen.py` 改为先清理同名目标再复制，包内容不受影响。
 - GitHub Release `https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.7.0` 与 ModelScope `v1.7.0/` 的 6 个公开资产大小、SHA-256 均与本地一致。个人私包仅本地保留。
 - 新解压 01 包在独立桌面 D3D11 播放并加载字幕；私包 Qwen 运行时 CPU 识别固定语音生成 SRT。本轮未重跑全套 FATE。
+
+### 2026-12-11 18:05 会话 · HDR 字幕三路亮度与逐轨色彩空间
+
+- `git pull --ff-only` 已同步，起始工作树干净。基于 `mpv-avs-scene-20261210/mpv-src` 的实际内容复制构建，保留 MPV_VERSION、demux_lavf 和 ANGLE 差异。MSYS2 UCRT64 复用正式依赖与本地配置，逻辑处理器 12–15、Ninja -j4。独立工作目录 `C:/Users/maxzr/.codex/worktrees/vanta-hdr-subs-20261211` 含 src、configure.sh、build、candidate、fate.sh。候选 SHA-256 为 `1B69539925A98C8E34495E4CA268F2C7C7F87ED05E9D42EE10047F2EA132868C`，根核心仍为 `015EBF28…3B8D8C5`。
+- 参考杳知公开接口语义，按本地 gpu-next 新结构实现。解码器将来源标志随位图传入渲染器。HDR 下宽 ≥3840 或高 ≥2160 的内封 PGS 随视频，其余图形字幕使用 sRGB，自动白为 203 nit。用户可覆盖色彩解释、文本和图形字幕及 OSD 参考白。首轮发现原生 PQ 仅改元数据时白块像素恒为 255，改为手动档在纹理上传时重新映射预乘 BGRA 并按峰值刷新缓存。自动档保留原始像素。补丁在独立基线检查树用 core.autocrlf=false 正向检查、应用、反向检查和四个文件字节比对通过。
+- `input.conf`、`dyn_menu.lua`、`persist_properties.lua` 及配置按核心能力接入，复用 `files/persistent_config.json`。用正式旧核心加载新偏好通过，候选正常加载完整配置，UHD → HLG → SDR → PQ → UHD 自动切换通过。另用本机 Dolby Vision P5 + 裸 SUP 验证 sRGB 路径。图形字幕自动判断依赖来源、尺寸和传递函数，非标准重封装可手动覆盖。
+- `tools/fate/hdr-subs.mak`、输入、参考和 `tools/test-hdr-subs-fate.py` 使用仓库 IPC 入口。原生 FFmpeg make 目标 `fate-hdr-subs-d3d11`、`fate-hdr-subs-vulkan` 均返回 0。证据在 `tmp/modernization/hdr-subs/`，含两个 .rep、`d3d11-o7ci94et/actual.txt`、`vulkan-zgx3ltb2/actual.txt`、full.log、dv.log、legacy.log。8 位 PQ 截图验证信号码值，未测量屏幕物理亮度。
+- 使用本机 Python 3.12 的 Frida 运行 `test-hq-3fp-static-hdr-fate.py` 12 项和 `test-hq-3fp-output-fate.py` 75 项通过。另通过 `test-core-runtime-fate.py`（场景、ANGLE、WGL、LuaSocket）、`test-osd-shared-fonts-fate.py`。本轮为定向验证。master 与 origin/master 同步，工作区有本轮未提交改动，候选仅本地保留。
+
+### 2026-12-11 18:23 会话 · HDR 字幕核心切换到根目录
+
+- `git pull --ff-only` 已同步，保留前轮工作区改动。核对候选与根目录 9 个 DLL 一致。先将旧核心双入口复制到 `backup/core-before-hdr-subs-20261211-182230/`，核对 SHA-256 并写入 `SHA256SUMS.txt`，再通过同卷临时文件替换两个入口。
+- 根目录 SHA-256 与候选逐一匹配，mpv.exe 为 `1B69539925A98C8E34495E4CA268F2C7C7F87ED05E9D42EE10047F2EA132868C`，mpv.com 为 `4B17F295D45EC1CA2BDA2AF79A997C0B08821359838430379EF75BB2DC24D48C`。从临时工作目录执行根 `mpv.com --no-config --version` 返回 HDR 字幕版，旧核心两项哈希复核通过。按用户要求跳过 FATE，暂不发布。master 同步，工作区改动未提交。
+
+### 2026-12-11 18:36 会话 · MKV、M2TS 与蓝光内封字幕缓存评估
+
+- `git pull --ff-only` 已同步。复核 Yaozhil/mpv-Yaozhi 的 d53e2ef3 和 9d83b93a 两个分支快照，0010、0013、0015 和 0054 文件哈希一致。公开 1.0.8-3 记录了多字幕缓存堆积导致提前结束。当前 `demux_disc.c` 已改为子解复用器传入所有映射轨道，外层映射时间轴后丢弃未选轨。原盘 `partially_seekable` 和 `no_cache_seeking` 限制普通回读与缓存跳转。MKV 当前切换时向前预留 10 秒，满足条件会清队列并触发 refresh seek。
+- 在 `C:/Users/maxzr/.codex/worktrees/vanta-hdr-subs-20261211/cache-eval` 复制当前核心构建两份实验二进制。0010 的 demux.c、demux_mkv.c、demux_lavf.c 可应用，调整头文件和原盘外层，0054 回收补丁补齐一处冲突。使用本项目 cache=yes，前向 300 MiB、后向配置 50 MiB、15 秒预读。初版 bin 的原盘路径仍漏字幕。第二版 disc-bin 仅为单标题试验，外层保留已读 PGS 和未选队列并按连续覆盖判断回放，保留禁止原盘缓存跳转的限制。源码、编译产物与测试均隔离，根目录播放器与配置未替换。
+- `tmp/modernization/sub-cache-review/` 内用本地构建的 tsMuxer 2.7.0 和 FFmpeg 构造同一 36 秒 1080p24、静音 AC3、双轨 PGS 测试盘与 MKV，另有双 SRT。通过项目 IPC 运行 `fate-vanta-sub-switch`，FFmpeg 原生 rawdiff 与 reference 的 8 行对照一致，报告 vanta-sub-switch:0::。主轨 A→B→A 时，MKV SRT、MKV PGS、M2TS 的新增底层 seek 为 2→0。单标题 BDMV 经 bd:// 顺播，根版本字幕 A→空→空，第二版 A→B→A。D3D11 定时读取实际画面，根版本 2.5 秒切轨至 22.25 秒采到 B，第二版 2.458 秒切轨后 2.667 秒首样本已有 B。两版在 --start=16 后约 16.83 秒切轨均到 33 秒仍未采到 B。样本未覆盖多分支、交互菜单、网络、实体光盘和 ISO。
+- 32 轨高密度合成 MKV、4 倍速对照，demuxer-cache-state.total-bytes 采样峰值 53.54→84.17 MiB，初版实验日志回收 12 次，两版均达文件末尾且未出现队列溢出。建议预算上限取前向额度 1/8 与 32 MiB 较小者，单队列不超过 4 MiB，释放后须有重建途径。master 同步，保留前轮未提交改动，本次仓库只更新交接记录。
+
+### 2026-12-11 19:21 会话 · 内封字幕缓存三阶段落地与根核心切换
+
+- 在 HDR 字幕核心基线上继续应用 [`sub-cache.patch`](../../tools/patches/mpv/sub-cache.patch)。补丁修改 9 个文件、771 行，SHA-256 为 `47F75F0AD49370153D24A6E42FDC791A6B313DCFDC8B6FA99A9B04F730035D28`。新参数为 `demuxer-sub-cache=auto|yes|no`、总量 `demuxer-sub-cache-max-bytes=32MiB` 和单轨 `demuxer-sub-cache-track-bytes=4MiB`。
+- 未选字幕使用独立压缩包预算，不驱动主解复用器预读，也不扩大可跳转范围。空预算、8 MiB 前向预算和单轨 1 KiB 上限均能安全回收并回读。32 轨压力测试在 32 MiB 上限内运行至片尾，未出现队列溢出。
+- 蓝光路径处理跨 M2TS 分段、目录、ISO、第 16 秒起播和片内精确定位。PGS 按最多前 10 秒重建，2、17、30 秒定位及切回、下一句字幕均命中缓存。MKV、M2TS、蓝光和 HTTP Range 的 A→B→A 切换新增底层跳转均为 0。
+- 标准 FATE 的固定输入和参考位于 `tools/fate/samples/sub-cache.json`、`tools/fate/ref/sub-cache-*`，入口为 `tools/test-sub-cache-fate.py` 和 `tools/fate/sub-cache.mak`。D3D11 四项、Vulkan 三项全部逐字匹配。根目录替换后的 `files` 实际摘要与参考均为 `E5438D789D5C87BB28A5FDB9D0761F7D42F5441F20ADF004CC216A1A6B96ABA1`，结果位于 `tmp/modernization/sub-cache-final/root-sub-cache-files-result.txt`。
+- HDR 字幕 D3D11／Vulkan 12 项、HQ 输出 75 项、核心运行时、OSD 字体和统计布局均通过。右键菜单加入缓存策略，跨启动记忆使用现有偏好文件。统计页显示缓存占用、上限、轨数、命中、回收和最近切换状态，截图在 `tmp/modernization/sub-cache-final/cand-stats.png`。
+- 完整配置检查确认根核心显示三个缓存菜单项，恢复 `demuxer-sub-cache=auto` 与 HDR 字幕、OSD 设置，日志错误为 0。替换前 HDR 核心加载同一配置时隐藏缓存菜单，不尝试写入不支持选项，并在旧核心退出后原样保留新增键。
+- 先将旧 `mpv.exe`／`mpv.com` 复制到 `backup/core-before-subcache-20261211-191852/` 并核对 SHA-256，再以同卷临时文件替换根目录两个入口。新哈希与构建候选逐字节一致，根 `mpv.com --no-config --version` 返回本地候选版本。
+- 本轮未提交、打包或发布。当前样本覆盖构造原盘、目录、ISO 与网络 Range，高码率商业 UHD、BD-J、无障碍流和多分支播放列表仍需使用实际盘人工复核。
+
+### 2026-12-11 19:43 会话 · 82 GiB 真实 UHD Remux 验收
+
+- 使用 `F:\download\01_影视\电影\The.Odyssey.2026.2160p.UHD.Blu-ray.Remux.HDR.HEVC.DTS-HD.MA.5.1-CiNEPHiLES.PROPER.zh-CN.mkv`，文件 88,204,308,649 字节。视频为 3840×2160 HEVC Main10、P010、BT.2020／PQ，母版峰值 1000 nit，MaxCLL 97、MaxFALL 55。文件含 8 条字幕轨，包括 4 条 SRT 和 4 条 PGS，默认轨为简体中文／英双语 PGS。
+- 从 40.5 秒直接起播后，首帧约 0.446 秒呈现，首字幕约 0.626 秒可用，`sub-start=40.457`。中英 PGS 截图与关闭字幕截图在字幕区域分别有 1,978 和 3,841 个显著差异像素，恢复中文字幕后为 1,978 个。SRT 与 PGS 主副字幕同时启用通过。
+- 首次从未预热的默认中文 PGS 切换到英文 PGS 时产生 1 次 refresh seek，随后缓存命中。完成预热后连续 8 次中英 PGS 切换为 0 次底层跳转、8 次缓存命中。相同操作在 `demuxer-sub-cache=no` 下产生 6 次底层跳转，自动模式产生 1 次并命中 5 次。
+- 精确定位至 71.5 秒后，字幕时间线恢复到 71.113 秒，`sub-start` 约 0.073 秒可用，画面与缓存稳定约 0.894 秒。随后真实顺播 5 秒，解码 122 帧、呈现 121 帧，掉帧与 mistimed 均为 0，实际呈现约 23.976 fps，`paused-for-cache=no`。
+- 字幕缓存全程远低于 32 MiB 上限，顺播结束时为 183,216 字节，回收次数为 0。完整配置中的 `sub-hdr-peak=auto`、`image-subs-hdr-peak=auto`、`image-subs-colorspace=auto`、`osd-hdr-peak=auto` 和 `demuxer-sub-cache=auto` 均正确读取，实际偏好文件未被测试覆盖。
+- 当前 Windows 显示目标为 BT.709／scRGB／80 nit，真实 UHD 源经过 PQ 解码和 `rgba16hf` 交换链处理后再色调映射到该目标。因此本次验证了真实 HDR 源、D3D11 P010 硬解、字幕像素与性能路径，物理 HDR 屏幕亮度仍需在启用系统 HDR 后人工观察。原始结果和日志在 `tmp/modernization/sub-cache-final/real-remux-acceptance/`。

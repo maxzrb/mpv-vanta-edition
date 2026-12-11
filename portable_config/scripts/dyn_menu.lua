@@ -619,11 +619,19 @@ end
 
 -- parse input.conf, return menu items
 local function parse_input_conf(conf)
+    local hdr_subs = mp.get_property_native('option-info/image-subs-colorspace') ~= nil
+    local sub_cache = mp.get_property_native('option-info/demuxer-sub-cache') ~= nil
     local function parse_line(line)
         local c = line:match('^%s*#')
         if c and (not o.uosc_syntax) then return end
         local key, cmd = line:match('%s*([%S]+)%s+(.-)%s*$')
         if key and key:match('^#%S+') then return end
+        if not sub_cache and cmd and cmd:match('^set demuxer%-sub%-cache ') then return end
+        -- 旧核心保留原有图形峰值档位，隐藏无法执行的新增选项。
+        if not hdr_subs and cmd and (cmd:match('^set image%-subs%-colorspace ')
+            or cmd:match('^set osd%-hdr%-peak ') or cmd:match('^set image%-subs%-hdr%-peak auto;')) then
+            return
+        end
         -- `#!` 是 uosc 专用菜单语法，不应混入 mpv 原生菜单（menu-data）
         if cmd and cmd:match('%s#!%s') then return end
         return ((o.uosc_syntax and c) and '' or key), cmd

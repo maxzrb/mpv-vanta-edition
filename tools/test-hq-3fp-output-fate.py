@@ -182,6 +182,18 @@ def measure(backend, path, executable, display):
     return result
 
 
+def measure_with_retry(backend, path, executable, display, attempts=3):
+    """只重试播放器未完成渲染器初始化，避免把确定性的像素错误掩盖掉。"""
+    for attempt in range(1, attempts + 1):
+        try:
+            return measure(backend, path, executable, display)
+        except RuntimeError as error:
+            if str(error) != '视频没有开始播放' or attempt == attempts:
+                raise
+            print(f'{backend} {display["mode"]} {path.stem} 初始化超时，第 {attempt} 次重试', flush=True)
+            time.sleep(1)
+
+
 def linear_srgb(code):
     value = code / 1023
     return value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4
@@ -226,7 +238,8 @@ def main():
             display = SAMPLE[f'{route}_display']
             if name.endswith('-white120'):
                 display = {**display, 'white_nits': 120}
-            actual = measure(backend, path, args.mpv, display)
+            print(label, flush=True)
+            actual = measure_with_retry(backend, path, args.mpv, display)
             assert actual['depth'] == expected['depth'], (label, actual)
             if backend == 'd3d11' and route != 'sdr':
                 assert actual['metadata'] == expected.get('d3d11_metadata', {'type': 0}), (label, actual['metadata'])

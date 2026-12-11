@@ -1441,6 +1441,23 @@ local function cache_stats()
     append(stats, utils.format_bytes_humanized(info["fw-bytes"]),
            {prefix = "Forward RAM:"})
 
+    -- 只在核心启用了内封字幕缓存时显示，按压缩包估算占用。
+    local limit = info['sub-cache-limit'] or 0
+    if limit > 0 then
+        local actions = {ready='就绪', replay='缓存重放', partial='部分重放', miss='未命中'}
+        local status = actions[info['sub-cache-action']] or '就绪'
+        local track = mp.get_property_native('current-tracks/sub') or {}
+        local source = track.external and '外挂' or '内封'
+        local codec = track.codec == 'hdmv_pgs_subtitle' and 'PGS' or track.codec
+        local current = codec and (source .. ' ' .. codec) or '主字幕关闭'
+        local usage = format('%s / %s  ·  %d 轨', utils.format_bytes_humanized(info['sub-cache-bytes']),
+                             utils.format_bytes_humanized(limit), info['sub-cache-tracks'])
+        append(stats, usage, {prefix='字幕缓存：'})
+        local detail = format('%s  ·  %s  ·  命中 %d  ·  回收 %d', current, status,
+                              info['sub-cache-hits'], info['sub-cache-evictions'])
+        append(stats, detail, {prefix='字幕切换：'})
+    end
+
     local fc = info["file-cache-bytes"]
     if fc ~= nil then
         fc = utils.format_bytes_humanized(fc)

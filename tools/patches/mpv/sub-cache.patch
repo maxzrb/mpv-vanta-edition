@@ -1,0 +1,771 @@
+diff --git a/DOCS/man/input.rst b/DOCS/man/input.rst
+index 51d8e81..d8d59d2 100644
+--- a/DOCS/man/input.rst
++++ b/DOCS/man/input.rst
+@@ -2680,6 +2680,12 @@ Property list
+     ``bof-cached`` and ``eof-cached`` are true, and there's only 1 cache range,
+     the entire stream is cached.
+
++    ``sub-cache-bytes`` and ``sub-cache-limit`` report the current and maximum
++    estimated bytes of compressed subtitle references. ``sub-cache-tracks``
++    counts tracks holding data. ``sub-cache-hits`` and ``sub-cache-evictions``
++    count replays and reclamations during this file. ``sub-cache-action``
++    reports ``off``, ``ready``, ``replay``, ``partial`` or ``miss``.
++
+     ``fw-bytes`` is the number of bytes of packets buffered in the range
+     starting from the current decoding position. This is a rough estimate
+     (may not account correctly for various overhead), and stops at the
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index dade695..cf1d3a3 100644
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -4352,6 +4352,22 @@ Demuxer
+ ``--demuxer-rawvideo-size=<value>``
+     Frame size in bytes when using ``--demuxer=rawvideo``.
+
++``--demuxer-sub-cache=<auto|yes|no>``
++    Retain compressed subtitle packets for switching embedded tracks on
++    seekable Matroska, MPEG-TS and Blu-ray titles. The default ``auto``
++    requires multiple subtitle tracks. ``yes`` also allows a single track.
++    External tracks, interactive disc navigation, reverse playback and
++    ``--cache=no`` bypass this cache. Precise Blu-ray seeks may start up to
++    ten seconds earlier to reconstruct PGS composition state.
++
++``--demuxer-sub-cache-max-bytes=<bytesize>``
++    Maximum total packet budget (default: 32 MiB), also limited to one
++    eighth of ``--demuxer-max-bytes``. Media queues take priority.
++
++``--demuxer-sub-cache-track-bytes=<bytesize>``
++    Per-track packet budget (default: 4 MiB), capped at a quarter of the
++    total subtitle budget. A zero byte limit disables retention.
++
+ ``--demuxer-max-bytes=<bytesize>``
+     This controls how much the demuxer is allowed to buffer ahead. The demuxer
+     will normally try to read ahead as much as necessary, or as much is
+diff --git a/demux/demux.c b/demux/demux.c
+index 296993b..afce3a2 100644
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -100,6 +100,9 @@ const struct m_sub_options demux_conf = {
+         {"cache", OPT_CHOICE(enable_cache,
+             {"no", 0}, {"auto", -1}, {"yes", 1})},
+         {"cache-on-disk", OPT_BOOL(disk_cache)},
++        {"demuxer-sub-cache", OPT_CHOICE(sub_cache, {"auto", -1}, {"no", 0}, {"yes", 1})},
++        {"demuxer-sub-cache-max-bytes", OPT_BYTE_SIZE(sub_cache_max), M_RANGE(0, M_MAX_MEM_BYTES)},
++        {"demuxer-sub-cache-track-bytes", OPT_BYTE_SIZE(sub_cache_track_max), M_RANGE(0, M_MAX_MEM_BYTES)},
+         {"demuxer-readahead-secs", OPT_DOUBLE(min_secs), M_RANGE(0, DBL_MAX)},
+         {"demuxer-hysteresis-secs", OPT_DOUBLE(hyst_secs), M_RANGE(0, DBL_MAX)},
+         {"demuxer-hysteresis-bytes", OPT_BYTE_SIZE(hyst_bytes),
+@@ -138,6 +141,9 @@ const struct m_sub_options demux_conf = {
+     .size = sizeof(struct demux_opts),
+     .defaults = &(const struct demux_opts){
+         .enable_cache = -1, // auto
++        .sub_cache = -1,
++        .sub_cache_max = 32 * 1024 * 1024,
++        .sub_cache_track_max = 4 * 1024 * 1024,
+         .max_bytes = 150 * 1024 * 1024,
+         .max_bytes_bw = 50 * 1024 * 1024,
+         .donate_fw = true,
+@@ -168,6 +174,13 @@ struct demux_internal {
+     struct demux_packet_pool *packet_pool;
+     struct stats_ctx *stats;
+
++    bool external_track;
++    uint64_t sub_limit, sub_track_limit, sub_bytes, sub_serial;
++    int64_t sub_hits, sub_evictions;
++    int sub_tracks;
++    double sub_start;
++    const char *sub_action;
++
+     bool can_cache;             // not a slave demuxer; caching makes sense
+     bool can_record;            // stream recording is allowed
+
+@@ -389,7 +402,14 @@ struct demux_queue {
+     size_t num_index;           // number of index entries (wraps on index_size)
+ };
+
++struct sub_packets {
++    struct demux_packet *head, *tail;
++    uint64_t bytes, serial;
++    bool gap;
++};
++
+ struct demux_stream {
++    struct sub_packets subs;
+     struct demux_internal *in;
+     struct sh_stream *sh;   // ds->sh->ds == ds
+     enum stream_type type;  // equals to sh->type
+@@ -896,6 +916,159 @@ static void wakeup_ds(struct demux_stream *ds)
+     }
+ }
+
++// 切轨缓存独立于可跳转区间。只持有压缩包引用，主副轨使用同一份时间轴。
++static bool cache_sub(struct demux_stream *ds)
++{
++    struct demux_internal *in = ds->in;
++    return ds->type == STREAM_SUB && in->sub_limit && !in->nav_active &&
++           !in->back_demuxing && !ds->sh->absent && !ds->sh->attached_picture;
++}
++
++static void drop_sub_packets(struct demux_stream *ds, bool pressure)
++{
++    struct demux_internal *in = ds->in;
++    struct sub_packets *q = &ds->subs;
++    if (q->head) {
++        // 立即释放媒体数据引用，避免池中空闲节点继续占用字幕预算。
++        for (struct demux_packet *dp = q->head; dp; dp = dp->next)
++            demux_packet_unref_contents(dp);
++        demux_packet_pool_prepend(in->packet_pool, q->head, q->tail);
++        in->sub_bytes -= q->bytes;
++        in->sub_tracks--;
++        if (pressure)
++            in->sub_evictions++;
++    }
++    *q = (struct sub_packets){.gap = pressure};
++}
++
++static void reset_sub_packets(struct demux_internal *in, bool pressure)
++{
++    for (int n = 0; n < in->num_streams; n++) {
++        struct demux_stream *ds = in->streams[n]->ds;
++        if (ds->type == STREAM_SUB)
++            drop_sub_packets(ds, pressure);
++    }
++}
++
++static void configure_sub_cache(struct demux_internal *in)
++{
++    struct demux_opts *opts = in->d_user->opts;
++    struct demuxer *d = in->d_thread;
++    bool supported = d->desc == &demuxer_desc_matroska || d->bluray_subs ||
++        (d->desc == &demuxer_desc_lavf && d->filetype &&
++         (!strcmp(d->filetype, "mpegts") || !strncmp(d->filetype, "matroska", 8)));
++    int subs = 0;
++    bool video = false;
++    for (int n = 0; n < in->num_streams; n++) {
++        struct sh_stream *sh = in->streams[n];
++        if (!sh->absent && !sh->attached_picture) {
++            subs += sh->type == STREAM_SUB;
++            video |= sh->type == STREAM_VIDEO;
++        }
++    }
++    bool enabled = supported && video && in->can_cache && !in->external_track &&
++        opts->enable_cache != 0 && opts->sub_cache && d->seekable &&
++        (opts->sub_cache > 0 ? subs > 0 : subs > 1);
++    uint64_t limit = enabled ? MPMIN(in->max_bytes / 8, (uint64_t)opts->sub_cache_max) : 0;
++    uint64_t track = MPMIN(limit / 4, (uint64_t)opts->sub_cache_track_max);
++    if (!track)
++        limit = 0;
++    if (limit != in->sub_limit || track != in->sub_track_limit) {
++        reset_sub_packets(in, in->demux_ts != MP_NOPTS_VALUE);
++        in->sub_limit = limit;
++        in->sub_track_limit = track;
++        in->tracks_switched = true;
++        in->sub_action = limit ? "ready" : "off";
++    }
++}
++
++// 蓝光 PGS 每个显示集可能跨越数个包，回收时只从新纪元重建。
++static bool sub_restart_point(struct demux_stream *ds, struct demux_packet *dp)
++{
++    const char *codec = ds->sh->codec->codec;
++    if (codec && !strcmp(codec, "hdmv_pgs_subtitle"))
++        return dp->len >= 11 && dp->buffer[0] == 0x16 && (dp->buffer[10] & 0x80);
++    return dp->keyframe;
++}
++
++// 长片达到上限时尽量只裁去已经播完的前缀，不在对象片段中间切开 PGS。
++static bool trim_sub_history(struct demux_stream *ds)
++{
++    struct demux_internal *in = ds->in;
++    struct sub_packets *q = &ds->subs;
++    if (!q->head || in->last_playback_pts == MP_NOPTS_VALUE)
++        return false;
++
++    struct demux_packet *keep = q->head;
++    for (struct demux_packet *dp = q->head; dp; dp = dp->next) {
++        if (dp->pts == MP_NOPTS_VALUE || dp->pts > in->last_playback_pts - 10 ||
++            dp->pts + dp->duration >= in->last_playback_pts)
++            break;
++        if (sub_restart_point(ds, dp))
++            keep = dp;
++    }
++    if (keep == q->head)
++        return false;
++
++    while (q->head != keep) {
++        struct demux_packet *old = q->head;
++        q->head = old->next;
++        uint64_t bytes = old->next->cum_pos - old->cum_pos;
++        q->bytes -= bytes;
++        in->sub_bytes -= bytes;
++        demux_packet_pool_push(in->packet_pool, old);
++    }
++    q->gap = true;
++    in->sub_evictions++;
++    return true;
++}
++
++static void save_sub_packet(struct demux_stream *ds, struct demux_packet *dp)
++{
++    struct demux_internal *in = ds->in;
++    struct sub_packets *q = &ds->subs;
++    size_t bytes = demux_packet_estimate_total_size(dp);
++    if (q->bytes + bytes > in->sub_track_limit) {
++        trim_sub_history(ds);
++        if (q->bytes + bytes > in->sub_track_limit)
++            drop_sub_packets(ds, true);
++    }
++    if (bytes > in->sub_track_limit)
++        return;
++
++    // 优先淘汰最久未写入的队列。超限后只接收完整起点，防止重放半套调色板。
++    while (in->sub_bytes + bytes > in->sub_limit) {
++        struct demux_stream *oldest = NULL;
++        for (int n = 0; n < in->num_streams; n++) {
++            struct demux_stream *s = in->streams[n]->ds;
++            if (s->subs.head && (!oldest || s->subs.serial < oldest->subs.serial))
++                oldest = s;
++        }
++        mp_assert(oldest);
++        if (!trim_sub_history(oldest))
++            drop_sub_packets(oldest, true);
++    }
++    if (!q->head && q->gap && !sub_restart_point(ds, dp))
++        return;
++    struct demux_packet *copy = demux_copy_packet(in->packet_pool, dp);
++    if (!copy) {
++        drop_sub_packets(ds, true);
++        return;
++    }
++    // 与主队列一致，按入队时的累计估算值精确扣减引用占用。
++    copy->cum_pos = q->bytes + (q->head ? q->head->cum_pos : 0);
++    if (q->tail) {
++        q->tail->next = copy;
++    } else {
++        q->head = copy;
++        in->sub_tracks++;
++    }
++    q->tail = copy;
++    q->serial = ++in->sub_serial;
++    q->bytes += bytes;
++    in->sub_bytes += bytes;
++}
++
+ static void update_stream_eager_state(struct demux_internal *in)
+ {
+     bool any_av_streams = false;
+@@ -938,6 +1111,10 @@ void demux_set_stream_absent(demuxer_t *demuxer, struct sh_stream *sh,
+         MP_VERBOSE(in, "stream %d is %s\n", sh->index,
+                    absent ? "absent" : "present");
+         sh->absent = absent;
++        if (sh->type == STREAM_SUB) {
++            drop_sub_packets(sh->ds, true);
++            configure_sub_cache(in);
++        }
+         update_stream_eager_state(in);
+     }
+     mp_mutex_unlock(&in->lock);
+@@ -1051,6 +1228,8 @@ static void demux_add_sh_stream_locked(struct demux_internal *in,
+     }
+
+     update_stream_selection_state(in, sh->ds);
++    if (in->current_range && (sh->type == STREAM_SUB || sh->type == STREAM_VIDEO))
++        configure_sub_cache(in);
+
+     switch (ds->type) {
+     case STREAM_AUDIO:
+@@ -2149,6 +2328,69 @@ static void record_packet(struct demux_internal *in, struct demux_packet *dp)
+         write_dump_packet(in, dp);
+ }
+
++static void enqueue_packet(struct demux_stream *ds, struct demux_packet *dp,
++                           double ts, bool replay)
++{
++    struct sh_stream *stream = ds->sh;
++    struct demux_internal *in = ds->in;
++    struct demux_queue *queue = ds->queue;
++    queue->correct_pos &= dp->pos >= 0 && dp->pos > queue->last_pos;
++    queue->correct_dts &= dp->dts != MP_NOPTS_VALUE && dp->dts > queue->last_dts;
++    queue->last_pos = dp->pos;
++    queue->last_dts = dp->dts;
++    ds->global_correct_pos &= queue->correct_pos;
++    ds->global_correct_dts &= queue->correct_dts;
++
++    // (keep in mind that even if the reader went out of data, the queue is not
++    // necessarily empty due to the backbuffer)
++    if (!ds->reader_head && (!ds->skip_to_keyframe || dp->keyframe)) {
++        ds->reader_head = dp;
++        ds->skip_to_keyframe = false;
++    }
++
++    size_t bytes = demux_packet_estimate_total_size(dp);
++    in->total_bytes += bytes;
++    dp->cum_pos = queue->tail_cum_pos;
++    queue->tail_cum_pos += bytes;
++
++    if (queue->tail) {
++        // next packet in stream
++        queue->tail->next = dp;
++        queue->tail = dp;
++    } else {
++        // first packet in stream
++        queue->head = queue->tail = dp;
++    }
++
++    if (!ds->ignore_eof) {
++        // obviously not true anymore
++        ds->eof = false;
++        if (!replay)
++            in->eof = false;
++    }
++
++    // For video, PTS determination is not trivial, but for other media types
++    // distinguishing PTS and DTS is not useful.
++    if (stream->type != STREAM_VIDEO && dp->pts == MP_NOPTS_VALUE)
++        dp->pts = dp->dts;
++
++    if (ts != MP_NOPTS_VALUE && (ts > queue->last_ts || ts + 10 < queue->last_ts))
++        queue->last_ts = ts;
++    if (ds->base_ts == MP_NOPTS_VALUE)
++        ds->base_ts = queue->last_ts;
++
++    const char *num_pkts = queue->head == queue->tail ? "1" : ">1";
++    uint64_t fw_bytes = get_forward_buffered_bytes(ds);
++    MP_TRACE(in, "append packet to %s: size=%zu pts=%f dts=%f pos=%"PRIi64" "
++             "[num=%s size=%zd]\n", stream_type_name(stream->type),
++             dp->len, dp->pts, dp->dts, dp->pos, num_pkts, (size_t)fw_bytes);
++
++    adjust_seek_range_on_packet(ds, dp);
++
++    // May need to reduce backward cache.
++    prune_old_packets(in);
++}
++
+ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+ {
+     struct demux_stream *ds = stream ? stream->ds : NULL;
+@@ -2163,6 +2405,14 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+
+     struct demux_internal *in = ds->in;
+
++    if (cache_sub(ds) && !in->seeking && !ds->refreshing) {
++        save_sub_packet(ds, dp);
++        // 未选字幕只供切轨重放，不能推进音视频读指针或稀疏字幕时钟。
++        if (!ds->selected) {
++            demux_packet_pool_push(in->packet_pool, dp);
++            return;
++        }
++    }
+     in->after_seek = false;
+     in->after_seek_to_start = false;
+
+@@ -2217,60 +2467,7 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+         }
+     }
+
+-    queue->correct_pos &= dp->pos >= 0 && dp->pos > queue->last_pos;
+-    queue->correct_dts &= dp->dts != MP_NOPTS_VALUE && dp->dts > queue->last_dts;
+-    queue->last_pos = dp->pos;
+-    queue->last_dts = dp->dts;
+-    ds->global_correct_pos &= queue->correct_pos;
+-    ds->global_correct_dts &= queue->correct_dts;
+-
+-    // (keep in mind that even if the reader went out of data, the queue is not
+-    // necessarily empty due to the backbuffer)
+-    if (!ds->reader_head && (!ds->skip_to_keyframe || dp->keyframe)) {
+-        ds->reader_head = dp;
+-        ds->skip_to_keyframe = false;
+-    }
+-
+-    size_t bytes = demux_packet_estimate_total_size(dp);
+-    in->total_bytes += bytes;
+-    dp->cum_pos = queue->tail_cum_pos;
+-    queue->tail_cum_pos += bytes;
+-
+-    if (queue->tail) {
+-        // next packet in stream
+-        queue->tail->next = dp;
+-        queue->tail = dp;
+-    } else {
+-        // first packet in stream
+-        queue->head = queue->tail = dp;
+-    }
+-
+-    if (!ds->ignore_eof) {
+-        // obviously not true anymore
+-        ds->eof = false;
+-        in->eof = false;
+-    }
+-
+-    // For video, PTS determination is not trivial, but for other media types
+-    // distinguishing PTS and DTS is not useful.
+-    if (stream->type != STREAM_VIDEO && dp->pts == MP_NOPTS_VALUE)
+-        dp->pts = dp->dts;
+-
+-    if (ts != MP_NOPTS_VALUE && (ts > queue->last_ts || ts + 10 < queue->last_ts))
+-        queue->last_ts = ts;
+-    if (ds->base_ts == MP_NOPTS_VALUE)
+-        ds->base_ts = queue->last_ts;
+-
+-    const char *num_pkts = queue->head == queue->tail ? "1" : ">1";
+-    uint64_t fw_bytes = get_forward_buffered_bytes(ds);
+-    MP_TRACE(in, "append packet to %s: size=%zu pts=%f dts=%f pos=%"PRIi64" "
+-             "[num=%s size=%zd]\n", stream_type_name(stream->type),
+-             dp->len, dp->pts, dp->dts, dp->pos, num_pkts, (size_t)fw_bytes);
+-
+-    adjust_seek_range_on_packet(ds, dp);
+-
+-    // May need to reduce backward cache.
+-    prune_old_packets(in);
++    enqueue_packet(ds, dp, ts, false);
+
+     // Possibly update duration based on highest TS demuxed (but ignore subs).
+     if (stream->type != STREAM_SUB) {
+@@ -2335,6 +2532,12 @@ static bool read_packet(struct demux_internal *in)
+     uint64_t total_fw_bytes = 0;
+     for (int n = 0; n < in->num_streams; n++)
+         total_fw_bytes += get_forward_buffered_bytes(in->streams[n]->ds);
++    // 音视频有优先权。未选轨不驱动预读，也不能触发队列溢出或伪 EOF。
++    if (in->sub_bytes && total_fw_bytes + in->sub_bytes >= in->max_bytes) {
++        MP_VERBOSE(in, "Subtitle cache released under forward pressure: %"PRIu64" bytes\n",
++                   in->sub_bytes);
++        reset_sub_packets(in, true);
++    }
+     if (in->hyst_bytes > 0 && total_fw_bytes <= in->hyst_bytes)
+         in->hyst_active = false;
+     for (int n = 0; n < in->num_streams; n++) {
+@@ -2474,11 +2677,12 @@ static void prune_old_packets(struct demux_internal *in)
+             struct demux_stream *ds = in->streams[n]->ds;
+             fw_bytes += get_forward_buffered_bytes(ds);
+         }
++        uint64_t reserved = fw_bytes + in->sub_bytes;
+         uint64_t max_avail = in->max_bytes_bw;
+         // Backward cache (if enabled at all) can use unused forward cache.
+         // Still leave 1 byte free, so the read_packet logic doesn't get stuck.
+-        if (max_avail && in->max_bytes > (fw_bytes + 1) && in->d_user->opts->donate_fw)
+-            max_avail += in->max_bytes - (fw_bytes + 1);
++        if (max_avail && in->max_bytes > (reserved + 1) && in->d_user->opts->donate_fw)
++            max_avail += in->max_bytes - (reserved + 1);
+         if (in->total_bytes - fw_bytes <= max_avail)
+             break;
+
+@@ -2608,6 +2812,10 @@ static void execute_seek(struct demux_internal *in)
+     in->seeking = false;
+     in->seeking_in_progress = pts;
+     in->demux_ts = MP_NOPTS_VALUE;
++    reset_sub_packets(in, false);
++    if (in->sub_limit)
++        in->sub_action = "ready";
++    in->sub_start = flags & SEEK_FACTOR ? MP_NOPTS_VALUE : pts;
+     in->low_level_seeks += 1;
+     in->after_seek = true;
+     in->after_seek_to_start =
+@@ -2696,6 +2904,7 @@ static void update_opts(struct demuxer *demuxer)
+         in->enable_recording = in->can_record;
+     }
+
++    configure_sub_cache(in);
+     // In case the cache was reduced in size.
+     prune_old_packets(in);
+
+@@ -3302,6 +3511,8 @@ void demux_set_nav_active(demuxer_t *demuxer, bool active)
+
+     mp_mutex_lock(&in->lock);
+     if (in->nav_active != active) {
++        reset_sub_packets(in, true);
++        in->sub_action = active ? "off" : "ready";
+         in->nav_active = active;
+         mp_cond_signal(&in->wakeup);
+     }
+@@ -3588,6 +3799,8 @@ static struct demuxer *open_given_type(struct mpv_global *global,
+         .log = demuxer->log,
+         .packet_pool = demux_packet_pool_get(global),
+         .stats = stats_ctx_create(in, global, "demuxer"),
++        .external_track = params->external_track,
++        .sub_start = MP_NOPTS_VALUE,
+         .can_cache = params->is_top_level,
+         .can_record = params->stream_record,
+         .d_thread = talloc(demuxer, struct demuxer),
+@@ -3802,6 +4015,7 @@ void demux_flush(demuxer_t *demuxer)
+     mp_assert(demuxer == in->d_user);
+
+     mp_mutex_lock(&in->lock);
++    reset_sub_packets(in, false);
+     clear_reader_state(in, true);
+     for (int n = 0; n < in->num_ranges; n++)
+         clear_cached_range(in, in->ranges[n]);
+@@ -4284,6 +4498,50 @@ static void refresh_track(struct demux_internal *in, struct sh_stream *stream,
+     }
+ }
+
++// 用户侧会把字幕的参考位置提前十秒。判断命中时使用真实播放时间。
++static bool replay_sub_packets(struct demux_stream *ds, double ref_pts)
++{
++    struct demux_internal *in = ds->in;
++    struct sub_packets *q = &ds->subs;
++    if (!cache_sub(ds) || ref_pts == MP_NOPTS_VALUE || in->seeking ||
++        in->seeking_in_progress != MP_NOPTS_VALUE || ds->queue->head || !q->head)
++        return false;
++
++    double pts = ref_pts - in->ts_offset + 10.0;
++    double first = MP_PTS_OR_DEF(q->head->pts, q->head->dts);
++    bool disc = in->d_thread->bluray_subs;
++    bool gap = q->gap && (first == MP_NOPTS_VALUE || first > pts);
++    if (!disc && (gap || (in->sub_start != MP_NOPTS_VALUE && pts < in->sub_start)))
++        return false;
++
++    // 保留仍在显示的长时文本事件。PGS 只从完整纪元起点重建。
++    const char *codec = ds->sh->codec->codec;
++    bool pgs = codec && !strcmp(codec, "hdmv_pgs_subtitle");
++    struct demux_packet *from = q->head;
++    for (struct demux_packet *dp = from; dp; dp = dp->next) {
++        if (dp->pts == MP_NOPTS_VALUE || dp->pts > pts)
++            break;
++        if (!pgs && (dp->pts > pts - 10 || dp->pts + dp->duration >= pts))
++            break;
++        if (sub_restart_point(ds, dp))
++            from = dp;
++    }
++    for (struct demux_packet *dp = from; dp; dp = dp->next) {
++        struct demux_packet *copy = demux_copy_packet(in->packet_pool, dp);
++        if (!copy) {
++            ds_clear_reader_queue_state(ds);
++            clear_queue(ds->queue);
++            return false;
++        }
++        enqueue_packet(ds, copy, MP_PTS_OR_DEF(dp->dts, dp->pts), true);
++    }
++    in->sub_hits++;
++    in->sub_action = gap ? "partial" : "replay";
++    MP_VERBOSE(in, "Subtitle cache %s track=%d pts=%.3f bytes=%"PRIu64"\n",
++               in->sub_action, ds->index, pts, q->bytes);
++    return true;
++}
++
+ static bool select_track(struct demux_internal *in,
+                          struct sh_stream *stream,
+                          double ref_pts, bool selected)
+@@ -4295,8 +4553,11 @@ static bool select_track(struct demux_internal *in,
+     ds->selected = selected;
+     update_stream_selection_state(in, ds);
+     in->tracks_switched = true;
+-    if (ds->selected)
++    if (selected && !replay_sub_packets(ds, ref_pts)) {
++        if (cache_sub(ds) && ref_pts != MP_NOPTS_VALUE && !in->after_seek)
++            in->sub_action = "miss";
+         refresh_track(in, stream, ref_pts);
++    }
+     return true;
+ }
+
+@@ -4362,6 +4623,8 @@ void demux_set_stream_codec(struct demuxer *demuxer, struct sh_stream *sh,
+     mp_assert(sh->ds); // stream must have been added
+
+     mp_mutex_lock(&in->lock);
++    if (sh->type == STREAM_SUB)
++        drop_sub_packets(sh->ds, true);
+     sh->ds->staged_codec = codec;
+     in->events |= DEMUX_EVENT_CODEC;
+     mp_mutex_unlock(&in->lock);
+@@ -4397,6 +4660,27 @@ bool demux_stream_is_selected(struct sh_stream *stream)
+     return r;
+ }
+
++// 数据生产与逻辑选轨分开，避免触发多余的解码器或原盘导航操作。
++bool demux_stream_should_read(struct sh_stream *stream)
++{
++    if (!stream)
++        return false;
++    struct demux_stream *ds = stream->ds;
++    mp_mutex_lock(&ds->in->lock);
++    bool read = ds->selected || cache_sub(ds);
++    mp_mutex_unlock(&ds->in->lock);
++    return read;
++}
++
++bool demux_sub_cache_active(struct demuxer *demuxer)
++{
++    struct demux_internal *in = demuxer->in;
++    mp_mutex_lock(&in->lock);
++    bool active = in->sub_limit && !in->nav_active && !in->back_demuxing;
++    mp_mutex_unlock(&in->lock);
++    return active;
++}
++
+ // Return true if the last EOF returned for the stream was a lazy one, i.e. the
+ // demuxer could still read: the stream is not eager (sparse video, subtitles,
+ // a stream absent from the current data), or it was starved by a queue
+@@ -4884,7 +5168,13 @@ void demux_get_reader_state(struct demuxer *demuxer, struct demux_reader_state *
+             .end = MP_NOPTS_VALUE,
+             .duration = -1,
+         },
+-        .total_bytes = in->total_bytes,
++        .total_bytes = in->total_bytes + in->sub_bytes,
++        .sub_cache_bytes = in->sub_bytes,
++        .sub_cache_limit = in->nav_active || in->back_demuxing ? 0 : in->sub_limit,
++        .sub_cache_tracks = in->sub_tracks,
++        .sub_cache_hits = in->sub_hits,
++        .sub_cache_evictions = in->sub_evictions,
++        .sub_cache_action = in->sub_action ? in->sub_action : "off",
+         .seeking = in->seeking_in_progress,
+         .low_level_seeks = in->low_level_seeks,
+         .ts_last = in->demux_ts,
+diff --git a/demux/demux.h b/demux/demux.h
+index 00e3f5a..6d44272 100644
+--- a/demux/demux.h
++++ b/demux/demux.h
+@@ -49,6 +49,9 @@ struct demux_reader_state {
+     struct demux_ctrl_ts_info ts_per_stream[STREAM_TYPE_COUNT];
+     int64_t total_bytes;
+     int64_t fw_bytes;
++    int64_t sub_cache_bytes, sub_cache_limit, sub_cache_hits, sub_cache_evictions;
++    int sub_cache_tracks;
++    const char *sub_cache_action;
+     int64_t file_cache_bytes;
+     double seeking; // current low level seek target, or NOPTS
+     int low_level_seeks; // number of started low level seeks
+@@ -65,6 +68,8 @@ extern const struct m_sub_options demux_conf;
+
+ struct demux_opts {
+     int enable_cache;
++    int sub_cache;
++    int64_t sub_cache_max, sub_cache_track_max;
+     bool disk_cache;
+     int64_t max_bytes;
+     int64_t max_bytes_bw;
+@@ -205,6 +210,7 @@ typedef struct demux_attachment
+ } demux_attachment_t;
+
+ struct demuxer_params {
++    bool external_track;
+     bool is_top_level; // if true, it's not a sub-demuxer (enables cache etc.)
+     int depth;         // depth of the demuxer tree, 0 for top-level, each
+                        // nested demuxer increases depth by 1
+@@ -242,6 +248,7 @@ typedef struct demuxer {
+     // timestamps restart per title, so cached packet ranges become stale
+     // without notice and must never be used to satisfy seeks.
+     bool no_cache_seeking;
++    bool bluray_subs; // 仅在蓝光外层时间轴缓存字幕
+     // The file data was fully read, and there is no need to keep the stream
+     // open, keep the cache active, or to run the demuxer thread. Generating
+     // packets is not slow either (unlike e.g. libavdevice pseudo-demuxers).
+@@ -309,6 +316,8 @@ int demux_read_packet_async(struct sh_stream *sh, struct demux_packet **out_pkt)
+ int demux_read_packet_async_until(struct sh_stream *sh, double min_pts,
+                                   struct demux_packet **out_pkt);
+ bool demux_stream_is_selected(struct sh_stream *stream);
++bool demux_stream_should_read(struct sh_stream *stream);
++bool demux_sub_cache_active(struct demuxer *demuxer);
+ bool demux_stream_eof_is_lazy(struct sh_stream *stream);
+ bool demux_stream_has_packets(struct sh_stream *stream);
+ void demux_set_stream_wakeup_cb(struct sh_stream *sh,
+diff --git a/demux/demux_disc.c b/demux/demux_disc.c
+index 5e5fc63..c105d1f 100644
+--- a/demux/demux_disc.c
++++ b/demux/demux_disc.c
+@@ -686,6 +686,15 @@ static void d_seek(demuxer_t *demuxer, double seek_pts, int flags)
+         MP_VERBOSE(demuxer, "resync seek for disc jump (id %u), "
+                    "slave reopen pending\n", nav.discontinuity_id);
+     } else {
++        // 精确定位允许播放器丢弃目标前的画面，同时让字幕解码器重建 PGS 显示集。
++        // 保持交互菜单、导航跳转、关键帧定位与反向播放原有的落点。
++        if (p->is_bd && !nav.nav_active && !nav.menu_active && seek_pts > 0 &&
++            (flags & SEEK_HR) && !(flags & SEEK_FORWARD) && demux_sub_cache_active(demuxer))
++        {
++            double target = seek_pts;
++            seek_pts = MPMAX(0.0, target - 10.0);
++            MP_VERBOSE(demuxer, "PGS preroll %.3f -> %.3f\n", seek_pts, target);
++        }
+         MP_VERBOSE(demuxer, "seek to: %f\n", seek_pts);
+         struct stream_seek_req req = {
+             .target = seek_pts,
+@@ -1016,7 +1025,7 @@ static bool d_read_packet(struct demuxer *demuxer, struct demux_packet **out_pkt
+     // The one-shot menu subpicture must be captured even before any sub
+     // track is selected.
+     bool dvd_sub = p->is_dvd && sh->type == STREAM_SUB;
+-    if (!demux_stream_is_selected(sh) && !dvd_sub) {
++    if (!demux_stream_should_read(sh) && !dvd_sub) {
+         talloc_free(pkt);
+         return true;
+     }
+@@ -1197,6 +1206,7 @@ static int d_open(demuxer_t *demuxer, enum demux_check check)
+     demuxer->seekable = true;
+     demuxer->partially_seekable = !p->is_cdda;
+     demuxer->no_cache_seeking = !p->is_cdda;
++    demuxer->bluray_subs = p->is_bd;
+
+     sync_streams(demuxer);
+     add_still_stream(demuxer);
+diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
+index e4a48c2..0e8d3dd 100644
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -646,7 +646,7 @@ static void select_tracks(struct demuxer *demuxer, int start)
+     for (int n = start; n < priv->num_streams; n++) {
+         struct sh_stream *stream = priv->streams[n]->sh;
+         AVStream *st = priv->avfc->streams[n];
+-        bool selected = stream && demux_stream_is_selected(stream) &&
++        bool selected = stream && demux_stream_should_read(stream) &&
+                         !stream->attached_picture;
+         if (!selected && priv->streams[n]->dovi_split) {
+             struct sh_stream *el =
+@@ -1800,7 +1800,7 @@ static bool demux_lavf_read_packet(struct demuxer *demux,
+                                     ? mp_dovi_split_el_stream(info->dovi_split)
+                                     : NULL;
+     bool need_for_split = split_el && demux_stream_is_selected(split_el);
+-    if (!demux_stream_is_selected(stream) && !need_for_split) {
++    if (!demux_stream_should_read(stream) && !need_for_split) {
+         av_packet_free(&pkt);
+         return true; // don't signal EOF if skipping a packet
+     }
+diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
+index d3e565e..5c2a1b4 100644
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -3144,7 +3144,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+                                     ? mp_dovi_split_el_stream(track->dovi_split)
+                                     : NULL;
+     bool need_for_split = split_el && demux_stream_is_selected(split_el);
+-    if (!demux_stream_is_selected(stream) && !need_for_split)
++    if (!demux_stream_should_read(stream) && !need_for_split)
+         return 0;
+
+     current_pts = tc / 1e9 - track->codec_delay;
+@@ -3631,7 +3631,7 @@ static void demux_mkv_seek(demuxer_t *demuxer, double seek_pts, int flags)
+     int preroll_opt = mkv_d->opts->subtitle_preroll;
+     if (preroll_opt == 1 || (preroll_opt == 2 && mkv_d->index_has_durations))
+         flags |= SEEK_HR;
+-    if (!st_active[STREAM_SUB])
++    if (!st_active[STREAM_SUB] && !demux_sub_cache_active(demuxer))
+         flags &= ~SEEK_HR;
+
+     // Adjust the target a little bit to catch cases where the target position
+diff --git a/player/command.c b/player/command.c
+index 7c7225c..db45544 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -1779,6 +1779,12 @@ static int mp_property_demuxer_cache_state(void *ctx, struct m_property *prop,
+     node_map_add_flag(r, "idle", s.idle);
+     node_map_add_int64(r, "total-bytes", s.total_bytes);
+     node_map_add_int64(r, "fw-bytes", s.fw_bytes);
++    node_map_add_int64(r, "sub-cache-bytes", s.sub_cache_bytes);
++    node_map_add_int64(r, "sub-cache-limit", s.sub_cache_limit);
++    node_map_add_int64(r, "sub-cache-tracks", s.sub_cache_tracks);
++    node_map_add_int64(r, "sub-cache-hits", s.sub_cache_hits);
++    node_map_add_int64(r, "sub-cache-evictions", s.sub_cache_evictions);
++    node_map_add_string(r, "sub-cache-action", s.sub_cache_action);
+     if (s.file_cache_bytes >= 0)
+         node_map_add_int64(r, "file-cache-bytes", s.file_cache_bytes);
+     if (s.bytes_per_second > 0)
+diff --git a/player/loadfile.c b/player/loadfile.c
+index 8e18ac6..bb2b65c 100644
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -987,6 +987,7 @@ int mp_add_external_file(struct MPContext *mpctx, char *filename,
+
+     struct demuxer_params params = {
+         .is_top_level = true,
++        .external_track = true,
+         .stream_flags = STREAM_ORIGIN_DIRECT,
+         .allow_playlist_create = false,
+     };

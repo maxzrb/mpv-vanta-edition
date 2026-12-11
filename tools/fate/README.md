@@ -113,6 +113,7 @@ python -X utf8 tools/test-hq-3fp-output-fate.py
 - HDR 直出的软件验证采用模拟 HDR 桌面状态及原版 3FP 的强制 scRGB 接口。比较 PQ／HLG、10 位 Rec.709 和 Display P3 的实际浮点值，D3D11 额外检查传给 DXGI 的静态 HDR10 数据和 SDR 的空数据块。实际 HDR 显示器和光学表现需在对应设备上验收。
 - 12 位有限范围输入在灰阶带内使用相邻的 Y 码 800、801、802、803。两个后端逐通道核对四级灰阶在 FP16 读回中各自可分。D3D11 同时核对成功协商的 DXGI 色彩空间。
 - HEVC 使用真实 SEI 覆盖单、双、三窗口 HDR10+、无效膝点、空元数据和 Vivid PQ／HLG。`ref/hq-3fp-dynamic` 来自固定版本原版 3FP 的色块读回和 HDR 信令诊断。各样本的 HDR 直出 RGB 已与对应基层的 FP16 参考逐项核对。另在同一个 D3D11 实例依次播放 1000、1010、1040 nit 的场景，核对 2% 阈值和母版亮度。结果位于 `tmp/modernization/hq-3fp-output-fate/actual.json`。
+- HQ 输出矩阵会快速连续创建多个 D3D11 诊断进程，旧核心和修复版都出现过一次上下文初始化停滞。该回归只对 `wait_video()` 的“视频尚未开始播放”最多重试三次；像素、HDR 元数据、场景信令和参考比较仍只执行一次，不会用重试掩盖颜色错误。
 
 ### HDR10+ 场景保持期限
 
@@ -248,3 +249,47 @@ python -X utf8 tools/test-decode-pool-fate.py
 - 固定输入为 `samples/decode-pool.lua`，参考输出为 `ref/decode-pool`。
 - 验证 `128/256/384/512/768/2048 MiB` 档、单路 640 MiB 上限、`ceil(fps×150ms)+2` look-ahead 及单路 `8/5/3/2` 帧上限。开局仍按帧字节选档，并按常规内存预算截断。
 - 动态用例覆盖无新增帧的档位跳过、最多第 2 档的预爬升上限、解码及呈现瓶颈。还验证连续严重压力下有界增一帧、系统预算不足、手动禁用增长、健康窗口与中断后保留预算，以及 2 秒 settle。每步同时对照档位、有效帧数与实际设置的字节上限。
+
+## HDR 字幕与界面
+
+在现有 v1.7.0 核心补丁之后应用 `tools/patches/mpv/hdr-subs.patch`，构建启用 gpu-next 的 Windows mpv。以下命令在 MSYS2 UCRT64 的 FFmpeg 构建目录运行。将 `HDR_MPV` 和 `HDR_PYTHON` 指向候选播放器与 Windows Python。GNU Make 的 `MAKEFILES` 以空白分隔，示例将规则复制到构建目录。
+
+```bash
+HDR_ROOT="/c/Program portable/mpv2"
+cp "$HDR_ROOT/tools/fate/hdr-subs.mak" ./hdr-subs.mak
+make MAKEFILES=hdr-subs.mak HDR_ROOT="$HDR_ROOT" HDR_MPV="$HDR_MPV" HDR_PYTHON="$HDR_PYTHON" \
+    fate-hdr-subs-d3d11 fate-hdr-subs-vulkan
+```
+
+- `samples/hdr-subs.json` 固定白块 SUP 字节、SRT、ASS 和 OSD 绘图。仓库随附 FFmpeg 生成 PQ、UHD PQ、HLG 和 SDR 画面。两个目标复用现有 mpv IPC 测试入口，`fate-run.sh` 用 `rawdiff` 对照 `ref/hdr-subs`。
+- 读取 gpu-next 窗口截图中的 PQ 码值，允许量化误差 1 级。图形字幕原生 PQ 路径下指定数值会把 203 nit 参考白映射到所选档位，自动档保留源元数据。双 PGS 测试读取实际提交的图层色彩空间，同时检查 SDR 切换亮度后的逐像素一致性。菜单测试在独立配置中验证首次设置、重启和恢复自动档。
+- `force-rgba-osd` 使用实际 BGRA OSD 图层核对 `osd-hdr-peak`，固定行为为 `before=203 after=400`，防止强制 RGBA 路径再次回落到文本字幕设置。
+- PowerShell 单独复测可运行 `python -X utf8 tools/test-hdr-subs-fate.py --mpv <候选目录>/mpv.exe --gpu-api d3d11`，另一个后端为 `vulkan`。日志、画面和实际输出位于 `tmp/modernization/hdr-subs/`。
+
+## 内封字幕缓存
+
+Windows 核心在应用 `hdr-subs.patch` 后应用 `tools/patches/mpv/sub-cache.patch`。测试使用 Windows Python、Pillow、仓库中的 FFmpeg 和现有 mpv IPC 入口。用 tsMuxer 2.7.0 命令行版生成固定输入，指定一个新建的目录。网络目标另需 rclone，在本机回环地址临时提供只读 Range 访问。
+
+```powershell
+python -X utf8 tools/make-sub-cache-samples.py --output tmp/modernization/sub-cache-final/fixtures --tsmuxer <tsmuxer.exe>
+```
+
+在 MSYS2 UCRT64 的 FFmpeg 构建目录，设置 `SUB_CACHE_MPV`、`SUB_CACHE_PYTHON` 和 `SUB_CACHE_RCLONE` 为对应程序的绝对路径。两个渲染后端通过 `SUB_CACHE_GPU=d3d11` 或 `SUB_CACHE_GPU=vulkan` 切换。
+
+```bash
+SUB_CACHE_ROOT="/c/Program portable/mpv2"
+cp "$SUB_CACHE_ROOT/tools/fate/sub-cache.mak" ./sub-cache.mak
+make MAKEFILES=sub-cache.mak SUB_CACHE_ROOT="$SUB_CACHE_ROOT" \
+    SUB_CACHE_PYTHON="$SUB_CACHE_PYTHON" SUB_CACHE_MPV="$SUB_CACHE_MPV" \
+    SUB_CACHE_RCLONE="$SUB_CACHE_RCLONE" SUB_CACHE_GPU=d3d11 \
+    SUB_CACHE_SAMPLES="$SUB_CACHE_ROOT/tmp/modernization/sub-cache-final/fixtures" \
+    fate-sub-cache-files fate-sub-cache-disc fate-sub-cache-limits fate-sub-cache-network \
+    fate-sub-cache-settings
+```
+
+- `samples/sub-cache.json` 定义视频源、静音音轨、PGS 的左右位置、显示时间和缓存配置。输出逐字匹配 `ref/sub-cache-*`。切轨次数以切换前后的 `debug-low-level-seeks` 和 `sub-cache-hits` 之差核算，主动定位的跳转单独处理。
+- `files` 通过真实主副轨、外挂和快速切换检查 SRT，读取 GPU 窗口内的左右白块检查 MKV、M2TS。也检查关闭、重开、片内定位及回切。
+- `disc` 验证顺播和第 16 秒起播，随后精确定位至 30、2、17 秒，再播放至下一句。输入包括 BDMV 目录、ISO 与三段 M2TS 组成的播放列表。
+- `limits` 使用空视频输出，验证单轨自动跳过、强制单轨、关闭缓存、8 MiB 前向预算、单轨 1 KiB 回收与回读、32 轨高密度图形字幕播至末尾。网络目标验证可定位 HTTP MKV 的缓存命中与切换。
+- `settings` 从真实原生菜单解析三条缓存命令，触发“关闭”后核对偏好文件，再重启确认仍为关闭并检查菜单勾选状态，最后经同一菜单恢复自动档。
+- 临时复测可用 `python -X utf8 tools/test-sub-cache-fate.py --mpv <mpv.exe> --samples <样本目录> --case disc --gpu-api d3d11`。实际输出和日志位于 `tmp/modernization/sub-cache-final/`。播放器常驻统计页按 `I` 后按 `3` 查看字幕缓存占用、容量、轨数、命中、回收和最近切换状态。

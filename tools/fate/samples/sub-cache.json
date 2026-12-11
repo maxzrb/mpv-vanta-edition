@@ -1,0 +1,10 @@
+{
+  "video": "testsrc2=size=1920x1080:rate=24:duration=36,drawbox=x=0:y=300:w=iw:h=300:color=black:t=fill",
+  "audio": "anullsrc=r=48000:cl=stereo:d=36",
+  "starts": [0.5, 8, 15, 22, 29],
+  "duration": 6,
+  "positions": [300, 1500],
+  "y": 400,
+  "stress_tracks": 32,
+  "cache": ["--cache=yes", "--demuxer-max-bytes=300MiB", "--demuxer-max-back-bytes=50MiB", "--cache-secs=15", "--demuxer-readahead-secs=15"]
+}

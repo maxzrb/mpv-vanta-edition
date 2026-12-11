@@ -14,9 +14,17 @@ local root = mp.find_config_file('.') or mp.command_native({'expand-path', '~~/'
 local path = utils.join_path(root, o.properties_path)
 local pending, observed = {}, {}
 local names = {}
+local hdr_subs = mp.get_property_native('option-info/image-subs-colorspace') ~= nil
 for name in o.properties:gmatch('[^,]+') do
     name = name:match('^%s*(.-)%s*$')
-    if name ~= '' then names[#names + 1] = name end
+    -- 与旧核心共用偏好文件时，跳过它不支持的选项和自动峰值。
+    local supported = hdr_subs or (name ~= 'osd-hdr-peak' and name ~= 'image-subs-colorspace')
+    if name == 'demuxer-sub-cache' then
+        supported = mp.get_property_native('option-info/' .. name) ~= nil
+    end
+    if name ~= '' and supported then
+        names[#names + 1] = name
+    end
 end
 
 local function parse(bytes)
@@ -50,6 +58,7 @@ if bytes ~= nil then saved, parse_err = parse(bytes) end
 if read_err or parse_err then msg.error(read_err or parse_err) end
 for _, name in ipairs(names) do
     if saved and saved[name] ~= nil
+        and (hdr_subs or name ~= 'image-subs-hdr-peak' or saved[name] ~= 'auto')
         and not mp.get_property_bool('option-info/' .. name .. '/set-from-commandline', false)
         and not mp.get_property_bool('option-info/' .. name .. '/set-locally', false) then
         local ok, err = mp.set_property_native(name, saved[name])

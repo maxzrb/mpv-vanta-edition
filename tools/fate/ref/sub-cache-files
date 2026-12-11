@@ -1,0 +1,6 @@
+srt off dual external rapid A-1 seeks=0
+mkv A-B-A hits=2 seeks=0
+mkv off-B seeks=0
+mkv seek-16 A-B-A hits=2 seeks=0
+m2ts A-B-A hits=2 seeks=0
+m2ts off-B seeks=0

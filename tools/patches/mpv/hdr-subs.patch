@@ -1,0 +1,359 @@
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -2870,9 +2870,18 @@
+     canvas size. Can be useful to test broken subtitles, which often happen
+     when the video was transcoded, while attempting to keep the old subtitles.
+ 
+-``--image-subs-hdr-peak=<sdr|video|video-static|video-dynamic|10-10000>``
++``--image-subs-colorspace=<auto|video|sdr>``
++    Select the color space of each bitmap subtitle in ``--vo=gpu-next``.
++    With ``auto`` (default), HDR sources use sRGB except for embedded PGS
++    on video at least 3840 pixels wide or 2160 pixels high. SDR sources
++    retain video colors. Use ``video`` or ``sdr`` to override both tracks.
++
++``--image-subs-hdr-peak=<auto|sdr|video|video-static|video-dynamic|10-10000>``
+     Controls the image subtitle diffuse white level in cd/m² (nits) for HDR
+-    videos (default: 1000). ``sdr`` is 203 cd/m² for standard SDR white,
++    videos. ``auto`` (default) preserves native HDR metadata or uses
++    203 cd/m² for sRGB subtitles. Numeric settings on native PQ subtitles
++    remap the 203 cd/m² reference white and cap brighter components.
++    ``sdr`` is 203 cd/m² for standard SDR white,
+     ``video`` uses all video metadata including peak detection,
+     ``video-dynamic`` uses only per-scene video metadata,
+     ``video-static`` uses only static video metadata, (``--vo=gpu-next`` only)
+@@ -2880,9 +2889,13 @@
+     This also affects image subtitle brightness in HDR tone mapping with
+     ``--blend-subtitles=<yes|video>``.
+ 
++``--osd-hdr-peak=<auto|sdr|10-10000>``
++    Controls OSD and ASS interface brightness independently of subtitles.
++    It uses the same units and default as ``--sub-hdr-peak``.
++
+ ``--sub-hdr-peak=<auto|sdr|10-10000>``
+-    Controls the text subtitle and OSD diffuse white level in cd/m² (nits)
+-    for HDR output (default: auto). In ``auto`` mode, subtitles and OSD follow
++    Controls the text subtitle diffuse white level in cd/m² (nits)
++    for HDR output (default: auto). In ``auto`` mode, subtitles follow
+     the reference white (see ``--hdr-reference-white``), matching the diffuse
+     white level used for SDR content. ``sdr`` forces 203 cd/m² for standard SDR
+     white. (``--vo=gpu-next`` only)
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -65,6 +65,7 @@
+     struct attachment_list *attachments;
+ 
+     struct sh_stream *sh;
++    bool external;
+     int play_dir;
+     int order;
+     double last_pkt_pts;
+@@ -205,6 +206,7 @@
+         .opts_cache = m_config_cache_alloc(sub, global, &mp_subtitle_sub_opts),
+         .shared_opts_cache = m_config_cache_alloc(sub, global, &mp_subtitle_shared_sub_opts),
+         .sh = track->stream,
++        .external = track->is_external,
+         .codec = track->stream->codec,
+         .lang = track->lang,
+         .attachments = talloc_steal(sub, attachments),
+@@ -434,6 +436,15 @@
+     if (!(sub->end != MP_NOPTS_VALUE && pts >= sub->end) &&
+         sub->sd->driver->get_bitmaps)
+         res = sub->sd->driver->get_bitmaps(sub->sd, dim, format, pts);
++
++    // 来源随每条字幕单独传递，主副轨和分段切换无需共享全局状态。
++    if (res) {
++        res->layer = SUB_LAYER_TEXT;
++        if (sub->sd->driver == &sd_lavc) {
++            bool pgs = sub->codec->codec && !strcmp(sub->codec->codec, "hdmv_pgs_subtitle");
++            res->layer = pgs && !sub->external ? SUB_LAYER_EMBEDDED_PGS : SUB_LAYER_BITMAP;
++        }
++    }
+ 
+     mp_mutex_unlock(&sub->lock);
+     return res;
+diff --git a/sub/osd.h b/sub/osd.h
+--- a/sub/osd.h
++++ b/sub/osd.h
+@@ -94,6 +94,12 @@
+     int change_id;  // Incremented on each change (0 is never used)
+ 
+     bool video_color_space; // True if the bitmap is in video color space
++    enum {
++        SUB_LAYER_OSD,
++        SUB_LAYER_TEXT,
++        SUB_LAYER_BITMAP,
++        SUB_LAYER_EMBEDDED_PGS,
++    } layer;
+ };
+ 
+ struct sub_bitmap_list {
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -60,6 +60,7 @@
+     struct pl_overlay_part *parts;
+     int num_parts;
+     int change_id;
++    int pq_peak;
+ };
+ 
+ struct overlay_state {
+@@ -200,10 +201,18 @@
+ static void update_render_options(struct mppl_video *p);
+ static void update_lut(struct mppl_video *p, struct user_lut *lut);
+ 
++enum image_subs_space {
++    IMAGE_SUBS_AUTO,
++    IMAGE_SUBS_VIDEO,
++    IMAGE_SUBS_SDR,
++};
++
+ struct gl_next_opts {
+     struct pl_tone_map_constants tone_constants;
+     bool delayed_peak;
+     int sub_hdr_peak;
++    int osd_hdr_peak;
++    int image_subs_colorspace;
+     int image_subs_hdr_peak;
+     int border_background;
+     float background_blur_radius;
+@@ -242,7 +251,12 @@
+         {"tone-mapping-exposure", OPT_FLOAT(tone_constants.exposure), M_RANGE(0, 10)},
+         {"sub-hdr-peak", OPT_CHOICE(sub_hdr_peak, {"auto", 0}, {"sdr", PL_COLOR_SDR_WHITE}),
+             M_RANGE(10, 10000)},
+-        {"image-subs-hdr-peak", OPT_CHOICE(image_subs_hdr_peak, {"sdr", PL_COLOR_SDR_WHITE},
++        {"osd-hdr-peak", OPT_CHOICE(osd_hdr_peak, {"auto", 0}, {"sdr", PL_COLOR_SDR_WHITE}),
++            M_RANGE(10, 10000)},
++        {"image-subs-colorspace", OPT_CHOICE(image_subs_colorspace,
++            {"auto", IMAGE_SUBS_AUTO}, {"video", IMAGE_SUBS_VIDEO}, {"sdr", IMAGE_SUBS_SDR})},
++        {"image-subs-hdr-peak", OPT_CHOICE(image_subs_hdr_peak, {"auto", 0},
++            {"sdr", PL_COLOR_SDR_WHITE},
+             {"video", -1}, {"video-static", -2}, {"video-dynamic", -3}),  M_RANGE(10, 10000)},
+         {"allow-delayed-peak-detect", OPT_BOOL(delayed_peak)},
+         {"border-background", OPT_CHOICE(border_background,
+@@ -270,7 +284,8 @@
+         .border_background = BACKGROUND_COLOR,
+         .background_blur_radius = 16.0f,
+         .inter_preserve = true,
+-        .image_subs_hdr_peak = 1000,
++        .image_subs_colorspace = IMAGE_SUBS_AUTO,
++        .image_subs_hdr_peak = 0,
+         .target_hint = -1,
+         .target_hint_strict = true,
+     },
+@@ -351,8 +366,51 @@
+     return mpi;
+ }
+ 
++static bool image_subtitle(const struct sub_bitmaps *item)
++{
++    return item->layer == SUB_LAYER_BITMAP || item->layer == SUB_LAYER_EMBEDDED_PGS;
++}
++
++static bool use_srgb_subs(const struct gl_next_opts *opts, const struct sub_bitmaps *item,
++                          const struct mp_image *src)
++{
++    if (opts->image_subs_colorspace != IMAGE_SUBS_AUTO)
++        return opts->image_subs_colorspace == IMAGE_SUBS_SDR;
++    bool uhd = src->params.w >= 3840 || src->params.h >= 2160;
++    return pl_color_transfer_is_hdr(src->params.color.transfer) &&
++           !(uhd && item->layer == SUB_LAYER_EMBEDDED_PGS);
++}
++
++// PQ 使用绝对亮度。仅手动指定峰值时，以 203 nit 参考白重映射字幕纹理。
++// 按预乘透明度还原和写回颜色，保留描边。原始字幕缓存仍供自动档复用。
++static struct mp_image *map_pq_subs(const struct sub_bitmaps *item, int peak)
++{
++    struct mp_image *img = mp_image_alloc(IMGFMT_BGRA, item->packed_w, item->packed_h);
++    if (!img)
++        return NULL;
++
++    uint8_t lut[256];
++    for (int i = 0; i < 256; i++) {
++        float white = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NORM, i / 255.0f);
++        float nits = MPMIN(white, 1.0f) * peak;
++        lut[i] = lrintf(255 * pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, nits));
++    }
++    for (int y = 0; y < img->h; y++) {
++        const uint8_t *src = item->packed->planes[0] + y * item->packed->stride[0];
++        uint8_t *dst = img->planes[0] + y * img->stride[0];
++        for (int x = 0; x < img->w; x++, src += 4, dst += 4) {
++            int a = dst[3] = src[3];
++            for (int c = 0; c < 3; c++) {
++                int index = a ? (src[c] * 255 + a / 2) / a : 0;
++                dst[c] = (lut[MPMIN(index, 255)] * a + 127) / 255;
++            }
++        }
++    }
++    return img;
++}
++
+ static bool upload_overlay_tex(struct mppl_video *p, struct osd_entry *entry,
+-                               const struct sub_bitmaps *item)
++                               const struct sub_bitmaps *item, int pq_peak)
+ {
+     pl_fmt tex_fmt = p->osd_fmt[item->format];
+     if (!entry->tex)
+@@ -377,25 +435,35 @@
+             return false;
+         }
+     }
+-    if (entry->change_id == item->change_id)
++    if (entry->change_id == item->change_id && entry->pq_peak == pq_peak)
+         return true;
++    struct mp_image *mapped = pq_peak ? map_pq_subs(item, pq_peak) : NULL;
++    if (pq_peak && !mapped) {
++        MP_ERR(p, "Failed allocating PQ subtitle texture!\n");
++        return false;
++    }
++    struct mp_image *img = mapped ? mapped : item->packed;
+     struct pl_tex_transfer_params upload_params = {
+         .tex        = entry->tex,
+         .rc         = { .x1 = item->packed_w, .y1 = item->packed_h, },
+-        .row_pitch  = item->packed->stride[0],
+-        .ptr        = item->packed->planes[0],
++        .row_pitch  = img->stride[0],
++        .ptr        = img->planes[0],
+     };
+-    // Keep the image alive until it's fully read.
++    // 异步上传时由回调持有纹理数据，同步上传后立即释放临时副本。
+     if (p->gpu->limits.callbacks) {
+         upload_params.callback = talloc_free;
+-        upload_params.priv = mp_image_new_ref(item->packed);
+-    }
+-    if (!pl_tex_upload(p->gpu, &upload_params)) {
++        upload_params.priv = mapped ? mapped : mp_image_new_ref(img);
++    }
++    bool ok = pl_tex_upload(p->gpu, &upload_params);
++    if (!upload_params.callback)
++        talloc_free(mapped);
++    if (!ok) {
+         MP_ERR(p, "Failed uploading OSD texture!\n");
+         talloc_free(upload_params.priv);
+         entry->change_id = 0;
+         return false;
+     }
++    entry->pq_peak = pq_peak;
+     entry->change_id = item->change_id;
+     return true;
+ }
+@@ -427,9 +495,16 @@
+                                                 const struct sub_bitmaps *item,
+                                                 const struct sub_bitmap *b,
+                                                 const struct mp_image *src,
+-                                                float ref_luma)
++                                                float ref_luma, bool srgb, bool hdr)
+ {
+     struct pl_color_space color = pl_color_space_srgb;
++
++    // 仅处理字幕，保留原盘菜单和用户图层的显式色彩标记。
++    if (srgb) {
++        int peak = p->next_opts->image_subs_hdr_peak;
++        color.hdr.max_luma = hdr ? (peak > 0 ? peak : PL_COLOR_SDR_WHITE) : ref_luma;
++        return color;
++    }
+ 
+     if (src && (item->video_color_space || b->bgra.video_color_space)) {
+         // Muxed image subtitles and overlays tagged with video_colorspace
+@@ -437,7 +512,7 @@
+         color = src->params.color;
+         if (pl_color_transfer_is_hdr(color.transfer)) {
+             // Don't apply `image_subs_hdr_peak` for overlays.
+-            if (!b->bgra.video_color_space) {
++            if (image_subtitle(item) && !b->bgra.video_color_space) {
+                 bool use_static = p->next_opts->image_subs_hdr_peak == -2;
+                 if (use_static || p->next_opts->image_subs_hdr_peak == -3) {
+                     float max;
+@@ -450,7 +525,7 @@
+                     color.hdr = (struct pl_hdr_metadata) {
+                         .max_luma = max,
+                     };
+-                } else if (p->next_opts->image_subs_hdr_peak != -1) {
++                } else if (p->next_opts->image_subs_hdr_peak > 0) {
+                     color.hdr = (struct pl_hdr_metadata) {
+                         .max_luma = p->next_opts->image_subs_hdr_peak,
+                     };
+@@ -469,6 +544,18 @@
+             color.hdr.max_luma = ref_luma;
+     }
+ 
++    // Subrandr 文本与强制 RGBA 的 OSD 共用 BGRA 路径。
++    int layer_peak = 0;
++    if (item->layer == SUB_LAYER_TEXT)
++        layer_peak = p->next_opts->sub_hdr_peak;
++    else if (item->layer == SUB_LAYER_OSD)
++        layer_peak = p->next_opts->osd_hdr_peak;
++    if (hdr && layer_peak)
++        color.hdr.max_luma = layer_peak;
++    if (hdr && image_subtitle(item) && !pl_color_transfer_is_hdr(color.transfer) &&
++        p->next_opts->image_subs_hdr_peak > 0)
++        color.hdr.max_luma = p->next_opts->image_subs_hdr_peak;
++
+     // Explicit luminance peak overrides every other metadata
+     if (b->bgra.max_luma) {
+         color.hdr = (struct pl_hdr_metadata) {
+@@ -482,17 +569,16 @@
+ static struct pl_color_space libass_overlay_color(struct mppl_video *p,
+                                                   const struct sub_bitmaps *item,
+                                                   const struct mp_image *src,
+-                                                  float ref_luma)
++                                                  float ref_luma, bool hdr)
+ {
+     struct pl_color_space color = pl_color_space_srgb;
++    int peak = item->layer == SUB_LAYER_TEXT ? p->next_opts->sub_hdr_peak : p->next_opts->osd_hdr_peak;
+ 
+     if (src && item->video_color_space && !pl_color_transfer_is_hdr(src->params.color.transfer))
+         color = src->params.color;
+-    if (src && pl_color_transfer_is_hdr(src->params.color.transfer) &&
+-        p->next_opts->sub_hdr_peak)
+-    {
++    if (peak && hdr) {
+         color.hdr = (struct pl_hdr_metadata) {
+-            .max_luma = p->next_opts->sub_hdr_peak,
++            .max_luma = peak,
+         };
+     } else if (ref_luma && !pl_color_transfer_is_hdr(color.transfer)) {
+         color.hdr.max_luma = ref_luma;
+@@ -539,6 +625,8 @@
+         return;
+     }
+ 
++    bool hdr = pl_color_transfer_is_hdr(frame->color.transfer) ||
++               (src && pl_color_transfer_is_hdr(src->params.color.transfer));
+     double pts = src ? src->pts : 0;
+     int div[2];
+     mp_get_3d_side_by_side(stereo_mode, div);
+@@ -553,7 +641,12 @@
+         if (!item->num_parts || !item->packed)
+             continue;
+         struct osd_entry *entry = &state->entries[item->render_index];
+-        if (!upload_overlay_tex(p, entry, item))
++        bool image = src && image_subtitle(item);
++        bool srgb = image && use_srgb_subs(p->next_opts, item, src);
++        int pq_peak = 0;
++        if (image && !srgb && src->params.color.transfer == PL_COLOR_TRC_PQ)
++            pq_peak = MPMAX(p->next_opts->image_subs_hdr_peak, 0);
++        if (!upload_overlay_tex(p, entry, item, pq_peak))
+             break;
+ 
+         MP_TARRAY_GROW(p, entry->parts, item->num_parts * div[0] * div[1]);
+@@ -565,8 +658,15 @@
+             if (b->dw == 0 || b->dh == 0)
+                 continue;
+             struct pl_color_space part_color = item->format == SUBBITMAP_BGRA
+-                                    ? bgra_overlay_color(p, item, b, src, ref_luma)
+-                                    : libass_overlay_color(p, item, src, ref_luma);
++                                    ? bgra_overlay_color(p, item, b, src, ref_luma, srgb, hdr)
++                                    : libass_overlay_color(p, item, src, ref_luma, hdr);
++            if (i == 0) {
++                const char *layer = image ? "image" :
++                    item->layer == SUB_LAYER_TEXT ? "text" : "osd";
++                MP_TRACE(p, "HDR overlay %s id=%d space=%s peak=%.1f\n", layer,
++                         item->render_index, part_color.transfer == PL_COLOR_TRC_SRGB
++                         ? "srgb" : "video", part_color.hdr.max_luma);
++            }
+             // Emit pl_overlay per each distinct colorspace run
+             if (start >= 0 && !pl_color_space_equal(&color, &part_color)) {
+                 dup_stereo_parts(p, entry, start, res, div);

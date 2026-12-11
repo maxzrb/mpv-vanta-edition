@@ -1,0 +1,17 @@
+sequential A-B-A hits=2 seeks=0
+sequential next B
+disc cold A-B-A hits=2 seeks=0
+disc seek-30 A-B-A hits=2 seeks=0
+disc seek-2 A-B-A hits=2 seeks=0
+disc seek-17 A-B-A hits=2 seeks=0
+disc next B
+disc.iso cold A-B-A hits=2 seeks=0
+disc.iso seek-30 A-B-A hits=2 seeks=0
+disc.iso seek-2 A-B-A hits=2 seeks=0
+disc.iso seek-17 A-B-A hits=2 seeks=0
+disc.iso next B
+split cold A-B-A hits=2 seeks=0
+split seek-30 A-B-A hits=2 seeks=0
+split seek-2 A-B-A hits=2 seeks=0
+split seek-17 A-B-A hits=2 seeks=0
+split next B

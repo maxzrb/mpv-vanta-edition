@@ -1,0 +1,7 @@
+single limit=0
+forced limit=33554432
+disabled limit=0
+cache-off limit=0
+small limit=1048576
+track-cap limit=33554432
+32 tracks bounded reclaimed eof
