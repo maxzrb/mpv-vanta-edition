@@ -62,8 +62,16 @@ def main():
                                        color=player.get('user-data/color-target')))
             finally:
                 player.close()
-            errors = [line for line in player.log.read_text(encoding='utf-8', errors='replace').splitlines()
-                      if '[e]' in line or '[f]' in line or 'Lua error:' in line]
+            errors = []
+            for line in player.log.read_text(encoding='utf-8', errors='replace').splitlines():
+                if '[e]' not in line and '[f]' not in line and 'Lua error:' not in line:
+                    continue
+                # AMD 或未安装 NVIDIA 驱动时，FFmpeg 探测 CUDA 会记录可选后端缺失；
+                # 实际播放仍由目标 GPU 后端成功完成，不应把它当作包播放失败。
+                if 'CUDA: Cannot load nvcuda.dll' in line or \
+                        'CUDA: Could not dynamically load CUDA' in line:
+                    continue
+                errors.append(line)
             assert not errors, errors[:8]
             rows.append(dict(backend=backend, source=source, states=states, errors=errors))
             print('PASS 实际视频／模式往返／窗口变化／暂停恢复', backend, source, flush=True)
