@@ -26,6 +26,11 @@ public static class UpgradePackageContentProbe
     private const int HeaderBytes = 32;
     private const int TailBytes = 4 * 1024 * 1024;
     private const uint FsctlSetSparse = 0x000900C4;
+    private static readonly IReadOnlyList<DownloadMirror> RangeMirrors =
+    [
+        MirrorRegistry.Find("modelscope")!,
+        MirrorRegistry.Find("official")!,
+    ];
 
     public static async Task<PackageContentProbeResult> MatchesInstalledAsync(
         IReadOnlyList<UpdateService.ReleaseAsset> assets,
@@ -121,7 +126,8 @@ public static class UpgradePackageContentProbe
             long position = 0;
             foreach (var asset in assets)
             {
-                var data = await GetRangeAsync(http, asset.Url, 0, asset.Size - 1, ct).ConfigureAwait(false);
+                var data = await GetRangeAsync(http, asset.Url, asset.Size, 0, asset.Size - 1, ct)
+                    .ConfigureAwait(false);
                 stream.Position = position;
                 await stream.WriteAsync(data, ct).ConfigureAwait(false);
                 position += data.LongLength;
@@ -130,14 +136,16 @@ public static class UpgradePackageContentProbe
             return null;
         }
 
-        var head = await GetRangeAsync(http, assets[0].Url, 0, HeaderBytes - 1, ct).ConfigureAwait(false);
+        var head = await GetRangeAsync(http, assets[0].Url, assets[0].Size, 0, HeaderBytes - 1, ct)
+            .ConfigureAwait(false);
         stream.Position = 0;
         await stream.WriteAsync(head, ct).ConfigureAwait(false);
 
         var tailLength = (int)Math.Min(TailBytes, totalSize);
         var last = assets[^1];
         var lastStart = Math.Max(0, last.Size - tailLength);
-        var tail = await GetRangeAsync(http, last.Url, lastStart, last.Size - 1, ct).ConfigureAwait(false);
+        var tail = await GetRangeAsync(http, last.Url, last.Size, lastStart, last.Size - 1, ct)
+            .ConfigureAwait(false);
         stream.Position = totalSize - tail.LongLength;
         await stream.WriteAsync(tail, ct).ConfigureAwait(false);
         await stream.FlushAsync(ct).ConfigureAwait(false);
@@ -153,7 +161,38 @@ public static class UpgradePackageContentProbe
 
     private static async Task<byte[]> GetRangeAsync(
         HttpClient http,
+        string originalUrl,
+        long expectedSize,
+        long from,
+        long to,
+        CancellationToken ct)
+    {
+        Exception? lastError = null;
+        var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mirror in RangeMirrors)
+        {
+            var url = mirror.Resolve(originalUrl);
+            if (!attempted.Add(url))
+            {
+                continue;
+            }
+            try
+            {
+                return await GetRangeFromUrlAsync(http, url, expectedSize, from, to, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException
+                or OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                lastError = ex;
+            }
+        }
+        throw new IOException($"ModelScope 与官方直连均无法读取归档范围：{lastError?.Message}", lastError);
+    }
+
+    private static async Task<byte[]> GetRangeFromUrlAsync(
+        HttpClient http,
         string url,
+        long expectedSize,
         long from,
         long to,
         CancellationToken ct)
@@ -169,7 +208,7 @@ public static class UpgradePackageContentProbe
         }
 
         var range = response.Content.Headers.ContentRange;
-        if (range?.From != from || range.To != to)
+        if (range?.From != from || range.To != to || range.Length != expectedSize)
         {
             throw new IOException("远端返回的范围与请求不一致");
         }
@@ -230,7 +269,10 @@ public static class UpgradePackageContentProbe
             if (!isArchive && path is not null && !isDirectory)
             {
                 // 缺少大小或 CRC 的文件条目也保留，比较阶段会明确判为不一致。
-                entries.Add(new ArchiveEntry(path, size ?? -1, crc));
+                // 7z 对 0 字节文件通常省略 CRC，按标准空文件 CRC=0 处理。
+                var entrySize = size ?? -1;
+                var entryCrc = crc ?? (entrySize == 0 ? 0u : null);
+                entries.Add(new ArchiveEntry(path, entrySize, entryCrc));
             }
             path = null;
             size = null;

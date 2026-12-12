@@ -1,4 +1,5 @@
 identical-single match
+empty-file-single match
 banner-only-single match
 content-changed-single different
 missing-file-single different

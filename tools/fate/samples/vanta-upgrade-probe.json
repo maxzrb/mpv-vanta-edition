@@ -15,6 +15,18 @@
       ]
     },
     {
+      "name": "empty-file-single",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "portable_config/shaders/empty.glsl", "content": "" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "portable_config/shaders/empty.glsl", "content": "" }
+      ]
+    },
+    {
       "name": "banner-only-single",
       "package": "02",
       "installed": [
