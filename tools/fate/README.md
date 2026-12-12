@@ -2,6 +2,20 @@
 
 使用固定样本定义和参考输出，运行真实 mpv，并将规范化结果逐字比较。大多数播放器回归不需要构建 FFmpeg，也不需要独立测试应用。AVS2、AVS3 和 `libplacebo_scene` 另以维护构建中的 FFmpeg 原生 FATE 目标做像素回归。
 
+## 核心源码可复现构建
+
+```powershell
+pwsh -NoProfile -File tools/core-build/scripts/Test-ReproducibleBuild.ps1 `
+  -ReferenceBuild C:\VantaCoreBuild\v1.7.1-repro-1 `
+  -CandidateBuild C:\VantaCoreBuild\v1.7.1-repro-2
+```
+
+- 固定样本 `samples/core-build-artifacts.json` 列出 `mpv.exe`、`mpv.com`、`ffmpeg.exe`、`ffprobe.exe`、`BUILDINFO.json` 和 `SHA256SUMS.txt`。
+- `ref/core-build-repro` 固定六个产物的字节数与 SHA-256。参考由两次空目录构建共同确认，任何一项不同都会输出实际文件并以非零状态退出。
+- 构建 A 与 B 使用不同的物理根目录、独立源码／Meson／Cargo 输出和同一份恢复后的锁定 MSYS2 前缀。全部路径在编译期映射到固定 `V:\`。
+- 需要新增参考时才使用 `-UpdateReference`。日常验证不得自动更新参考。
+- 完整工具链恢复和构建命令见 `tools/core-build/README.md`，最终结果见 `docs/modernization/核心源码可复现构建-20261212.md`。
+
 ## AVS2、AVS3 与 libplacebo_scene
 
 AVS 解码和 Vulkan 场景合成使用 FFmpeg 原生 FATE。先在维护构建目录中放置固定样本并核对下载摘要：

@@ -1,1 +1,14 @@
+.gitattributes text eol=lf
 tools/patches/cb1/*.patch whitespace=-blank-at-eol,-blank-at-eof
+tools/core-build/** text eol=lf
+tools/core-build/vendor/** text eol=lf whitespace=-blank-at-eol,-blank-at-eof
+tools/patches/davs2/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof
+tools/fate/README.md text eol=lf
+tools/fate/samples/core-build-artifacts.json text eol=lf
+tools/fate/ref/core-build-repro text eol=lf
+tools/test-core-runtime-fate.py text eol=lf
+docs/modernization/核心源码可复现构建-20261212.md text eol=lf
+README.MD text eol=lf
+docs/codex/STATUS.md text eol=lf
+version/工作进度.md text eol=lf
+version/版本迭代记录.md text eol=lf

@@ -1,0 +1,21 @@
+{
+  "msystem": "UCRT64",
+  "msys2_runtime": "3.6.9-2",
+  "pacman": "6.1.0-25",
+  "gcc": "gcc.exe (Rev6, Built by MSYS2 project) 16.1.0",
+  "gxx": "g++.exe (Rev6, Built by MSYS2 project) 16.1.0",
+  "binutils": "2.47.20260726",
+  "cmake": "4.4.2",
+  "meson": "1.11.2",
+  "ninja": "1.13.2",
+  "pkgconf": "3.0.4",
+  "python": "3.14.6",
+  "nasm": "3.02",
+  "rust_toolchain": "1.100.1-x86_64-pc-windows-gnu",
+  "rustc": "1.100.1",
+  "rust_commit": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+  "cargo": "1.100.1",
+  "rust_release_date": "2026-11-25",
+  "cargo_lock_sha256": "67eac5608b98706aea0fd5c543110e15c671ccabb2a413fe754ebf390b796f17",
+  "rust_target": "x86_64-pc-windows-gnu"
+}

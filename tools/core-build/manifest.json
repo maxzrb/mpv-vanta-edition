@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "build_id": "vanta-core-1.7.1-source-repro-1",
+  "target": "windows-x86_64-ucrt64",
+  "msystem": "UCRT64",
+  "mpv_version": "v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache",
+  "ffmpeg_extra_version": "e9abcb89-vanta-av1-nonref-avs-scene",
+  "source_date_epoch": 1765411200,
+  "jobs": 4,
+  "msys2_base": {
+    "filename": "msys2-base-x86_64-20261120.tar.xz",
+    "url": "https://repo.msys2.org/distrib/x86_64/msys2-base-x86_64-20261120.tar.xz",
+    "size": 42463788,
+    "sha256": "bd267f65e3656706d5e3b27d4f7d6c498e8ee3a54fcc3be200b7079bfc01f74a"
+  },
+  "sources": [
+    {
+      "id": "mpv",
+      "url": "https://github.com/mpv-player/mpv.git",
+      "commit": "1eab28e7b5adab874dbe3dc5bb3883ec34be3d94",
+      "patches": [
+        "tools/patches/mpv/hq-3fp-static-hdr.patch",
+        "tools/patches/cb1/mpv-cb1.patch",
+        "tools/patches/mpv/3fp-decode-diagnostics.patch",
+        "tools/patches/mpv/osd-shared-fonts.patch",
+        "tools/patches/mpv/angle-missing-dll.patch",
+        "tools/patches/mpv/avs3-raw-probe.patch",
+        "tools/patches/mpv/hdr-subs.patch",
+        "tools/patches/mpv/sub-cache.patch"
+      ],
+      "output_version_file": "MPV_VERSION",
+      "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/1eab28e7b5adab874dbe3dc5bb3883ec34be3d94",
+      "archive_size": 7543507,
+      "archive_sha256": "adb74e305b3e9fb1c6c28d4d8b232ad9e53ed736bbec9407efc7c55e53ff14e4"
+    },
+    {
+      "id": "ffmpeg",
+      "url": "https://github.com/FFmpeg/FFmpeg.git",
+      "commit": "e9abcb89f6b9742694020a1bc3fecc6c22f59ba1",
+      "patches": [
+        "tools/patches/ffmpeg/av1-nonref.patch",
+        "tools/patches/cb1/ffmpeg-9.1-dovi-ext-block.patch",
+        "tools/patches/cb1/ffmpeg-9900-02-libavutil__dovi_meta.h.patch",
+        "tools/patches/cb1/ffmpeg-9900-03-source-dovi-raw.patch"
+      ],
+      "archive_url": "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/e9abcb89f6b9742694020a1bc3fecc6c22f59ba1",
+      "archive_size": 18483307,
+      "archive_sha256": "07c83e62f5fb31a5ea9e58cad365743a24175699db214836738b54e2d0926af4"
+    },
+    {
+      "id": "libplacebo",
+      "url": "https://github.com/haasn/libplacebo.git",
+      "commit": "c2cf6e72daee00cbb8ef089059a5d12c06018cbd",
+      "patches": [
+        "tools/patches/libplacebo/hq-3fp-static-hdr.patch",
+        "tools/patches/cb1/libplacebo-cb1.patch",
+        "tools/patches/libplacebo/scene-private-json.patch"
+      ],
+      "archive_url": "https://codeload.github.com/haasn/libplacebo/tar.gz/c2cf6e72daee00cbb8ef089059a5d12c06018cbd",
+      "archive_size": 1001656,
+      "archive_sha256": "9c498bbae489e7bc294bd4d6b6c0c06be4ff02ede39ae4335e03a0cbfc535b8f"
+    },
+    {
+      "id": "davs2",
+      "url": "https://github.com/pkuvcl/davs2.git",
+      "commit": "b41cf117452e2d73d827f02d3e30aa20f1c721ac",
+      "patches": [
+        "tools/patches/davs2/reproducible-build-time.patch"
+      ],
+      "archive_url": "https://codeload.github.com/pkuvcl/davs2/tar.gz/b41cf117452e2d73d827f02d3e30aa20f1c721ac",
+      "archive_size": 535215,
+      "archive_sha256": "efa1d5080a42c6fe4a74177111bc20c82dd1cef7adfc5ed2ca997f4b03c8dd9c"
+    },
+    {
+      "id": "uavs3d",
+      "url": "https://github.com/uavs3/uavs3d.git",
+      "commit": "0e20d2c291853f196c68922a264bcd8471d75b68",
+      "patches": [
+        "tools/patches/uavs3d/version-banner-stderr.patch"
+      ],
+      "archive_url": "https://codeload.github.com/uavs3/uavs3d/tar.gz/0e20d2c291853f196c68922a264bcd8471d75b68",
+      "archive_size": 629567,
+      "archive_sha256": "1c1eb778b6080bc01493180ea7ae671c6444ce3aa760b5d021ba882eb0f9e3a0"
+    },
+    {
+      "id": "libsixel",
+      "url": "https://github.com/saitoha/libsixel.git",
+      "commit": "764f4e618c8bbc427fb74622e3227243fe6762fb",
+      "patches": [],
+      "archive_url": "https://codeload.github.com/saitoha/libsixel/tar.gz/764f4e618c8bbc427fb74622e3227243fe6762fb",
+      "archive_size": 4911315,
+      "archive_sha256": "49ed45ce9053b4af4da968e0b79156dbe3ee0e3169df37794858ef4effc52a8c"
+    },
+    {
+      "id": "libaribcaption",
+      "url": "https://github.com/xqq/libaribcaption.git",
+      "commit": "f1fb3be467dab1418a114439e2e74924d93bfbb0",
+      "patches": [],
+      "archive_url": "https://codeload.github.com/xqq/libaribcaption/tar.gz/f1fb3be467dab1418a114439e2e74924d93bfbb0",
+      "archive_size": 301996,
+      "archive_sha256": "1617289c9b15fe9e7dc19b4db9e90744dbdc1c4f38146b30e5ee71799b7264a0"
+    },
+    {
+      "id": "subrandr",
+      "url": "https://github.com/afishhh/subrandr.git",
+      "commit": "76ac4d3f1b589567d54a7e5a25d7813132760cf9",
+      "patches": [],
+      "cargo_lock_sha256": "67eac5608b98706aea0fd5c543110e15c671ccabb2a413fe754ebf390b796f17",
+      "cargo_lock_packages": 264,
+      "archive_url": "https://codeload.github.com/afishhh/subrandr/tar.gz/76ac4d3f1b589567d54a7e5a25d7813132760cf9",
+      "archive_size": 420343,
+      "archive_sha256": "9226aad6e53ccf4144a8d168ca8107cff0717058e4c560bb1f32da00ebbc6e22"
+    },
+    {
+      "id": "avisynth",
+      "url": "https://github.com/AviSynth/AviSynthPlus.git",
+      "commit": "21fdc997f9724b994896ba5520ddf64d677976b3",
+      "patches": [],
+      "install_mode": "headers-only",
+      "archive_url": "https://codeload.github.com/AviSynth/AviSynthPlus/tar.gz/21fdc997f9724b994896ba5520ddf64d677976b3",
+      "archive_size": 10908616,
+      "archive_sha256": "b68782a4cd3d137f432309c4193bf9581cecf7d10f468bb2b348a8833cd65e1b"
+    }
+  ],
+  "pypi": [
+    {
+      "id": "cuda-runtime",
+      "package": "nvidia-cuda-runtime-cu12",
+      "version": "12.9.79",
+      "filename": "nvidia_cuda_runtime_cu12-12.9.79-py3-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/59/df/e7c3a360be4f7b93cee39271b792669baeb3846c58a4df6dfcf187a7ffab/nvidia_cuda_runtime_cu12-12.9.79-py3-none-win_amd64.whl",
+      "size": 3591604,
+      "sha256": "8e018af8fa02363876860388bd10ccb89eb9ab8fb0aa749aaf58430a9f7c4891"
+    }
+  ],
+  "patches": {
+    "tools/patches/mpv/hq-3fp-static-hdr.patch": "47ee1d9b6e3f868ce4a92a79cc80a5dbddfe3044b8ea50ec9552e50326585683",
+    "tools/patches/cb1/mpv-cb1.patch": "f79dd687596b8172e05a560498c1943e8979d06b3ae3d7bab491775df13a1a6a",
+    "tools/patches/mpv/3fp-decode-diagnostics.patch": "8aad3ecc93ce10b1f872cacd7bd4afb71a52eb3f043c7f085bf94d10a17ce57e",
+    "tools/patches/mpv/osd-shared-fonts.patch": "4f43d8a6011674addebf9b97c6dfc9dcb2671bc49fd9ee40e41ce19ca0666457",
+    "tools/patches/mpv/angle-missing-dll.patch": "fb9cf0fd700f0450ef28bcd75ecea3b5b23466e96e271bcd816bece8c2c45450",
+    "tools/patches/mpv/avs3-raw-probe.patch": "a1b55c76c7b27a96530cf0f58cefad9d62e97c29efeb818c92c2a7ea6a398b74",
+    "tools/patches/mpv/hdr-subs.patch": "3ff3f5a240f0f8b003710d1dadfde266ff1d726fbf5f77ff0da0220cd031d771",
+    "tools/patches/mpv/sub-cache.patch": "47f75f0ad49370153d24a6e42fdc791a6b313dcfdc8b6fa99a9b04f730035d28",
+    "tools/patches/libplacebo/hq-3fp-static-hdr.patch": "7535c5fec19f8f3d0779b7137620b74c1004f9f3e97199d3ea8c843e5b08ba48",
+    "tools/patches/cb1/libplacebo-cb1.patch": "b956feada4a301715096663fd79cc1c1eb923c3464b053d2fb917342aaa4a878",
+    "tools/patches/libplacebo/scene-private-json.patch": "1da7c28f3f107020b14b5045bf243d66a007514d2dc3f5b0923a8f35060b058f",
+    "tools/patches/ffmpeg/av1-nonref.patch": "b33719385da34eb114b5c31b6e3c5ec38576b9009544a914bef16fad75448b69",
+    "tools/patches/cb1/ffmpeg-9.1-dovi-ext-block.patch": "dad0b7c35e11af28a9e5f122ba4af4beb25bde10aab1f969098877ed097039cc",
+    "tools/patches/cb1/ffmpeg-9900-02-libavutil__dovi_meta.h.patch": "4e32ccafc9f1847e3015ecfe1a419672b7ee4f82718a5b4aa71da0c9979dfb5c",
+    "tools/patches/cb1/ffmpeg-9900-03-source-dovi-raw.patch": "be5ee843e16e92420247a7ea3893d25facdf858052b04dbf41952770097465f6",
+    "tools/patches/uavs3d/version-banner-stderr.patch": "7e13022e8188ae432eb44e5476b57abbba5feec4fd0a4cb59cdb8237e8a21b9d",
+    "tools/patches/davs2/reproducible-build-time.patch": "f5d240a84f36f376eaea199d0182e87be761e3f3f87cdb83cdab7cdc22682a3a"
+  },
+  "toolchain": {
+    "packages_lock": "tools/core-build/locks/msys2-packages.lock",
+    "packages_metadata": "tools/core-build/locks/msys2-packages.json",
+    "gcc": "16.1.0",
+    "gxx": "16.1.0",
+    "gcc_package": "mingw-w64-ucrt-x86_64-gcc 16.1.0-6",
+    "meson": "1.11.2",
+    "ninja": "1.13.2",
+    "pkgconf": "3.0.4",
+    "cmake": "4.4.2",
+    "python": "3.14.6",
+    "rust": "1.100.1",
+    "rust_toolchain": "1.100.1-x86_64-pc-windows-gnu",
+    "rust_commit": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+    "rust_target": "x86_64-pc-windows-gnu"
+  },
+  "vendored": [
+    {
+      "id": "amf",
+      "version": "1.5.3",
+      "source_commit": "57ee0cfb0e1a08d9041f77435653794c1b012be0",
+      "path": "tools/core-build/vendor/amf-1.5.3",
+      "lock": "tools/core-build/vendor/amf-1.5.3.lock.json"
+    }
+  ],
+  "fixed_files": [
+    {
+      "path": "tools/core-build/locks/subrandr-1.5.0.Cargo.lock",
+      "size": 62600,
+      "sha256": "67eac5608b98706aea0fd5c543110e15c671ccabb2a413fe754ebf390b796f17"
+    },
+    {
+      "path": "tools/core-build/locks/msys2-packages.json",
+      "size": 147529,
+      "sha256": "ec244245c6ed052bc92cc84fc77b74a10545f3b56bdba9bf1bf8d95cf512d609"
+    },
+    {
+      "path": "tools/core-build/vendor/vk.xml",
+      "size": 3176950,
+      "sha256": "6ce2465cc167fe274276b1b04d47de56e05d5389f7084fa2885255bf4df816d5"
+    },
+    {
+      "path": "tools/core-build/vendor/Vulkan-Headers-LICENSE.md",
+      "size": 458,
+      "sha256": "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc"
+    }
+  ]
+}

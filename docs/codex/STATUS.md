@@ -1,5 +1,17 @@
 # STATUS.md — MPV 便携配置项目
 
+## 自定义核心源码可复现构建（2026-12-12 19:35，Asia/Shanghai）
+
+- 新增 `tools/core-build/` 固定构建套件，锁定 mpv `1eab28e7b5`、FFmpeg `e9abcb89`、libplacebo `c2cf6e72`、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 头文件、AMF 头文件、CUDA Runtime `12.9.79`、Rust `1.100.1-x86_64-pc-windows-gnu`、17 个补丁及全部归档 SHA-256。
+- MSYS2 工具链从官方基础归档 `msys2-base-x86_64-20261120.tar.xz` 和 381 个锁定包恢复。`Fetch-Msys2Packages.ps1` 校验包与签名缓存，`Bootstrap-Msys2Toolchain.ps1` 在外部 runner 中安装并以 `--noscriptlet` 避开 `msys2-runtime` 自替换停滞，再逐行核对 `pacman -Q` 和编译器版本。
+- 首次空前缀构建发现旧开发快照中的 UCRT64 Vulkan 头文件为手工残留，包数据库没有对应记录。现补入 `mingw-w64-ucrt-x86_64-vulkan-headers 1~1.4.357.0-1`，包体 1,769,549 字节，SHA-256 `96749E9C3C10BD7DD6624530006B4ED5C165C0F1BC37125522E046C63AED649C`；重建空工具链后 libplacebo 配置通过。
+- 两次构建分别位于 `C:\VantaCoreBuild\repro-final-clean-a` 和 `repro-final-clean-b`，均从空源码、空依赖、空 Meson／Cargo target 开始。六个产物逐字一致，`mpv.exe` 为 160,027,136 字节、SHA-256 `7cac43dd1963acb8e818a6b3b4e95fe4f42c21f3625dfbfa74b7aa4bae666286`，`mpv.com` 为 `f4154fec79e8e771e8442bea248fb5c6b369955b019b4ec13fd24d910ae003c8`。
+- 正式入口改为在继承 `SOURCE_DATE_EPOCH=1765411200` 的环境中执行 Meson `strip=true` 的 `ninja install`，并从安装前缀取用 `mpv.exe`／`mpv.com`。两份 PE TimeDateStamp 为 `0x693A0980`，CheckSum 随最终字节一致。`BUILDINFO.json` 使用固定 UTC 时间且不再包含物理构建根。
+- `Test-ReproducibleBuild.ps1` 对照 `ref/core-build-repro` 的六项大小与 SHA-256 全部 `PASS`。源码归档下载增加三次重试和 `.partial` 原子落盘，首次构建 B 遇到的 TLS EOF 已在该入口内恢复并继续通过。
+- 最终构建 B 通过核心运行时 4 项、HDR 字幕 D3D11／Vulkan 各 17 行、内封字幕缓存 D3D11 `files/disc/limits/network/settings`、Vulkan `files/disc/network`、HQ 静态 HDR 12 项、HQ 输出 75 项及 HDR10+ 场景信令。强制 RGBA OSD 仍为 `before=203 after=400`。
+- 最终 `mpv.exe` 的 PE 头包含 `HIGH_ENTROPY_VA`、`DYNAMIC_BASE`、`NX_COMPAT`，TimeDateStamp 为 `0x693A0980`。根目录 `mpv.exe`／`mpv.com` 仍为 `33DB017C…07960E3D`／`9DB0CA42…3EBA2DAF6`，本轮未替换。
+- 构建链、可复现 FATE、工具链恢复与边界记录在 `tools/core-build/README.md`、`tools/fate/README.md` 和 `docs/modernization/核心源码可复现构建-20261212.md`。本轮未替换根目录 `mpv.exe`／`mpv.com`，未修改《发布流程.md》，未创建 Release 或上传资产。
+
 ## 安装器 0.3.19 覆盖 v1.7.1 Latest（2026-12-12 18:30，Asia/Shanghai）
 
 - 已完整阅读《发布流程.md》。本次仅替换安装器资产并重打个人私包，VantaInstaller 独立版本迭代不触发 3.2 大改动 Gate；未修改流程文件。

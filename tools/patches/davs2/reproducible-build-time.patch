@@ -1,0 +1,16 @@
+diff --git a/version.sh b/version.sh
+--- a/version.sh
++++ b/version.sh
+@@ -24,7 +24,11 @@
+ VER_MINOR=`echo $(($api % 10))`
+ 
+ # date and time information
+-BUILD_TIME=`date "+%Y-%m-%d %H:%M:%S"`
++if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
++    BUILD_TIME=`date -u -d "@$SOURCE_DATE_EPOCH" "+%Y-%m-%d %H:%M:%S"`
++else
++    BUILD_TIME=`date "+%Y-%m-%d %H:%M:%S"`
++fi
+ 
+ # generate the file version.h
+ echo "// ==========================================================================="  > version.h

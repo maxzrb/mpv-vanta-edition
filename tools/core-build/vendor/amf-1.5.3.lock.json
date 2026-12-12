@@ -1,0 +1,291 @@
+{
+  "version": "1.5.3",
+  "source_commit": "57ee0cfb0e1a08d9041f77435653794c1b012be0",
+  "files": [
+    {
+      "path": "components/Ambisonic2SRenderer.h",
+      "size": 4333,
+      "sha256": "27770ae77d2f7a16eca9ab1f8b9ce87cf0c0350425b950bdd39189c2c91a519a"
+    },
+    {
+      "path": "components/AMFXInput.h",
+      "size": 8070,
+      "sha256": "d1944fb5ba936062a83deb4ba1f5b912a576052cb28946b9d0b2e71afcdd3ffa"
+    },
+    {
+      "path": "components/AudioCapture.h",
+      "size": 4633,
+      "sha256": "05a9ebc32217e69b6c4659f4744dbda9e5a2792f3e56bc1bcf61c15dcfd46cab"
+    },
+    {
+      "path": "components/Capture.h",
+      "size": 11163,
+      "sha256": "ea2f707d4dc4775d53d678f92cbf896055022826d5a8462f754335be9a762ef8"
+    },
+    {
+      "path": "components/ChromaKey.h",
+      "size": 4937,
+      "sha256": "a3a89490d44adaffc2fa2cccc14313f8f65e5af7a6431d89d85bd80e36c628a1"
+    },
+    {
+      "path": "components/ColorSpace.h",
+      "size": 9609,
+      "sha256": "5f6757244c6aac90c613e42e34a94cad2b8fb60c790768ac1e998573e2685a13"
+    },
+    {
+      "path": "components/Component.h",
+      "size": 28844,
+      "sha256": "4dda42a6e17247a0ce20803e500a869adb36fb33aedda8d314dd9fcbac499ef4"
+    },
+    {
+      "path": "components/ComponentCaps.h",
+      "size": 8420,
+      "sha256": "2479eb2a6174a1b63552c509abac1b701eddcab5a5eac5a7f4d9f40274d588b4"
+    },
+    {
+      "path": "components/CursorCapture.h",
+      "size": 2486,
+      "sha256": "7c22337ff313320bd7fe20ef0fb00756735012367a5daa7c621725030f578863"
+    },
+    {
+      "path": "components/DisplayCapture.h",
+      "size": 5881,
+      "sha256": "aa09b9fde31d2d7da3d38590e1f38022e74796a2b6d2c6449b23f6f728815baf"
+    },
+    {
+      "path": "components/FFMPEGAudioConverter.h",
+      "size": 3586,
+      "sha256": "9dde7e850c8bdecda82b0cee1b331294f6cc91b32b1d1504344a023cd4dda8af"
+    },
+    {
+      "path": "components/FFMPEGAudioDecoder.h",
+      "size": 4358,
+      "sha256": "92f50d789bc18d5ebd143b2925e124594a89110eef7efaa8189eb063bf2f3aa8"
+    },
+    {
+      "path": "components/FFMPEGAudioEncoder.h",
+      "size": 4131,
+      "sha256": "2493067de9b3f540ffaae8a6466e57ef75af4772f037a81785b11ee9511029f5"
+    },
+    {
+      "path": "components/FFMPEGComponents.h",
+      "size": 2374,
+      "sha256": "87a9ae9480c3af6210b1282d1768e36673fcc1ef4970afa6edaa74481cf0831b"
+    },
+    {
+      "path": "components/FFMPEGEncoderAV1.h",
+      "size": 2141,
+      "sha256": "5d64b7d2d50ca17ba601885dcdb51bb16ef4dccf88323437967e8524f26194bc"
+    },
+    {
+      "path": "components/FFMPEGEncoderH264.h",
+      "size": 2149,
+      "sha256": "3dae38db05bc55af525000c28559ff76625e0cddc2ad2c4c2af52eab69e915bc"
+    },
+    {
+      "path": "components/FFMPEGEncoderHEVC.h",
+      "size": 2149,
+      "sha256": "3ad5cc5d3284b253a671499efa29c7a46b83a6e6373aad7142c7adcbfae31875"
+    },
+    {
+      "path": "components/FFMPEGFileDemuxer.h",
+      "size": 3631,
+      "sha256": "be992e14086b04e2a7b5503471a6c262c58fda163c45ad6d00f8e425d9f4a820"
+    },
+    {
+      "path": "components/FFMPEGFileMuxer.h",
+      "size": 2948,
+      "sha256": "3fefbe1aa7aaa4c000a97efb2e5ba26dc87ec15d11b07ceb0f43c768a1d589a2"
+    },
+    {
+      "path": "components/FFMPEGVideoDecoder.h",
+      "size": 3036,
+      "sha256": "297b0ab2291baeb44f30f03ffbf791a5603289ab34f625d60a33150f2be1f7b6"
+    },
+    {
+      "path": "components/FRC.h",
+      "size": 3756,
+      "sha256": "5779e08444fa55c2cf91ccc655a012d17110f1b8336f197eabf0b8fef755b0ea"
+    },
+    {
+      "path": "components/HQScaler.h",
+      "size": 3699,
+      "sha256": "714bd1aff002d4df5f2d468efdd487a5aeb46437b7b036abaaa286d953c55d13"
+    },
+    {
+      "path": "components/MediaSource.h",
+      "size": 3680,
+      "sha256": "c4e168d29e3f7d9318435958c3c784ad4c497159a617bd7a5598a2951b1b15f6"
+    },
+    {
+      "path": "components/PreAnalysis.h",
+      "size": 7959,
+      "sha256": "801a197f578104c4481d21f68c3dd6ea8fbe2f9774424277499c5de70d213662"
+    },
+    {
+      "path": "components/PreProcessing.h",
+      "size": 3736,
+      "sha256": "5a01d71e128cf8bcaa4945fe76d9aad0156c409df3b25616a75645ef15972dc3"
+    },
+    {
+      "path": "components/SupportedCodecs.h",
+      "size": 2895,
+      "sha256": "550900e56c8254bf9c42d1b1d6538a390f7f7d3bf4826ee385b019585cb6cd22"
+    },
+    {
+      "path": "components/VideoCapture.h",
+      "size": 2863,
+      "sha256": "08f0162a631833f847d1b4b751e41e28b147a79ed19545b43631222d22e74507"
+    },
+    {
+      "path": "components/VideoConverter.h",
+      "size": 10853,
+      "sha256": "86267b7d5d40f482c1a0468e1be6786df21096274be710cea1f88c960a40441d"
+    },
+    {
+      "path": "components/VideoDecoderUVD.h",
+      "size": 10377,
+      "sha256": "ca4ef379b6026c81189cc5a78ae90ca2055ac3a5cde2d7b4981908a058907ae4"
+    },
+    {
+      "path": "components/VideoEncoderAV1.h",
+      "size": 36069,
+      "sha256": "f30779504b71f4e093c12f810c42f334b2fa4531515dda8c5f1aa70998ff8aba"
+    },
+    {
+      "path": "components/VideoEncoderHEVC.h",
+      "size": 29423,
+      "sha256": "a7f0463d583c442ee305840e324d74f8228accb82142f134a1f80cbf34a2e49c"
+    },
+    {
+      "path": "components/VideoEncoderVCE.h",
+      "size": 31430,
+      "sha256": "142c76911e8870a0bddd30cb568a7c8bafa9887f0c81bbda0439ce3a07357e9c"
+    },
+    {
+      "path": "components/VideoStitch.h",
+      "size": 7082,
+      "sha256": "9bc2d8477d67693b0cd4d433fbc6a5812277190f67be5f188f0206b463f256ec"
+    },
+    {
+      "path": "components/VQEnhancer.h",
+      "size": 2633,
+      "sha256": "146e7cd35acc846f6b75b696bbe13a5d790f885bc23d9913e7de66f515da789b"
+    },
+    {
+      "path": "components/ZCamLiveStream.h",
+      "size": 4803,
+      "sha256": "3c6e6515a8fec111eb1847e349124a8c66c1e78be2d148bc0b8f85b9d9994e2d"
+    },
+    {
+      "path": "core/AudioBuffer.h",
+      "size": 11816,
+      "sha256": "74b4bbc22c66520c233f258dba0642c3f4de66ae02d16201c3e224f9238b5d5d"
+    },
+    {
+      "path": "core/Buffer.h",
+      "size": 14987,
+      "sha256": "3e52733b46e168f1b0118381df1ce17eed17353ca89b39c77394f59e254aef67"
+    },
+    {
+      "path": "core/Compute.h",
+      "size": 20160,
+      "sha256": "2d8c675431ab1697303b492c8ac94921aaa8fb6e1dae24166b4b9dca0874fbc3"
+    },
+    {
+      "path": "core/ComputeFactory.h",
+      "size": 8147,
+      "sha256": "50acf69fb670bc6cf093384d1b698bf9e44cda8dd49e02ef24eacfb86ad8ccae"
+    },
+    {
+      "path": "core/Context.h",
+      "size": 49021,
+      "sha256": "3fea2ed1b3ea85146757f156124e4fbc48dbe51a1f08b13e67cf667a60d98f90"
+    },
+    {
+      "path": "core/CurrentTime.h",
+      "size": 2165,
+      "sha256": "76d16ba57d48ae9e457f3d904698a1e7c625007ac8887db9bcecdb90fd36d835"
+    },
+    {
+      "path": "core/D3D12AMF.h",
+      "size": 3512,
+      "sha256": "f05771305598b534e1efa0dd28825267ea87418c477b198e373f6764d060c666"
+    },
+    {
+      "path": "core/Data.h",
+      "size": 9350,
+      "sha256": "eaac4d80dd3215638c70f8a4ca01791d26d9df77586f665a772bb51907a8035b"
+    },
+    {
+      "path": "core/Debug.h",
+      "size": 3317,
+      "sha256": "56666589bf6ad20c6286a048da751c2d7722f70c73d962ee3c205a6d709b6aff"
+    },
+    {
+      "path": "core/Dump.h",
+      "size": 5524,
+      "sha256": "ad84b703ef040e2073031f14dcc40b5de7872de882c412df3543b69dbc38ae13"
+    },
+    {
+      "path": "core/Factory.h",
+      "size": 6139,
+      "sha256": "644814e97dd359f08d66a73748b60262149b106d28423c31b573cecb4be57979"
+    },
+    {
+      "path": "core/Interface.h",
+      "size": 8345,
+      "sha256": "304f6d6077e9b0733859d44a5e43a343ae374c8fe72c7d79741c0aca89c21162"
+    },
+    {
+      "path": "core/Plane.h",
+      "size": 5260,
+      "sha256": "5ad5165e9de2afcfc2da828e8704c838b1f82e8ead7422fbcfc32c758672e1f3"
+    },
+    {
+      "path": "core/Platform.h",
+      "size": 16398,
+      "sha256": "c060dc2466d0d886d1a09e5fea891aa3bc2efd08dc8d5ef59faa4d0a7f42abd4"
+    },
+    {
+      "path": "core/PropertyStorage.h",
+      "size": 12981,
+      "sha256": "0059b787e78cd7c4e57212ccaab56ad7e17e9474a31337da0eac5b2d056a5dd8"
+    },
+    {
+      "path": "core/PropertyStorageEx.h",
+      "size": 12364,
+      "sha256": "8e2f86af773360c2a7572eb157e7ebf017b7c87db9f4b672ef7644567bf6b890"
+    },
+    {
+      "path": "core/Result.h",
+      "size": 5655,
+      "sha256": "a469ff33875484b5762199da757819056ff4a7535bfdcec1f4cf2ffc403b98f2"
+    },
+    {
+      "path": "core/Surface.h",
+      "size": 23859,
+      "sha256": "262cfecd26ac501e12251e7cd6131e40d312f57f49c1b19aed797440da007f63"
+    },
+    {
+      "path": "core/Trace.h",
+      "size": 9835,
+      "sha256": "ae8c5fee671f02b90d3ccab312cfa6f74424351f070a7dd4ed7aba437fd55c30"
+    },
+    {
+      "path": "core/Variant.h",
+      "size": 94499,
+      "sha256": "be4e3db8f1c11b737e22367b8d16b170bfd9a178fdcd912d63f4a1b18e5f7ae1"
+    },
+    {
+      "path": "core/Version.h",
+      "size": 2878,
+      "sha256": "6af458e256d2af9a9eee4c9930d55d28d1cacf6e0f4102f1ccc03720f697ea48"
+    },
+    {
+      "path": "core/VulkanAMF.h",
+      "size": 6319,
+      "sha256": "a7cd8455fb5dd1b7a09bb4a770235d4cde7cf9549a0c6604dc5300e0c5e6ba4e"
+    }
+  ]
+}

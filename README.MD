@@ -4,6 +4,26 @@
 >
 > Fork from [gaoxing64/MPV-lazy-full](https://github.com/gaoxing64/MPV-lazy-full) v2.0.0
 
+## 自定义核心源码构建
+
+v1.7.1 核心的完整源码构建配方位于 [tools/core-build](tools/core-build/README.md)。该目录固定 mpv、FFmpeg、libplacebo、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 的上游提交与归档 SHA-256，固定 17 个补丁、subrandr `Cargo.lock`、381 个 MSYS2 包以及 Rust `1.100.1-x86_64-pc-windows-gnu` 工具链。
+
+```powershell
+pwsh -File tools/core-build/scripts/Fetch-Msys2Packages.ps1 `
+  -DownloadRoot C:\VantaCoreBuild\msys2-packages
+
+pwsh -File tools/core-build/scripts/Bootstrap-Msys2Toolchain.ps1 `
+  -InstallRoot C:\VantaCoreBuild\msys2-locked `
+  -DownloadRoot C:\VantaCoreBuild\msys2-packages
+
+pwsh -File tools/core-build/scripts/Build-Core.ps1 `
+  -BuildRoot C:\VantaCoreBuild\v1.7.1-repro-1 `
+  -MsysRoot C:\VantaCoreBuild\msys2-locked `
+  -Clean
+```
+
+构建会使用空的源码、依赖、Meson 和 Cargo target，严格校验工具链和全部输入，再临时映射固定 `V:` 路径进行编译，以消除物理目录、PE 时间戳和配置字符串差异。标准 FATE、依赖归档地址核验和构建结果记录在 [核心源码可复现构建](docs/modernization/核心源码可复现构建-20261212.md)。构建入口不使用 GitHub Actions。
+
 ## 本机语音字幕
 
 选中音轨，按 `Alt+F` 启动或取消识别。设备、节奏和线程设置在「字幕 → 字幕工具 → AI 字幕（Qwen）」。自动线程取 6 和物理核数中的较小值。识别跟随所选音轨和拖动位置，生成的 SRT 默认保存在视频旁，例如 `影片.qwen.a2.srt`。同名文件会另存。

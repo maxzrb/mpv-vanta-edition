@@ -18,8 +18,10 @@ FFMPEG = ROOT / 'ffmpeg/ffmpeg.exe'
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mpv', type=Path, required=True)
+    parser.add_argument('--ffmpeg', type=Path, default=FFMPEG)
     args = parser.parse_args()
     mpv = args.mpv.resolve(strict=True)
+    ffmpeg_exe = args.ffmpeg.resolve(strict=True)
     sample = json.loads((SAMPLES / 'core-runtime.json').read_text(encoding='utf-8'))
     work = ROOT / 'tmp/modernization/targeted-core-fixes'
     work.mkdir(parents=True, exist_ok=True)
@@ -52,7 +54,7 @@ def main():
         return status, trace
 
     def ffmpeg(options, **kwargs):
-        return subprocess.run([str(FFMPEG), '-hide_banner', '-v', 'error',
+        return subprocess.run([str(ffmpeg_exe), '-hide_banner', '-v', 'error',
                                *options], cwd=run, check=True, timeout=15, **kwargs)
 
     scene_tracks = run / 'scene-tracks.mkv'

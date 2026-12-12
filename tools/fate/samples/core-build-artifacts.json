@@ -1,0 +1,10 @@
+{
+  "artifacts": [
+    "mpv.exe",
+    "mpv.com",
+    "ffmpeg.exe",
+    "ffprobe.exe",
+    "BUILDINFO.json",
+    "SHA256SUMS.txt"
+  ]
+}
