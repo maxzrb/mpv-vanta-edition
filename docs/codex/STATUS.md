@@ -3,7 +3,7 @@
 ## 安装器 0.3.17 覆盖 v1.7.1 Latest（2026-12-12 16:45，Asia/Shanghai）
 
 - 已完整阅读《发布流程.md》。本次仅替换安装器资产，VantaInstaller 独立版本迭代不触发 3.2 大改动 Gate；未修改流程文件。
-- 3.1：`master` 与 `origin/master` 均为 `686fc79`（0/0）。工作区仍有本轮未提交的安装器源码、FATE 和记录改动；用户明确要求直接覆盖当前 Latest，本轮未自行 commit／push，发布资产来自该工作树构建的 0.3.17 候选。
+- 3.1：发布前 `master` 与 `origin/master` 均为 `686fc79`（0/0）。用户随后明确要求提交并推送，已整理为功能提交 `9cceefe`、发布记录提交 `ea8930b` 和 README 同步提交 `05218be`；推送后 `master` 与 `origin/master` 同为 `05218be`（0/0）。未夹带另一条核心源码可复现构建工作区的未完成改动。
 - 3.3～4.1：安装器版本 `0.3.17`，单文件自包含候选 69,725,039 字节，SHA-256 `D7ECB27755C18F1312CDE7DE29F16D7DBAABE35A22CBB8BFF9F7799FF755259E`，FileVersion `0.3.17.0`；从仅含 exe 的独立目录启动，窗口标题 `Vanta Installer`，正常关闭退出码 0。
 - 3.4／5：Release 构建 0 警告 0 错误；`vanta-ui-layout` 3 项、`vanta-upgrade` 16 项、`vanta-upgrade-probe` 12 项、`vanta-upgrade-files` 1 项、`vanta-navigation` 2 项通过。01～04 公开包未改动。
 - 7：GitHub [v1.7.1](https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.7.1) 已上传 0.3.17、删除 0.3.16；仍为正式 Latest，恰好 6 个资产，无重复安装器。远端 digest `sha256:D7ECB27755C18F1312CDE7DE29F16D7DBAABE35A22CBB8BFF9F7799FF755259E` 与本地一致，匿名 Range 返回 HTTP 206（0-0/69725039）。Release Note 已追加安装器版本、SHA 和“01～04 未变”说明。
