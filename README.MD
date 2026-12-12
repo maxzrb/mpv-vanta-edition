@@ -84,7 +84,7 @@
 ### 方案一：使用 VantaInstaller（推荐）
 
 下载 [Releases](https://github.com/maxzrb/mpv-vanta-edition/releases) 中的
-`VantaInstaller-win-x64-v0.3.16.exe`，双击运行，在「安装」向导中选择
+`VantaInstaller-win-x64-v0.3.17.exe`，双击运行，在「安装」向导中选择
 包含 01~04 增量包的目录（或直接勾选「下载并安装」），它会自动完成：
 
 - 安装前对每个包做 SHA-256 校验（有风险会提醒，默认取消）

@@ -42,10 +42,10 @@
         "sha256": "0ba4ec9ded7357debe69408ce925cfea531760e3116ecea13d507aa2901be535"
       },
       {
-        "name": "VantaInstaller-win-x64-v0.3.16.exe",
-        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/VantaInstaller-win-x64-v0.3.16.exe",
-        "size": 69714739,
-        "sha256": "c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033"
+        "name": "VantaInstaller-win-x64-v0.3.17.exe",
+        "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v1.7.1/VantaInstaller-win-x64-v0.3.17.exe",
+        "size": 69725039,
+        "sha256": "d7ecb27755c18f1312cde7de29f16d7dbaabe35a22cbb8bff9f7799ff755259e"
       }
     ]
   },
@@ -91,18 +91,18 @@
         "passed": true
       },
       {
-        "name": "VantaInstaller-win-x64-v0.3.16.exe",
+        "name": "VantaInstaller-win-x64-v0.3.17.exe",
         "http": 206,
-        "size": 69714739,
-        "sha256": "c68df7ac0866ac9d692eb6c962d01355ee0b12bfd8f8109b4a9f7fb4d80e5033",
+        "size": 69725039,
+        "sha256": "d7ecb27755c18f1312cde7de29f16d7dbaabe35a22cbb8bff9f7799ff755259e",
         "passed": true
       }
     ]
   },
   "private_package": {
     "name": "mpv-full-private-v1.7.1.7z",
-    "size": 4893480039,
-    "sha256": "7f2aeb370a6e9a381ce1c9bbc7e4c3d23988447b8b6d528eb257046e3937f4e3",
+    "size": 4893545066,
+    "sha256": "017e23f7d06373d16ed84de6c3d2b3139d8f9a719b0efc89059cbf0a7a9a0b2e",
     "uploaded": false
   }
 }
