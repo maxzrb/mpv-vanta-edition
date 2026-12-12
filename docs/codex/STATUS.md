@@ -9,7 +9,7 @@
 - 网络审计：`UpdateService` 版本/Release 元数据改为 ModelScope 数据集目录优先、GitHub API 兜底；一键升级下载、内容探测和安装器自更新均固定 ModelScope→GitHub；设置页下载按首选镜像后 ModelScope→GitHub 自动降级。
 - 7：GitHub v1.7.1 已上传 0.3.19、删除 0.3.18；仍为正式 Latest，恰好 6 个资产，远端 digest 与本地一致，匿名 Range 返回 HTTP 206（0-0/69728587），旧 0.3.18 地址 404。Release Note 已更新 0.3.19、SHA 和网络统一说明。
 - 7.1：ModelScope `v1.7.1/` 已上传 0.3.19、删除 0.3.18；目录重新列出仅一个安装器。0.3.19 匿名 Range 返回 206、`Content-Range=bytes 0-0/69728587`、`X-Linked-ETag=0c24b8bb…5230`，0.3.18 旧地址 404；删除提交 `da34a4580ef71e7e8b73428ca31fc463869e705b`。
-- 8：个人私包已重打为 `release/mpv-full-private-v1.7.1.7z`，4,893,504,039 字节，SHA-256 `b05cfb2f7c748d979e737fe3abd01cffcfd0326c008e62f9e1379b16255dc6f5`；`7z t` 通过（13,957 文件／7,673,991,612 字节），01→02→03→04 并集 13,953 项无缺失，私包额外仅 0.3.19 安装器和私包说明，根 `README.MD` 按当前发布说明刷新。旧私包与旧校验单归档在 `backup/private-v1.7.1-installer-0.3.18-20261212/`。私包仅本地保留，未上传。
+- 8：个人私包已重打为 `release/mpv-full-private-v1.7.1.7z`，4,893,504,039 字节，SHA-256 `B05CFB2F7C748D979E737FE3ABD01CFFCFD0326C008E62F9E1379B16255DC6F5`；`7z t` 通过（13,957 文件／7,673,991,612 字节），01→02→03→04 并集 13,953 项无缺失，私包额外仅 0.3.19 安装器和私包说明，根 `README.MD` 按当前发布说明刷新。旧私包与旧校验单归档在 `backup/private-v1.7.1-installer-0.3.18-20261212/`。私包仅本地保留，未上传。
 
 ## 安装器 0.3.18 覆盖 v1.7.1 Latest（2026-12-12 17:35，Asia/Shanghai）
 
