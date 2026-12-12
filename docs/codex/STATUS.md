@@ -7,9 +7,9 @@
 - 3.3～4.1：安装器版本 `0.3.19`，单文件自包含候选 69,728,587 字节，SHA-256 `0C24B8BBF6555E9216CCFDDBD73D69F3B410D1F32C9410B544B8AF8F48B05230`，FileVersion `0.3.19.0`；从仅含 exe 的独立目录启动，窗口标题 `Vanta Installer`，正常关闭退出码 0。
 - 3.4／5：Release 构建 0 警告 0 错误；`vanta-ui-layout` 3 项、`vanta-upgrade` 16 项、`vanta-upgrade-probe` 13 项、`vanta-upgrade-files` 1 项、`vanta-navigation` 2 项、`vanta-release-metadata` 5 项通过。01～04 公开包未改动。
 - 网络审计：`UpdateService` 版本/Release 元数据改为 ModelScope 数据集目录优先、GitHub API 兜底；一键升级下载、内容探测和安装器自更新均固定 ModelScope→GitHub；设置页下载按首选镜像后 ModelScope→GitHub 自动降级。
-- 7：GitHub v1.7.1 安装器资产替换、删除 0.3.18、远端 digest、匿名 Range 和 Release Note 核验结果待发布后补齐。
-- 7.1：ModelScope `v1.7.1/` 安装器上传、删除 0.3.18 和匿名 Range 核验结果待发布后补齐。
-- 8：个人私包重打、`7z t`、01→02→03→04 并集核对、旧私包归档结果待构建后补齐。
+- 7：GitHub v1.7.1 已上传 0.3.19、删除 0.3.18；仍为正式 Latest，恰好 6 个资产，远端 digest 与本地一致，匿名 Range 返回 HTTP 206（0-0/69728587），旧 0.3.18 地址 404。Release Note 已更新 0.3.19、SHA 和网络统一说明。
+- 7.1：ModelScope `v1.7.1/` 已上传 0.3.19、删除 0.3.18；目录重新列出仅一个安装器。0.3.19 匿名 Range 返回 206、`Content-Range=bytes 0-0/69728587`、`X-Linked-ETag=0c24b8bb…5230`，0.3.18 旧地址 404；删除提交 `da34a4580ef71e7e8b73428ca31fc463869e705b`。
+- 8：个人私包已重打为 `release/mpv-full-private-v1.7.1.7z`，4,893,504,039 字节，SHA-256 `b05cfb2f7c748d979e737fe3abd01cffcfd0326c008e62f9e1379b16255dc6f5`；`7z t` 通过（13,957 文件／7,673,991,612 字节），01→02→03→04 并集 13,953 项无缺失，私包额外仅 0.3.19 安装器和私包说明，根 `README.MD` 按当前发布说明刷新。旧私包与旧校验单归档在 `backup/private-v1.7.1-installer-0.3.18-20261212/`。私包仅本地保留，未上传。
 
 ## 安装器 0.3.18 覆盖 v1.7.1 Latest（2026-12-12 17:35，Asia/Shanghai）
 
