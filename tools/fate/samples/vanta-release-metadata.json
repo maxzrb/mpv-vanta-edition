@@ -1,0 +1,79 @@
+{
+  "cases": [
+    {
+      "name": "version-dirs-sorted",
+      "kind": "versions",
+      "json": {
+        "Code": 200,
+        "Data": {
+          "Files": [
+            { "Name": "v1.6.9", "Type": "tree", "Size": 0, "Sha256": "" },
+            { "Name": "v1.10.0", "Type": "tree", "Size": 0, "Sha256": "" },
+            { "Name": "v1.7", "Type": "tree", "Size": 0, "Sha256": "" },
+            { "Name": "README.md", "Type": "blob", "Size": 393, "Sha256": "" },
+            { "Name": "v1.6.10", "Type": "tree", "Size": 0, "Sha256": "" },
+            { "Name": "v1.7.1", "Type": "tree", "Size": 0, "Sha256": "" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "release-complete",
+      "kind": "release",
+      "version": "1.7.1",
+      "json": {
+        "Code": 200,
+        "Data": {
+          "Files": [
+            { "Name": "01-mpv-base-v1.7.1.7z", "Type": "blob", "Size": 154745433, "Sha256": "69f7ec08bc6933f5c657f06f9bd91e618265d701e5bb853a5ac9818772d44f72" },
+            { "Name": "02-mpv-extras-v1.7.1.7z.001", "Type": "blob", "Size": 1992294400, "Sha256": "4f0a9ef87d3fa2933ec1b43ab5bb8e24994e88960728798b4b3a63c2465eb67b" },
+            { "Name": "02-mpv-extras-v1.7.1.7z.002", "Type": "blob", "Size": 762404043, "Sha256": "ca5201581bf2d8d9f412415d911c8f02cf20974f31e02dc681d5b28283fb2099" },
+            { "Name": "03-mpv-qwen-asr-v1.7.1.7z", "Type": "blob", "Size": 1942954111, "Sha256": "6d42050364f242a88705d87a2ebf7a8c01f266423b58918fb9a3c8b9732bd827" },
+            { "Name": "04-mpv-config-v1.7.1.7z", "Type": "blob", "Size": 5424257, "Sha256": "0ba4ec9ded7357debe69408ce925cfea531760e3116ecea13d507aa2901be535" },
+            { "Name": "VantaInstaller-win-x64-v0.3.19.exe", "Type": "blob", "Size": 69725438, "Sha256": "752448e95c888c1d6672f4854945c9ded8a826583619b0cf11010832d4d18e68" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "release-missing-config",
+      "kind": "release",
+      "version": "1.7.1",
+      "json": {
+        "Code": 200,
+        "Data": {
+          "Files": [
+            { "Name": "01-mpv-base-v1.7.1.7z", "Type": "blob", "Size": 154745433, "Sha256": "69f7ec08bc6933f5c657f06f9bd91e618265d701e5bb853a5ac9818772d44f72" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "release-missing-extras",
+      "kind": "release",
+      "version": "1.7.1",
+      "json": {
+        "Code": 200,
+        "Data": {
+          "Files": [
+            { "Name": "01-mpv-base-v1.7.1.7z", "Type": "blob", "Size": 154745433, "Sha256": "69f7ec08bc6933f5c657f06f9bd91e618265d701e5bb853a5ac9818772d44f72" },
+            { "Name": "04-mpv-config-v1.7.1.7z", "Type": "blob", "Size": 5424257, "Sha256": "0ba4ec9ded7357debe69408ce925cfea531760e3116ecea13d507aa2901be535" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "release-invalid-version",
+      "kind": "release",
+      "version": "1.7",
+      "json": {
+        "Code": 200,
+        "Data": {
+          "Files": [
+            { "Name": "01-mpv-base-v1.7.7z", "Type": "blob", "Size": 154745433, "Sha256": "" }
+          ]
+        }
+      }
+    }
+  ]
+}

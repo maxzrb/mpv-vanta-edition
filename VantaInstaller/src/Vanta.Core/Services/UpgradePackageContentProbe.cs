@@ -155,7 +155,7 @@ public static class UpgradePackageContentProbe
     private static HttpClient CreateHttpClient()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("VantaInstaller/0.3.16");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(UpdateService.ClientUserAgent);
         return http;
     }
 

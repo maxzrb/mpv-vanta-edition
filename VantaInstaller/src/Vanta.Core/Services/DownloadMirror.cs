@@ -80,15 +80,15 @@ public sealed record DownloadMirror(string Id, string Name, string? BaseUrl, Mir
 }
 
 /// <summary>
-/// 内置镜像注册表（官方 + 已复测可用的 GitHub 加速镜像 + ModelScope 国内直连）。
+/// 内置镜像注册表（ModelScope 国内直连 + 官方 + 已复测可用的 GitHub 加速镜像）。
 /// </summary>
 public static class MirrorRegistry
 {
-    /// <summary>全部镜像（官方直连排第一，ModelScope 国内直连次之，自建镜像固定放在列表末尾）</summary>
+    /// <summary>全部镜像（ModelScope 国内直连优先，官方直连兜底，自建镜像固定放在列表末尾）</summary>
     public static IReadOnlyList<DownloadMirror> All { get; } =
     [
-        new DownloadMirror("official", "官方直连（GitHub）", null),
         new DownloadMirror("modelscope", "ModelScope 魔搭（国内直连）", "AerithDream/mpv-vanta-edition", MirrorKind.ModelScopeDataset),
+        new DownloadMirror("official", "官方直连（GitHub）", null),
         new DownloadMirror("gh-proxy.com", "gh-proxy.com", "https://gh-proxy.com/"),
         new DownloadMirror("ghproxy.net", "ghproxy.net", "https://ghproxy.net/"),
         new DownloadMirror("gh.xxooo.cf", "gh.xxooo.cf", "https://gh.xxooo.cf/"),
@@ -98,4 +98,26 @@ public static class MirrorRegistry
     /// <summary>按 Id 查找镜像</summary>
     public static DownloadMirror? Find(string id) =>
         All.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// 手动下载镜像顺序：首选镜像优先，随后固定 ModelScope、GitHub 官方直连兜底。
+    /// 未指定首选时等同于 ModelScope → GitHub。
+    /// </summary>
+    public static IReadOnlyList<DownloadMirror> DownloadOrder(DownloadMirror? preferred = null)
+    {
+        var order = new List<DownloadMirror>();
+        void Add(DownloadMirror? mirror)
+        {
+            if (mirror is not null
+                && order.All(existing => !existing.Id.Equals(mirror.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                order.Add(mirror);
+            }
+        }
+
+        Add(preferred);
+        Add(Find("modelscope"));
+        Add(Find("official"));
+        return order;
+    }
 }

@@ -1,0 +1,5 @@
+version-dirs-sorted versions=1.10.0,1.7.1,1.6.10,1.6.9
+release-complete assets=6 base=154745433 config=5424257 sha=69F7EC08BC6933F5C657F06F9BD91E618265D701E5BB853A5AC9818772D44F72
+release-missing-config incomplete
+release-missing-extras incomplete
+release-invalid-version incomplete

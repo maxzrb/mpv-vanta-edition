@@ -55,6 +55,13 @@ internal static class Program
             return 0;
         }
 
+        if (args is ["--release-metadata-fate", var releaseSample])
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            ReleaseMetadataFate.Run(releaseSample);
+            return 0;
+        }
+
         var app = new Vanta.Installer.App();
         app.InitializeComponent();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());

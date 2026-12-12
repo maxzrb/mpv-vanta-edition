@@ -239,6 +239,16 @@ python -X utf8 tools/test-vanta-upgrade-probe-fate.py
 - 参考输出为 `ref/vanta-upgrade-probe`，覆盖内容一致、0 字节文件、仅版本横幅不同、真实内容变化、缺文件、本机额外文件、分卷和小归档回退。
 - 内容探测的 Range 请求固定 ModelScope 优先、GitHub 兜底，避免国内网络等待官方资产头尾超时。
 
+## VantaInstaller Release 元数据
+
+```powershell
+python -X utf8 tools/test-vanta-release-metadata-fate.py
+```
+
+- 固定输入为 `samples/vanta-release-metadata.json`，参考输出为 `ref/vanta-release-metadata`。
+- 校验 ModelScope 数据集根目录的版本排序，以及单版本清单必须同时包含 01 Base、02 Extras 和 04 Config 才视为完整。
+- 安装器的版本检查与按版本摘要读取均固定 ModelScope 优先、GitHub API 兜底；本用例只验证离线解析，不访问网络。
+
 ## VantaInstaller 界面布局
 
 ```powershell

@@ -158,7 +158,7 @@ public sealed partial class Aria2Service
     /// 带镜像策略下载：按镜像顺序逐个尝试，失败自动降级到下一个。
     /// 每个镜像的 aria2c 进程失败（非零码）时切换镜像重试。
     /// </summary>
-    /// <param name="mirrors">候选镜像顺序（null = 仅官方直连）</param>
+    /// <param name="mirrors">候选镜像顺序（null = ModelScope → GitHub 官方直连）</param>
     /// <param name="onMirrorSwitched">切换镜像时的回调（用于 UI 提示）</param>
     public async Task DownloadWithMirrorsAsync(
         string url,
@@ -178,7 +178,7 @@ public sealed partial class Aria2Service
             outName = "download";
         }
 
-        var candidateMirrors = mirrors is { Count: > 0 } ? mirrors : [new DownloadMirror("official", "官方", null)];
+        var candidateMirrors = mirrors is { Count: > 0 } ? mirrors : MirrorRegistry.DownloadOrder();
 
         Exception? lastError = null;
         foreach (var mirror in candidateMirrors)
@@ -197,6 +197,11 @@ public sealed partial class Aria2Service
                 }
                 ProgressChanged?.Invoke(outName, 100);
                 return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 用户停止时不再尝试后续镜像。
+                throw;
             }
             catch (Exception ex)
             {

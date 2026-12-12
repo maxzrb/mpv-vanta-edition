@@ -4,7 +4,7 @@ using Vanta.Core.Models;
 
 namespace Vanta.Core.Services;
 
-/// <summary>使用 GitHub Release 资产摘要校验安装包。</summary>
+/// <summary>使用 Release 资产摘要校验安装包（ModelScope 优先、GitHub 兜底）。</summary>
 public static class PackageIntegrityService
 {
     private const int BufferSize = 4 * 1024 * 1024;
@@ -27,7 +27,7 @@ public static class PackageIntegrityService
             if (assets is null)
             {
                 expectedHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                referenceError = $"未找到 v{version} 的 GitHub Release。";
+                referenceError = $"未找到 v{version} 的 Release。";
             }
             else
             {
@@ -43,7 +43,7 @@ public static class PackageIntegrityService
         catch (Exception ex)
         {
             expectedHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            referenceError = $"无法读取 GitHub Release 哈希：{ex.Message}";
+            referenceError = $"无法读取 Release 哈希：{ex.Message}";
         }
 
         var paths = packages

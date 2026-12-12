@@ -4,7 +4,7 @@ using System.Text;
 namespace Vanta.Core.Services;
 
 /// <summary>
-/// 镜像连通性测速：逐个对 GitHub 官方源与每个镜像做稳定吞吐测速。
+/// 镜像连通性测速：逐个对 ModelScope、GitHub 官方源与其它镜像做稳定吞吐测速。
 /// 方法：预热跳过握手/TTFB，固定 2 秒采样窗口计算吞吐（避免小样本与握手时间干扰）。
 /// </summary>
 public static class MirrorProbeService
@@ -99,7 +99,7 @@ public static class MirrorProbeService
             {
                 Timeout = TimeSpan.FromSeconds(15),
             };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("VantaInstaller/0.3.12");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd(UpdateService.ClientUserAgent);
             http.DefaultRequestHeaders.Range = new System.Net.Http.Headers.RangeHeaderValue(0, MaxProbeBytes - 1);
 
             using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);

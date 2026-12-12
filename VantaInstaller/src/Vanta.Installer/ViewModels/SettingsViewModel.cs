@@ -892,10 +892,11 @@ public partial class SettingsViewModel : ObservableObject
             var aria2 = new Aria2Service();
             await aria2.LocateAsync();
 
-            // 确定用户选定的下载镜像（单选，不自动降级）
+            // 首选镜像之后固定按 ModelScope → GitHub 官方直连自动降级。
             var chosenMirror = SelectedMirror ?? MirrorRegistry.Find("modelscope")!;
+            var downloadMirrors = MirrorRegistry.DownloadOrder(chosenMirror);
 
-            OperationMessage = $"下载引擎：Aria2 Next {Aria2Service.EngineVersion}；镜像：{chosenMirror.Name}。";
+            OperationMessage = $"下载引擎：Aria2 Next {Aria2Service.EngineVersion}；首选镜像：{chosenMirror.Name}（失败自动降级）。";
             OnPropertyChanged(nameof(DownloadSummary));
 
             while (true)
@@ -933,12 +934,14 @@ public partial class SettingsViewModel : ObservableObject
                 aria2.SpeedChanged += OnSpeed;
                 try
                 {
-                    await aria2.DownloadWithMirrorAsync(
-                        chosenMirror,
+                    await aria2.DownloadWithMirrorsAsync(
                         item.Asset.Url,
                         DownloadDirectory,
+                        downloadMirrors,
                         item.Name,
-                        ct: ct);
+                        ct: ct,
+                        onMirrorSwitched: mirror => DispatcherInvoke(() =>
+                            OperationMessage = $"镜像 {mirror.Name} 失败，按顺序尝试下一个…"));
                     item.Exists = true;
                     // 下载成功后交接实际保存目录，安装向导再次进入时扫描这里。
                     _session.SourceDirectory = DownloadDirectory;
@@ -974,8 +977,8 @@ public partial class SettingsViewModel : ObservableObject
 
             DownloadPercent = _downloadTotalCount > 0 ? 100 : 0;
             OperationMessage = _downloadFailureCount == 0
-                ? $"下载队列完成（镜像：{chosenMirror.Name}）。"
-                : $"下载队列完成，但有 {_downloadFailureCount} 个任务失败（镜像：{chosenMirror.Name}）。";
+                ? $"下载队列完成（首选镜像：{chosenMirror.Name}）。"
+                : $"下载队列完成，但有 {_downloadFailureCount} 个任务失败（首选镜像：{chosenMirror.Name}）。";
         }
         catch (OperationCanceledException)
         {
