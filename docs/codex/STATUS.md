@@ -1,5 +1,16 @@
 # STATUS.md — MPV 便携配置项目
 
+## 安装器 0.3.19 覆盖 v1.7.1 Latest（2026-12-12 18:30，Asia/Shanghai）
+
+- 已完整阅读《发布流程.md》。本次仅替换安装器资产并重打个人私包，VantaInstaller 独立版本迭代不触发 3.2 大改动 Gate；未修改流程文件。
+- 3.1：开始 `git status --short --branch` 为 `master...origin/master` 0/0，HEAD `332ab7a`；本安装器网络统一改动作为功能提交，发布记录另提交；不夹带另一条核心源码可复现构建工作区的未完成改动。
+- 3.3～4.1：安装器版本 `0.3.19`，单文件自包含候选 69,728,587 字节，SHA-256 `0C24B8BBF6555E9216CCFDDBD73D69F3B410D1F32C9410B544B8AF8F48B05230`，FileVersion `0.3.19.0`；从仅含 exe 的独立目录启动，窗口标题 `Vanta Installer`，正常关闭退出码 0。
+- 3.4／5：Release 构建 0 警告 0 错误；`vanta-ui-layout` 3 项、`vanta-upgrade` 16 项、`vanta-upgrade-probe` 13 项、`vanta-upgrade-files` 1 项、`vanta-navigation` 2 项、`vanta-release-metadata` 5 项通过。01～04 公开包未改动。
+- 网络审计：`UpdateService` 版本/Release 元数据改为 ModelScope 数据集目录优先、GitHub API 兜底；一键升级下载、内容探测和安装器自更新均固定 ModelScope→GitHub；设置页下载按首选镜像后 ModelScope→GitHub 自动降级。
+- 7：GitHub v1.7.1 安装器资产替换、删除 0.3.18、远端 digest、匿名 Range 和 Release Note 核验结果待发布后补齐。
+- 7.1：ModelScope `v1.7.1/` 安装器上传、删除 0.3.18 和匿名 Range 核验结果待发布后补齐。
+- 8：个人私包重打、`7z t`、01→02→03→04 并集核对、旧私包归档结果待构建后补齐。
+
 ## 安装器 0.3.18 覆盖 v1.7.1 Latest（2026-12-12 17:35，Asia/Shanghai）
 
 - 已完整阅读《发布流程.md》。本次仅替换安装器资产，VantaInstaller 独立版本迭代不触发 3.2 大改动 Gate；未修改流程文件。
