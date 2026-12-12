@@ -236,7 +236,8 @@ python -X utf8 tools/test-vanta-upgrade-probe-fate.py
 ```
 
 - 固定输入为 `samples/vanta-upgrade-probe.json`，现场生成单卷和分卷 7z，并通过本机 Range HTTP 服务模拟 Release 资产。
-- 参考输出为 `ref/vanta-upgrade-probe`，覆盖内容一致、仅版本横幅不同、真实内容变化、缺文件、本机额外文件、分卷和小归档回退。
+- 参考输出为 `ref/vanta-upgrade-probe`，覆盖内容一致、0 字节文件、仅版本横幅不同、真实内容变化、缺文件、本机额外文件、分卷和小归档回退。
+- 内容探测的 Range 请求固定 ModelScope 优先、GitHub 兜底，避免国内网络等待官方资产头尾超时。
 
 ## VantaInstaller 界面布局
 

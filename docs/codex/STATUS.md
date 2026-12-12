@@ -1,15 +1,16 @@
 # STATUS.md — MPV 便携配置项目
 
-## 安装器 0.3.17 覆盖 v1.7.1 Latest（2026-12-12 16:45，Asia/Shanghai）
+## 安装器 0.3.18 覆盖 v1.7.1 Latest（2026-12-12 17:35，Asia/Shanghai）
 
 - 已完整阅读《发布流程.md》。本次仅替换安装器资产，VantaInstaller 独立版本迭代不触发 3.2 大改动 Gate；未修改流程文件。
-- 3.1：发布前 `master` 与 `origin/master` 均为 `686fc79`（0/0）。用户随后明确要求提交并推送，已整理为功能提交 `9cceefe`、发布记录提交 `ea8930b` 和 README 同步提交 `05218be`；推送后 `master` 与 `origin/master` 同为 `05218be`（0/0）。未夹带另一条核心源码可复现构建工作区的未完成改动。
-- 3.3～4.1：安装器版本 `0.3.17`，单文件自包含候选 69,725,039 字节，SHA-256 `D7ECB27755C18F1312CDE7DE29F16D7DBAABE35A22CBB8BFF9F7799FF755259E`，FileVersion `0.3.17.0`；从仅含 exe 的独立目录启动，窗口标题 `Vanta Installer`，正常关闭退出码 0。
-- 3.4／5：Release 构建 0 警告 0 错误；`vanta-ui-layout` 3 项、`vanta-upgrade` 16 项、`vanta-upgrade-probe` 12 项、`vanta-upgrade-files` 1 项、`vanta-navigation` 2 项通过。01～04 公开包未改动。
-- 7：GitHub [v1.7.1](https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.7.1) 已上传 0.3.17、删除 0.3.16；仍为正式 Latest，恰好 6 个资产，无重复安装器。远端 digest `sha256:D7ECB27755C18F1312CDE7DE29F16D7DBAABE35A22CBB8BFF9F7799FF755259E` 与本地一致，匿名 Range 返回 HTTP 206（0-0/69725039）。Release Note 已追加安装器版本、SHA 和“01～04 未变”说明。
-- 7.1：ModelScope `AerithDream/mpv-vanta-edition/v1.7.1/` 已上传 0.3.17、删除 0.3.16；目录重新列出仅一个安装器。0.3.17 匿名 Range 返回 206、`X-Linked-ETag=d7ecb277…259e`，0.3.16 旧地址 404。
-- 8：个人私包已用 0.3.17 重打为 `release/mpv-full-private-v1.7.1.7z`，4,893,545,066 字节，SHA-256 `017e23f7d06373d16ed84de6c3d2b3139d8f9a719b0efc89059cbf0a7a9a0b2e`；`7z t` 通过，01→02→03→04 并集 13955 项逐项大小／CRC 无差异，私包仅额外包含 0.3.17 和私包说明。旧私包与旧校验单归档在 `backup/private-v1.7.1-installer-0.3.16-20261212/`。私包仅本地保留，未上传 GitHub／ModelScope。私包仅安装器变化，播放相关文件与已验证并集完全一致，本轮未重复完整实播；安装器已单独启动验证。
-- 收尾：`release/SHA256SUMS-private-v1.7.1.txt`、`docs/modernization/release-results-v1.7.1.json`、`version/版本迭代记录.md`、`version/工作进度.md` 和 `README.MD` 已同步；公开校验单未变；安装器候选同时保留在 `VantaInstaller/publish/win-x64-v0.3.17-verify/` 和 `VantaInstaller/publish/win-x64/`。`tmp/package-build` 暂存和临时 ModelScope SDK 已清理。
+- 3.1：0.3.18 代码提交 `c3e6482`，随后提交发布记录与 README；未夹带另一条核心源码可复现构建工作区的未完成改动。
+- 3.3～4.1：安装器版本 `0.3.18`，单文件自包含候选 69,725,438 字节，SHA-256 `752448E95C888C1D6672F4854945C9DED8A826583619B0CF11010832D4D18E68`，FileVersion `0.3.18.0`；从仅含 exe 的独立目录启动，窗口标题 `Vanta Installer`，正常关闭退出码 0。
+- 3.4／5：Release 构建 0 警告 0 错误；`vanta-ui-layout` 3 项、`vanta-upgrade` 16 项、`vanta-upgrade-probe` 13 项、`vanta-upgrade-files` 1 项、`vanta-navigation` 2 项通过。01～04 公开包未改动。
+- 真实升级验证：0.3.17 首次实跑暴露 GitHub 资产头尾读取超时和 7z 空文件 CRC 误判；0.3.18 改为内容探测 ModelScope 优先、GitHub 兜底，并将 0 字节文件按 CRC=0 处理。隔离 v1.7.0 安装一键升级实测 45 秒完成：`[02]` 跳过 2.57 GB、`[03]` 跳过 1.81 GB，下载目录仅含 01/04，最终版本 1.7.1。日志保存在 `tmp/upgrade-live-test-log-0.3.18-final.txt`。
+- 7：GitHub [v1.7.1](https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v1.7.1) 已上传 0.3.18、删除 0.3.17；仍为正式 Latest，恰好 6 个资产，无重复安装器。远端 digest 与本地一致，匿名 Range 返回 HTTP 206（0-0/69725438），旧 0.3.17 地址 404。Release Note 已更新 0.3.18、SHA 和实测结果。
+- 7.1：ModelScope `AerithDream/mpv-vanta-edition/v1.7.1/` 已上传 0.3.18、删除 0.3.17；目录重新列出仅一个安装器。0.3.18 匿名 Range 返回 206、`X-Linked-ETag=752448e9…8e68`，0.3.17 旧地址 404。
+- 8：个人私包已用 0.3.18 重打为 `release/mpv-full-private-v1.7.1.7z`，4,893,587,932 字节，SHA-256 `3b174fefadd0936c8a4b1f1af5c688d089aa8226816f19c79bfb7cc399337ccd`；`7z t` 通过，01→02→03→04 并集 13955 项逐项大小／CRC 无差异，私包仅额外包含 0.3.18 和私包说明。旧私包与旧校验单归档在 `backup/private-v1.7.1-installer-0.3.17-20261212/`。私包仅本地保留，未上传 GitHub／ModelScope；本轮仅安装器变化，未重复完整实播。
+- 收尾：`release/SHA256SUMS-private-v1.7.1.txt`、`docs/modernization/release-results-v1.7.1.json`、`version/版本迭代记录.md`、`version/工作进度.md` 和 `README.MD` 已同步；公开校验单未变；安装器候选同时保留在 `VantaInstaller/publish/win-x64-v0.3.18-verify/` 和 `VantaInstaller/publish/win-x64/`。构建暂存和临时 ModelScope SDK 已清理；最终实跑日志保留在 `tmp/`。
 
 ## 安装器进度条与版本号布局（2026-12-12，Asia/Shanghai）
 
@@ -17,14 +18,14 @@
 - 安装页百分比改为浅紫底深紫字徽标，当前状态和文件文字显式使用深色；设置页下载百分比也改为深色，避免跟随主题资源变成白字。
 - 左下版本号容器左边距由 13 调整为 25，与 `VANTA` 标题和导航文字内容左缘对齐。
 - 新增 `vanta-ui-layout` 固定样本 FATE 3 项，实际套用 App.xaml 样式并核对 0／50／100% 填充宽度、轨道／填充／百分比颜色和版本号左边距；Release 构建 0 警告 0 错误。
-- 应用版本升至 `0.3.17`，候选为 `release/VantaInstaller-win-x64-v0.3.17.exe`，69,725,039 字节，SHA-256 `D7ECB27755C18F1312CDE7DE29F16D7DBAABE35A22CBB8BFF9F7799FF755259E`，FileVersion `0.3.17.0`。已覆盖 v1.7.1 Latest 和 ModelScope 同名安装器，详见顶部发布记录。
+- 应用版本继续升至 `0.3.18`，候选为 `release/VantaInstaller-win-x64-v0.3.18.exe`，69,725,438 字节，SHA-256 `752448E95C888C1D6672F4854945C9DED8A826583619B0CF11010832D4D18E68`，FileVersion `0.3.18.0`。已覆盖 v1.7.1 Latest 和 ModelScope 同名安装器，详见顶部发布记录。
 
 ## 安装器一键升级内容核对（2026-12-12，Asia/Shanghai）
 
 - 复现并定位 02/03 反复提示“内容有变化或无法确认本机包来源”的原因：v1.7.1 的 02/03 重新压缩过，与 v1.7.0 相比 02 的 10527 个文件里只有 `EXTRAS-README.txt` 的 CRC 改变，03 的 2078 个文件里只有 `Qwen-ASR/PACKAGE.txt` 的 CRC 改变，其余内容完全一致。安装器原先只比较整包 SHA-256，因此把仅版本横幅变化误判为内容变化。
 - `UpgradePackagePlanner` 在来源归档 SHA 不同后增加内容核对：只通过 HTTP Range 读取远端 7z 前 32 字节和尾部最多 4 MiB，列出归档文件清单，再与本机文件大小和 CRC-32 对照；全部一致才跳过整包下载，真实差异、缺文件、解压中断或远端不支持 Range 时仍下载整包。
-- 新增 `Crc32`、`UpgradePackageContentProbe` 和安装器内容探测 FATE；更新 `vanta-upgrade` 固定样本/参考输出至 16 项，新增 `vanta-upgrade-probe` 12 项，覆盖单卷、分卷、大于 4 MiB 的头尾读取、小归档完整读取、仅版本横幅、真实内容变化、缺文件、缺失版本说明、来源 Release 不可用、本机额外文件、04 覆盖的共享脚本和 Faster-Whisper 旧包。
-- 验证：`python -X utf8 tools/test-vanta-upgrade-fate.py` 16 项通过；`python -X utf8 tools/test-vanta-upgrade-probe-fate.py` 12 项通过；`dotnet build VantaInstaller/VantaInstaller.slnx --configuration Release` 0 警告 0 错误。该轮未构建发布候选；后续界面修复后统一升至 0.3.17 做本地验证，未上传 Release。
+- 新增 `Crc32`、`UpgradePackageContentProbe` 和安装器内容探测 FATE；更新 `vanta-upgrade` 固定样本/参考输出至 16 项，新增 `vanta-upgrade-probe` 13 项，覆盖单卷、分卷、大于 4 MiB 的头尾读取、小归档完整读取、仅版本横幅、0 字节文件、真实内容变化、缺文件、缺失版本说明、来源 Release 不可用、本机额外文件、04 覆盖的共享脚本和 Faster-Whisper 旧包。内容探测范围请求现固定 ModelScope 优先、GitHub 兜底。
+- 验证：`python -X utf8 tools/test-vanta-upgrade-fate.py` 16 项通过；`python -X utf8 tools/test-vanta-upgrade-probe-fate.py` 13 项通过；`dotnet build VantaInstaller/VantaInstaller.slnx --configuration Release` 0 警告 0 错误。后续界面与探测修复统一升到 0.3.18 发布。
 
 ## v1.7.1 正式发布（2026-12-12，Asia/Shanghai）
 
