@@ -1,0 +1,12 @@
+identical-single match
+banner-only-single match
+content-changed-single different
+missing-file-single different
+missing-version-marker-single match
+extra-local-file-single match
+banner-only-split match
+large-split-tail-only match
+banner-size-changed-single match
+qwen-banner-only-single match
+qwen-shared-script-overridden match
+fasterwhisper-banner-only-single match

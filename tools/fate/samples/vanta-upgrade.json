@@ -223,6 +223,47 @@
       "name": "incomplete-download",
       "changeDigest": "02-mpv-extras-v1.6.10.7z.002",
       "omitDownload": "02-mpv-extras-v1.6.10.7z.001"
+    },
+    {
+      "name": "repacked-identical-content",
+      "changeDigests": [
+        "02-mpv-extras-v1.6.10.7z.001",
+        "02-mpv-extras-v1.6.10.7z.002",
+        "03-mpv-fasterwhisper-addon-v1.6.10.7z"
+      ],
+      "probeMatches": true,
+      "probeReason": "文件内容一致，仅版本说明不同"
+    },
+    {
+      "name": "repacked-content-changed",
+      "changeDigests": [
+        "02-mpv-extras-v1.6.10.7z.001",
+        "02-mpv-extras-v1.6.10.7z.002",
+        "03-mpv-fasterwhisper-addon-v1.6.10.7z"
+      ],
+      "probeMatches": false,
+      "probeReason": "本机文件内容不同：portable_config/shaders/test.glsl"
+    },
+    {
+      "name": "repacked-probe-unavailable",
+      "changeDigests": [
+        "02-mpv-extras-v1.6.10.7z.001",
+        "02-mpv-extras-v1.6.10.7z.002",
+        "03-mpv-fasterwhisper-addon-v1.6.10.7z"
+      ],
+      "probeThrows": true
+    },
+    {
+      "name": "source-unavailable-content-matches",
+      "hideRelease": [
+        "1.6.0"
+      ],
+      "changeDigests": [
+        "02-mpv-extras-v1.6.10.7z.001",
+        "02-mpv-extras-v1.6.10.7z.002"
+      ],
+      "probeMatches": true,
+      "probeReason": "文件内容一致，仅版本说明不同"
     }
   ]
 }

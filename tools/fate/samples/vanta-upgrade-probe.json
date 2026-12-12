@@ -1,0 +1,167 @@
+{
+  "cases": [
+    {
+      "name": "identical-single",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ]
+    },
+    {
+      "name": "banner-only-single",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.1.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ]
+    },
+    {
+      "name": "content-changed-single",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "bbbbbbbbbb" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ]
+    },
+    {
+      "name": "missing-file-single",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ]
+    },
+    {
+      "name": "missing-version-marker-single",
+      "package": "02",
+      "installed": [
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ]
+    },
+    {
+      "name": "extra-local-file-single",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" },
+        { "path": "用户自己的笔记.txt", "content": "不应影响包内容判断\n" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ]
+    },
+    {
+      "name": "banner-only-split",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.1.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "split": true
+    },
+    {
+      "name": "large-split-tail-only",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "portable_config/shaders/a.glsl", "content": "aaaaaaaaaa" }
+      ],
+      "split": true,
+      "large": true
+    },
+    {
+      "name": "banner-size-changed-single",
+      "package": "02",
+      "installed": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.0.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" }
+      ],
+      "archive": [
+        { "path": "EXTRAS-README.txt", "content": "MPV Vanta Edition 02 Extras v1.10.0\n" },
+        { "path": "VSPipe.exe", "content": "fake-vspipe-binary-0123456789abcdef" }
+      ]
+    },
+    {
+      "name": "qwen-banner-only-single",
+      "package": "03",
+      "installed": [
+        { "path": "Qwen-ASR/PACKAGE.txt", "content": "Vanta Qwen ASR v1.0.0\nCPU / Vulkan / Intel NPU\n" },
+        { "path": "Qwen-ASR/transcribe.py", "content": "print('asr')\n" }
+      ],
+      "archive": [
+        { "path": "Qwen-ASR/PACKAGE.txt", "content": "Vanta Qwen ASR v1.1.0\nCPU / Vulkan / Intel NPU\n" },
+        { "path": "Qwen-ASR/transcribe.py", "content": "print('asr')\n" }
+      ]
+    },
+    {
+      "name": "qwen-shared-script-overridden",
+      "package": "03",
+      "installed": [
+        { "path": "Qwen-ASR/PACKAGE.txt", "content": "Vanta Qwen ASR v1.0.0\nCPU / Vulkan / Intel NPU\n" },
+        { "path": "Qwen-ASR/transcribe.py", "content": "print('asr')\n" },
+        { "path": "portable_config/scripts/sub-qwen.lua", "content": "new-04-script-longer" }
+      ],
+      "archive": [
+        { "path": "Qwen-ASR/PACKAGE.txt", "content": "Vanta Qwen ASR v1.0.0\nCPU / Vulkan / Intel NPU\n" },
+        { "path": "Qwen-ASR/transcribe.py", "content": "print('asr')\n" },
+        { "path": "portable_config/scripts/sub-qwen.lua", "content": "old-03" }
+      ]
+    },
+    {
+      "name": "fasterwhisper-banner-only-single",
+      "package": "03",
+      "variant": "fasterwhisper",
+      "installed": [
+        { "path": "README-FasterWhisper扩展包.txt", "content": "MPV Faster-Whisper 扩展包 v1.0.0\n" },
+        { "path": "Faster-Whisper-XXL/faster-whisper-xxl.exe", "content": "fake-faster-whisper" }
+      ],
+      "archive": [
+        { "path": "README-FasterWhisper扩展包.txt", "content": "MPV Faster-Whisper 扩展包 v1.1.0\n" },
+        { "path": "Faster-Whisper-XXL/faster-whisper-xxl.exe", "content": "fake-faster-whisper" }
+      ]
+    }
+  ]
+}

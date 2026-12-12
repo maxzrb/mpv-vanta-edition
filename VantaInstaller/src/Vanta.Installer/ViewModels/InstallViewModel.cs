@@ -126,7 +126,11 @@ public partial class InstallViewModel : ObservableObject
             if (release is not null)
             {
                 CurrentMessage = "正在检查已安装组件…";
-                assets = await UpgradePackagePlanner.PlanAsync(release, installDirectory, AppendLog);
+                assets = await UpgradePackagePlanner.PlanAsync(
+                    release,
+                    installDirectory,
+                    AppendLog,
+                    contentComparer: UpgradePackageContentProbe.MatchesInstalledAsync);
                 sourceDirectory = Path.Combine(Path.GetTempPath(), "VantaInstaller", "upgrade", release.LatestVersion);
                 _phaseScale = 0.45;
                 CurrentMessage = "正在下载增量包…";

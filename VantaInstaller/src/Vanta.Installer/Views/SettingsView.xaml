@@ -400,7 +400,7 @@
                                          VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1" Margin="12,0,0,0" FontSize="13" FontWeight="SemiBold"
                                        Text="{Binding DownloadPercent, Mode=OneWay, StringFormat={}{0}%}"
-                                       VerticalAlignment="Center" />
+                                       VerticalAlignment="Center" Foreground="#FF1F1B2E" />
                             <TextBlock Grid.Column="2" Margin="12,0,0,0" FontSize="12"
                                        Text="{Binding DownloadSpeedText, Mode=OneWay}"
                                        VerticalAlignment="Center"

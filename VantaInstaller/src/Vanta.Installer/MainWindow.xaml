@@ -227,9 +227,9 @@
                 </ItemsControl>
 
                 </StackPanel>
-                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="13,12,0,0"
+                <StackPanel x:Name="VersionPanel" Grid.Row="1" Orientation="Horizontal" Margin="25,12,0,0"
                             VerticalAlignment="Bottom">
-                    <TextBlock Text="{Binding VersionText, Mode=OneWay}" Foreground="#FF8A8AA0"
+                    <TextBlock x:Name="VersionLabel" Text="{Binding VersionText, Mode=OneWay}" Foreground="#FF8A8AA0"
                                FontSize="11" VerticalAlignment="Center" />
                     <!-- 自身更新徽标：版本号右侧；点击经 ModelScope/GitHub 下载，关闭程序后自动替换升级 -->
                     <ui:Button Command="{Binding OpenInstallerUpdateCommand}"

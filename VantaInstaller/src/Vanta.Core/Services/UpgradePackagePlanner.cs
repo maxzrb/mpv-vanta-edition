@@ -11,7 +11,8 @@ public static class UpgradePackagePlanner
         string installDirectory,
         Action<string> log,
         CancellationToken ct = default,
-        Func<string, CancellationToken, Task<UpdateService.UpdateInfo?>>? loadRelease = null)
+        Func<string, CancellationToken, Task<UpdateService.UpdateInfo?>>? loadRelease = null,
+        UpgradePackageContentProbe.PackageContentComparer? contentComparer = null)
     {
         loadRelease ??= UpdateService.CheckVersionAsync;
         var latestVersion = latest.LatestVersion.TrimStart('v', 'V');
@@ -89,7 +90,35 @@ public static class UpgradePackagePlanner
                         continue;
                     }
                 }
-                log($"[{id}] 内容有变化或无法确认本机包来源，下载整包。");
+
+                // 归档 SHA 会因版本说明文字或重新压缩而变化。此时只读取远端归档头尾，
+                // 用文件清单与本机内容核对，避免仅版本横幅变化也下载数 GB 整包。
+                if (!incomplete && contentComparer is not null)
+                {
+                    log($"[{id}] 归档摘要与来源不同，正在核对本机文件内容…");
+                    try
+                    {
+                        var probe = await contentComparer(assets, installDirectory, id, log, ct).ConfigureAwait(false);
+                        if (probe.Matches)
+                        {
+                            log($"[{id}] {probe.Reason ?? "本机内容与新版归档一致"}，跳过 {Models.VantaPackage.FormatSize(assets.Sum(a => a.Size))}。");
+                            continue;
+                        }
+                        log($"[{id}] 内容核对未通过：{probe.Reason ?? "存在差异"}，下载整包。");
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        log($"[{id}] 无法核对本机文件内容：{ex.Message}，下载整包。");
+                    }
+                }
+                else
+                {
+                    log($"[{id}] 内容有变化或无法确认本机包来源，下载整包。");
+                }
             }
 
             planned.AddRange(assets);

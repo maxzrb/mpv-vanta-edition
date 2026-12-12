@@ -10,3 +10,7 @@ interrupted-extraction releases=1.5.7 download=01,02.001,02.002,04 bytes=2975168
 current-source releases=1.5.7 download=01,04 bytes=152701098 install=01,04
 incomplete-release invalid-volume-list
 incomplete-download releases=1.6.0,1.5.7 download=01,02.001,02.002,04 bytes=2975168266 install=missing-download
+repacked-identical-content releases=1.6.0,1.5.7 download=01,04 bytes=152701098 install=01,04 probe=02,03
+repacked-content-changed releases=1.6.0,1.5.7 download=01,02.001,02.002,03,04 bytes=4451170208 install=01,02,03,04 probe=02,03
+repacked-probe-unavailable releases=1.6.0,1.5.7 download=01,02.001,02.002,03,04 bytes=4451170208 install=01,02,03,04 probe=02,03
+source-unavailable-content-matches releases=1.6.0,1.5.7 download=01,04 bytes=152701098 install=01,04 probe=02

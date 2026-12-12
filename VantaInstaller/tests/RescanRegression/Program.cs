@@ -34,6 +34,20 @@ internal static class Program
             return 0;
         }
 
+        if (args is ["--upgrade-probe-fate", var probeSample])
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            UpgradeContentProbeFate.RunAsync(probeSample).GetAwaiter().GetResult();
+            return 0;
+        }
+
+        if (args is ["--ui-layout-fate", var uiSample])
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            UiLayoutFate.Run(uiSample);
+            return 0;
+        }
+
         if (args is ["--navigation-fate", var navigationSample])
         {
             Console.OutputEncoding = new UTF8Encoding(false);

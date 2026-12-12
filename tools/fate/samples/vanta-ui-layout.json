@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "name": "zero-progress",
+      "width": 320,
+      "height": 12,
+      "value": 0,
+      "track": "#FFEDE9F7",
+      "fill": "#FF8A6BF8",
+      "indicatorWidth": 0.0,
+      "percent": "#FF4B2E9E",
+      "versionLeft": 25
+    },
+    {
+      "name": "half-progress",
+      "width": 320,
+      "height": 12,
+      "value": 50,
+      "track": "#FFEDE9F7",
+      "fill": "#FF8A6BF8",
+      "indicatorWidth": 159.0,
+      "percent": "#FF4B2E9E",
+      "versionLeft": 25
+    },
+    {
+      "name": "full-progress",
+      "width": 320,
+      "height": 12,
+      "value": 100,
+      "track": "#FFEDE9F7",
+      "fill": "#FF8A6BF8",
+      "indicatorWidth": 318.0,
+      "percent": "#FF4B2E9E",
+      "versionLeft": 25
+    }
+  ]
+}

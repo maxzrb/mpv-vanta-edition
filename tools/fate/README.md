@@ -229,6 +229,25 @@ python -X utf8 tools/test-vanta-upgrade-fate.py
 - 参考输出为 `ref/vanta-upgrade`，逐项比较来源查询、待下载分卷、字节数和可安装的包编号。
 - 使用现有 .NET 回归入口运行实际升级规划器和包扫描器。用例离线执行，涵盖归档改名、修改单个分卷、未安装扩展、缺失运行时、来源不可用、解压中断和缓存残留。
 
+归档摘要不同但内容可能只差版本说明时，安装器只读取远端 7z 头尾并核对本机文件 CRC。该路径用独立固定样本验证：
+
+```powershell
+python -X utf8 tools/test-vanta-upgrade-probe-fate.py
+```
+
+- 固定输入为 `samples/vanta-upgrade-probe.json`，现场生成单卷和分卷 7z，并通过本机 Range HTTP 服务模拟 Release 资产。
+- 参考输出为 `ref/vanta-upgrade-probe`，覆盖内容一致、仅版本横幅不同、真实内容变化、缺文件、本机额外文件、分卷和小归档回退。
+
+## VantaInstaller 界面布局
+
+```powershell
+python -X utf8 tools/test-vanta-ui-layout-fate.py
+```
+
+- 固定输入为 `samples/vanta-ui-layout.json`，参考输出为 `ref/vanta-ui-layout`。
+- 实际套用 App.xaml 的全局 `ProgressBar` 样式，核对 0／50／100% 时的不透明轨道、品牌紫填充和 `PART_Indicator` 宽度。
+- 同时核对安装页百分比文字颜色与左下版本号左边距，防止浅色主题下再次出现白字混入背景或版本号偏左。
+
 ## 3FP 软解线程梯子
 
 ```powershell

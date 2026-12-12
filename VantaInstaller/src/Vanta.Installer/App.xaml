@@ -24,6 +24,33 @@
                 <Setter Property="FontFamily" Value="HarmonyOS Sans SC" />
             </Style>
 
+            <!-- 进度条：显式不透明轨道和品牌紫填充，避免 Mica/半透明卡片下轨道与文字看不清 -->
+            <SolidColorBrush x:Key="VantaProgressTrackBrush" Color="#FFEDE9F7" />
+            <SolidColorBrush x:Key="VantaProgressFillBrush" Color="#FF8A6BF8" />
+            <SolidColorBrush x:Key="VantaProgressBorderBrush" Color="#FFD7CDEE" />
+            <Style TargetType="ProgressBar">
+                <Setter Property="Foreground" Value="{StaticResource VantaProgressFillBrush}" />
+                <Setter Property="Background" Value="{StaticResource VantaProgressTrackBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource VantaProgressBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ProgressBar">
+                            <Grid x:Name="TemplateRoot" ClipToBounds="True" SnapsToDevicePixels="True">
+                                <Border Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="6" />
+                                <!-- PART_Track 只负责提供可用宽度，透明背景避免遮住外框 -->
+                                <Border x:Name="PART_Track" Margin="1" Background="Transparent" />
+                                <Border x:Name="PART_Indicator" Margin="1" HorizontalAlignment="Left"
+                                        Background="{TemplateBinding Foreground}" CornerRadius="5" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- 品牌紫色系：统一所有 Primary 按钮 / on-accent 文本 -->
             <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF8A6BF8" />
             <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FF7A59E8" />

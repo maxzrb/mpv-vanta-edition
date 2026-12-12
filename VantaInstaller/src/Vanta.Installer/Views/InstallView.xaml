@@ -26,17 +26,24 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <ProgressBar Grid.Column="0" Minimum="0" Maximum="100" Value="{Binding Percent}"
-                                         Height="12" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding PercentText, Mode=OneWay}" Margin="16,0,0,0"
-                                       VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource Wpf.Ui.Brushes.TextFillColorPrimaryBrush}" />
+                            <ProgressBar x:Name="UpgradeProgressBar" Grid.Column="0"
+                                         Minimum="0" Maximum="100" Value="{Binding Percent}"
+                                         Height="12" VerticalAlignment="Center"
+                                         AutomationProperties.Name="安装进度" />
+                            <Border x:Name="PercentBadge" Grid.Column="1" Margin="16,0,0,0"
+                                    Padding="10,3" MinWidth="56" VerticalAlignment="Center"
+                                    CornerRadius="10" Background="#FFEDE6FF"
+                                    BorderBrush="#FFD7CDEE" BorderThickness="1">
+                                <TextBlock x:Name="PercentLabel" Text="{Binding PercentText, Mode=OneWay}"
+                                           FontSize="13" FontWeight="SemiBold" TextAlignment="Center"
+                                           Foreground="#FF4B2E9E" />
+                            </Border>
                         </Grid>
 
                         <TextBlock Margin="0,16,0,0" Text="{Binding CurrentMessage}" FontSize="14"
-                                   Foreground="{DynamicResource Wpf.Ui.Brushes.TextFillColorPrimaryBrush}" />
+                                   Foreground="#FF1F1B2E" TextWrapping="Wrap" />
                         <TextBlock Margin="0,6,0,0" Text="{Binding CurrentFile}" FontSize="12"
-                                   Foreground="{DynamicResource Wpf.Ui.Brushes.TextFillColorSecondaryBrush}"
+                                   Foreground="#FF625D75"
                                    TextTrimming="CharacterEllipsis" />
 
                         <!-- 结果 InfoBar -->
