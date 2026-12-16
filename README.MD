@@ -6,7 +6,7 @@
 
 ## 自定义核心源码构建
 
-v1.7.1 核心的完整源码构建配方位于 [tools/core-build](tools/core-build/README.md)。该目录固定 mpv、FFmpeg、libplacebo、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 的上游提交与归档 SHA-256，固定 17 个补丁、subrandr `Cargo.lock`、381 个 MSYS2 包以及 Rust `1.100.1-x86_64-pc-windows-gnu` 工具链。
+v1.7.2 核心的完整源码构建配方位于 [tools/core-build](tools/core-build/README.md)。该目录固定 mpv、FFmpeg、libplacebo、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 的上游提交与归档 SHA-256，固定 18 个补丁、subrandr `Cargo.lock`、381 个 MSYS2 包以及 Rust `1.100.1-x86_64-pc-windows-gnu` 工具链。
 
 ```powershell
 pwsh -File tools/core-build/scripts/Fetch-Msys2Packages.ps1 `
@@ -17,7 +17,7 @@ pwsh -File tools/core-build/scripts/Bootstrap-Msys2Toolchain.ps1 `
   -DownloadRoot C:\VantaCoreBuild\msys2-packages
 
 pwsh -File tools/core-build/scripts/Build-Core.ps1 `
-  -BuildRoot C:\VantaCoreBuild\v1.7.1-repro-1 `
+  -BuildRoot C:\VantaCoreBuild\v1.7.2-repro-1 `
   -MsysRoot C:\VantaCoreBuild\msys2-locked `
   -Clean
 ```
@@ -59,7 +59,7 @@ pwsh -File tools/core-build/scripts/Build-Core.ps1 `
 4. `04-mpv-config-vX.Y.Z.7z`（个人设置，最后安装覆盖）
 
 包之间允许存在交集以保证各自可用性。04 作为最终覆盖层可覆盖前面所有包的同名文件。
-本次 v1.7.1 包含 HDR 字幕亮度与内封字幕缓存核心更新，请同时覆盖新版 01 和 04；使用对应 Qwen 运行时请安装 03。其他仅配置更新在已具备对应 Base 资源时，可以只更新 04。从 v1.6.1 或更早版本升级时，需先覆盖新版 01，再覆盖 04，以补齐 `fonts/osd` 字体目录。
+本次 v1.7.2 包含 CB1 防跳变开关与保真度改进，请同时覆盖新版 01 和 04；使用对应 Qwen 运行时请安装 03。其他仅配置更新在已具备对应 Base 资源时，可以只更新 04。从 v1.6.1 或更早版本升级时，需先覆盖新版 01，再覆盖 04，以补齐 `fonts/osd` 字体目录。
 
 
 个人本地也可以生成 `mpv-full-private-vX.Y.Z.7z`。它按 01、02、03、04 的顺序合并全部组件并附安装器。Qwen 模型和运行时随私包提供，打开视频后按 `Alt+F` 即可识别当前音轨。
