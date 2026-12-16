@@ -14,6 +14,9 @@
 - [x] 5 私包：按 01→02→03→04 覆盖合并，仅额外包含安装器与私包说明；CPU Qwen 识别固定 TTS 语音并生成 SRT。
 - [x] 5 实播：01＋04 解压在独立桌面以 D3D11 播放，`--cb1-stability` 默认 yes，菜单为 `色彩 → CB1 杜比视界 → [开关, 防跳变]`，无错误。
 - 说明：本轮未做双份完整可复现核心构建；核心与包均为本机增量构建并通过上述运行验收。临时验证目录位于 `tmp/pkgtest-172`、`tmp/privcheck` 等，未进入任何包。
+- 7 发布：GitHub Release v1.7.2 正式发布并设为 Latest，6 个资产服务端大小与 SHA-256 全部一致；标签指向 `b4896e7`。
+- 7.1 ModelScope：`AerithDream/mpv-vanta-edition/v1.7.2/` 六个资产上传完成，匿名 Range 全部 HTTP 206，大小与 `X-Linked-ETag` 一致。
+- 8 收尾：发布结果写入 `docs/modernization/release-results-v1.7.2.json`；私包仅本地保留。
 
 ## 发布前置检查（v1.7.2，2026-12-17，暂停于 3.2 门禁）
 
