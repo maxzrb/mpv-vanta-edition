@@ -16,6 +16,43 @@ pwsh -NoProfile -File tools/core-build/scripts/Test-ReproducibleBuild.ps1 `
 - 需要新增参考时才使用 `-UpdateReference`。日常验证不得自动更新参考。
 - 完整工具链恢复和构建命令见 `tools/core-build/README.md`，最终结果见 `docs/modernization/核心源码可复现构建-20261212.md`。
 
+## CB1 镜头内亮度稳定性
+
+CB1 的 SDR 和 HDR10 路径默认启用防跳变，可用 `--cb1-stability=no` 或菜单「画面 > 色彩 > CB1 杜比视界 > 防跳变」关闭；关闭后完全跳过采样与改写。渲染器分别记录原始曲线请求与已应用曲线。比较相邻原始请求，避免对正常逐帧渐变累积误差。未触发保护的帧直接沿用 CB1 的完整渲染计划。
+
+- 每帧在重塑前合并采样 32×18 个亮度和色度点。只有曲线突变或保护已启动时才回读。比较亮度、色度、局部结构及亮度直方图，场景刷新标志只辅助判断。
+- 对画面相似的候选帧，用亮度直方图对 16 个灰阶探针的预测 PQ 变化加权。SDR 估算动态曝光和样条映射，HDR10 评估亮度曲线、斜率修正与 CM v4.0 亮度微调。探针不参与实际像素生成。
+- 只有判定为突变后才沿用限速恢复。画面静止时，持续的新目标在 0.75 秒后开始逐步跟随。切镜或跳转清除保护，暂停、重绘和截图不推进历史。采样失败时记录警告，依靠相邻原始请求变化进行保守限速。重塑、色度、饱和度和增强层仍然使用当帧数据。
+- 相似画面上的刻意曝光阶跃与错误元数据可能无法区分。固定参考检验指定样本、目标与本机 GPU 路径，不能代替 HDR 面板测量或 Dolby 参考监看。
+
+### 固定输入和参考输出
+
+| 目标后缀 | 输入及检验范围 | 参考来源 |
+|---|---|---|
+| `stability-sdr`、`stability-hdr10` | `samples/cb1-stability.mkv` 的 24 帧 P8.1 灰阶，画面在第 12、20 帧切换，RPU 每 4 帧刷新 | `ref/cb1-stability-*` 比较连续帧数、输出路径、峰值／平均 PQ 码及曲线斜率修正 |
+| `fidelity-sdr`、`fidelity-hdr10` | `samples/cb1-fidelity.mkv`，P8.1 CM v2.9，含 L1、L2 | 未加防跳变的原始 CB1 |
+| `cm4-sdr`、`cm4-hdr10` | `samples/cb1-cm4.mkv`，P8.1 CM v4.0，HDR10 逐帧确认实际应用 L8 | 未加防跳变的原始 CB1 |
+| `off-sdr`、`off-hdr10` | `samples/cb1-stability.mkv`，附加 `--cb1-stability=no` | 未加防跳变的原始 CB1 |
+| `sunrise-sdr`、`sunrise-hdr10` | 本地提供《沙丘》P8.1 3840×1604、24000/1001 fps，D3D11VA，从 6309.303 秒开始的 80 帧，含下一个镜头第一帧 | 上一版强制防跳变核心 |
+
+两个彩条样本使用无损 HEVC Main10，320×192，24 fps，由 dovi_tool 2.3.4 注入合成 RPU。帧 0–7 为稳定段，8–15 为明显切镜后的稳定段，16–47 为连续亮度与元数据渐变，48–63 为保持亮度平面但切换色度的镜头。CM v4.0 另改变色度和饱和度。正常输入要求不启动限速，逐帧核对原始 CB1 的结果。
+
+像素参考固定 SDR 100 nit Gamma 2.4 和 HDR10 1000 nit PQ，关闭抖动。用 mpv IPC 逐帧确认时间戳与实际映射，再由随附 FFmpeg 将 16 位窗口 PNG 整理为 RGB48LE，对每帧全部 RGB 字节做 SHA-256。原始核心 SHA-256 为 `33db017c7237a3e71d59dbda4c2a03dd1e7573aec9129469f723cadd07960e3d`，上一版为 `cc2f62798dcac845dcb09afeb5507466116d64626c97b8a29c61febd6d1f3547`。跨 GPU 或驱动发生差异时先用同设备基准复核，禁止以候选输出自动更新参考。电影及切片不进入仓库。
+
+### 运行
+
+在独立 Windows 桌面的 MSYS2 UCRT64 环境、FFmpeg 构建目录运行。指定 Windows Python 和相邻的 mpv.exe／mpv.com。六个固定目标不依赖外部片源，设置 `CB1_SUNRISE` 后才注册日出目标。
+
+```bash
+CB1_ROOT="/c/Program portable/mpv2"
+cp "$CB1_ROOT/tools/fate/cb1-stability.mak" ./cb1-stability.mak
+cb1_args=(MAKEFILES=cb1-stability.mak CB1_ROOT="$CB1_ROOT" CB1_MPV="$CB1_ROOT/mpv.com" \
+          CB1_EXE="$CB1_ROOT/mpv.exe" CB1_PYTHON="$CB1_PYTHON")
+make "${cb1_args[@]}" fate-cb1-{stability,fidelity,cm4}-{sdr,hdr10}
+# 可选，CB1_SUNRISE 为本地原片的 Windows 绝对路径。
+make "${cb1_args[@]}" CB1_SUNRISE="$CB1_SUNRISE" fate-cb1-sunrise-{sdr,hdr10}
+```
+
 ## AVS2、AVS3 与 libplacebo_scene
 
 AVS 解码和 Vulkan 场景合成使用 FFmpeg 原生 FATE。先在维护构建目录中放置固定样本并核对下载摘要：

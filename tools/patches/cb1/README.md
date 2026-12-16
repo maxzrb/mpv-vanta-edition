@@ -18,4 +18,6 @@
 - 带插帧混合、把字幕混进视频、使用自定义 LUT 或 ICC 时，使用 Vanta 标准渲染。关闭增强层画面仍保留同帧可用的动态元数据；基础层和增强层均无本帧 RPU 时回退。普通叠层字幕仍走输出合成。
 - 本机构建的 JPEG XL 依赖 `libhwy.dll` 及三个配套 GCC 运行库。HDR 实屏色准、HDMI TV-led 及长期 4K FEL 性能仍待验证。
 
+CB1 防跳变的 `mpv-cb1-stability.patch` 另在 `mpv-cb1.patch` 之后应用。开关为 `--cb1-stability=yes|no`，默认 yes；关闭后完全跳过采样与曲线改写。它只在本帧原始曲线突变、画面亮度与色度结构近似不变且预测映射变化超过阈值时启动限速；正常帧不修改渲染参数。固定回归见 `tools/fate/cb1-stability.mak`。
+
 本机重建和安装验证记录位于 `tmp/cb1/merged-verification`。TV-led 原型证据位于 `tmp/cb1/verified-tvled-packets.log`。TV-led 日志覆盖真实 RPU 序列化和 D3D11 纹理读回，后续仍需把封包接进交换链并在 HDMI 实机上检查模式切换。

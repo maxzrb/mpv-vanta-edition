@@ -178,6 +178,8 @@ local function show_color_status()
         local target=output[color.cb1_target]
         local reasons={mix='帧混合', ['no-dovi']='本帧无杜比映射', ['blend-subs']='字幕已混入视频', lut='LUT 已接管', icc='ICC 已接管', metadata='元数据不适用于当前目标', ['no-rpu']='本帧缺少 RPU'}
         local why=reasons[rendered['cb1-fallback']]
+        local stability=mp.get_property_native('cb1-stability')
+        if stability~=nil then table.insert(lines, 'CB1 防跳变：'..(stability and '开' or '关')) end
         table.insert(lines, 'CB1 映射：' .. (cb1 and cb1 .. ' 已应用' or why and '标准映射（' .. why .. '）' or target and '等待输出帧' or '待机'))
         if cb1 and layer then table.insert(lines, '杜比动态元数据来自' .. layer) end
         if rendered['cb1-mapping']=='hdr10' and rendered['cb1-l8-present'] then

@@ -1,0 +1,461 @@
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -22,6 +22,8 @@
+ #include <libavutil/hdr_dynamic_vivid_metadata.h>
+ #include <time.h>
+ 
++#include <libplacebo/dispatch.h>
++#include <libplacebo/shaders/custom.h>
+ #include <libplacebo/colorspace.h>
+ #include <libplacebo/options.h>
+ #include <libplacebo/renderer.h>
+@@ -114,6 +116,26 @@
+     bool vivid;
+ };
+ 
++// 只缓存亮度曲线的数值，绝不跨帧保存解码帧、RPU、重塑矩阵或增强层指针。
++enum { CB1_W = 32, CB1_H = 18, CB1_N = CB1_W * CB1_H, CB1_BINS = 16 };
++
++struct cb1_curve {
++    float peak, avg, shape[3];
++    double sop[3], mid, clip;
++};
++
++struct cb1_history {
++    pl_dispatch dp;
++    pl_tex grid[2];
++    uint8_t samples[2][CB1_N][4];
++    bool cached[2];
++    int slot, planes;
++    bool protect, valid, grid_valid, hdr, cm4, warned;
++    double pts, since;
++    float white, black;
++    struct cb1_curve applied, request;
++};
++
+ struct mppl_video {
+     struct mp_log *log;
+     struct mpv_global *global;
+@@ -145,6 +167,7 @@
+     struct mp_osd_res osd_res;
+     struct overlay_state osd_state;
+ 
++    struct cb1_history cb1_history;
+     struct pl_3fp_scene held_scene;
+     // 未来帧也可能已入队，交换链提示按当前帧号查询，独立于帧映射的生命周期。
+     struct {
+@@ -218,6 +241,7 @@
+     float background_blur_radius;
+     float corner_rounding;
+     bool inter_preserve;
++    bool cb1_stability;
+     struct user_lut lut;
+     struct user_lut image_lut;
+     struct user_lut target_lut;
+@@ -267,6 +291,7 @@
+         {"background-blur-radius", OPT_FLOAT(background_blur_radius)},
+         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
+         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
++        {"cb1-stability", OPT_BOOL(cb1_stability)},
+         {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
+         {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
+         {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
+@@ -284,6 +309,7 @@
+         .border_background = BACKGROUND_COLOR,
+         .background_blur_radius = 16.0f,
+         .inter_preserve = true,
++        .cb1_stability = true,
+         .image_subs_colorspace = IMAGE_SUBS_AUTO,
+         .image_subs_hdr_peak = 0,
+         .target_hint = -1,
+@@ -1518,6 +1544,7 @@
+ 
+ static void reset_queue(struct mppl_video *p)
+ {
++    p->cb1_history.valid = false;
+     pl_queue_reset(p->queue);
+     p->last_pts = 0.0;
+     p->last_id = 0;
+@@ -1888,9 +1915,325 @@
+     struct pl_frame image;
+     struct cb1_hdr10_expert_plan hdr10;
+     struct dvbridge_color sdr_source;
++    bool refresh;
++    float sdr_peak, sdr_black;
+     const char *rpu_source;
+     const char *fallback;
+ };
++
++// 比较重塑前的空间样本。软解通常为三个平面，P010 硬解为 Y 和交错 UV。
++// 每帧仅更新小纹理，正常渐变和稳定帧不做同步读回。
++static bool cb1_grid(struct mppl_video *p, const struct pl_frame *src, int slot)
++{
++    struct cb1_history *h = &p->cb1_history;
++    if (!h->dp)
++        h->dp = pl_dispatch_create(p->pllog, p->gpu);
++    if (!h->dp || (src->num_planes != 2 && src->num_planes != 3))
++        return false;
++
++    h->cached[slot] = false;
++    if (!h->grid[slot]) {
++        pl_fmt fmt = pl_find_fmt(p->gpu, PL_FMT_UNORM, 4, 8, 8,
++                                 PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE);
++        if (!fmt)
++            return false;
++        h->grid[slot] = pl_tex_create(p->gpu, pl_tex_params(
++            .w = CB1_W, .h = CB1_H, .format = fmt,
++            .renderable = true, .host_readable = true));
++        if (!h->grid[slot])
++            return false;
++    }
++    struct pl_frame frame = *src;
++    bool ok = !frame.acquire || frame.acquire(p->gpu, &frame);
++    struct pl_shader_desc desc[3] = {0};
++    const char *names[] = {"cb1_y", "cb1_u", "cb1_v"};
++    for (int i = 0; ok && i < frame.num_planes; i++) {
++        const struct pl_plane *plane = &frame.planes[i];
++        int comps = (i == 1 && frame.num_planes == 2) ? 2 : 1;
++        ok = plane->texture && plane->components == comps;
++        desc[i].desc.name = names[i];
++        desc[i].desc.type = PL_DESC_SAMPLED_TEX;
++        desc[i].binding.object = plane->texture;
++        if (ok && (plane->texture->params.format->caps & PL_FMT_CAP_LINEAR))
++            desc[i].binding.sample_mode = PL_TEX_SAMPLE_LINEAR;
++    }
++    if (ok) {
++        // 一次采样合并所有分量，避免硬解路径为每个平面分别等待 GPU。
++        float scale = pl_color_repr_normalize(&frame.repr);
++        float step[2] = {1.f / CB1_W, 1.f / CB1_H};
++        struct pl_shader_var vars[] = {
++            {.var = pl_var_float("cb1_scale"), .data = &scale},
++            {.var = pl_var_vec2("cb1_step"), .data = step},
++        };
++        const struct pl_custom_shader sample = {
++            .input = PL_SHADER_SIG_NONE, .output = PL_SHADER_SIG_COLOR,
++            .descriptors = desc, .num_descriptors = frame.num_planes,
++            .variables = vars, .num_variables = MP_ARRAY_SIZE(vars),
++            .body = frame.num_planes == 2 ?
++                "{vec2 p=gl_FragCoord.xy*cb1_step;"
++                "color=vec4(vec3(texture(cb1_y,p).r,texture(cb1_u,p).rg)*cb1_scale,1.0);}" :
++                "{vec2 p=gl_FragCoord.xy*cb1_step;"
++                "color=vec4(vec3(texture(cb1_y,p).r,texture(cb1_u,p).r,"
++                "texture(cb1_v,p).r)*cb1_scale,1.0);}",
++        };
++        pl_dispatch_reset_frame(h->dp);
++        pl_shader sh = pl_dispatch_begin(h->dp);
++        ok = pl_shader_custom(sh, &sample);
++        if (ok) {
++            ok = pl_dispatch_finish(h->dp, pl_dispatch_params(
++                .shader = &sh, .target = h->grid[slot]));
++        } else {
++            pl_dispatch_abort(h->dp, &sh);
++        }
++    }
++    if (frame.release)
++        frame.release(p->gpu, &frame);
++    return ok;
++}
++
++struct cb1_change {
++    float luma, chroma, structure, histogram;
++    int bins[CB1_BINS];
++};
++
++static bool cb1_compare(struct mppl_video *p, struct cb1_change *change)
++{
++    struct cb1_history *h = &p->cb1_history;
++    for (int i = 0; i < 2; i++) {
++        if (!h->cached[i] && !pl_tex_download(p->gpu, pl_tex_transfer_params(
++                .tex = h->grid[i], .ptr = h->samples[i])))
++            return false;
++        h->cached[i] = true;
++    }
++    int hist[CB1_BINS] = {0}, delta[CB1_N];
++    int y = 0, uv = 0, edges = 0, hist_delta = 0;
++    for (int j = 0; j < CB1_N; j++) {
++        const uint8_t *prev = h->samples[h->slot][j];
++        const uint8_t *curr = h->samples[1 - h->slot][j];
++        delta[j] = (int)curr[0] - prev[0];
++        y += abs(delta[j]);
++        uv += abs(curr[1] - prev[1]) + abs(curr[2] - prev[2]);
++        if (j % CB1_W)
++            edges += abs(delta[j] - delta[j-1]);
++        if (j >= CB1_W)
++            edges += abs(delta[j] - delta[j-CB1_W]);
++        hist[prev[0] / 16]--;
++        hist[curr[0] / 16]++;
++        change->bins[curr[0] / 16]++;
++    }
++    for (int i = 0; i < CB1_BINS; i++)
++        hist_delta += abs(hist[i]);
++    change->luma = y / (255.f * CB1_N);
++    change->chroma = uv / (510.f * CB1_N);
++    change->structure = edges / (510.f * CB1_N);
++    change->histogram = hist_delta / (2.f * CB1_N);
++    return true;
++}
++
++static double cb1_distance(const struct cb1_curve *a, const struct cb1_curve *b)
++{
++    double d = fmax(fabs(a->peak - b->peak), fabs(a->avg - b->avg));
++    for (int i = 0; i < 3; i++) {
++        d = fmax(d, fabs(a->shape[i] - b->shape[i]));
++        d = fmax(d, fabs(a->sop[i] - b->sop[i]));
++    }
++    return fmax(d, fmax(fabs(a->mid - b->mid), fabs(a->clip - b->clip)));
++}
++
++// 以实际亮度分布加权的中性灰探针只用于判断风险，不参与最终像素计算。
++// SDR 复用 libplacebo 的样条和动态曝光近似，HDR10 复用 Expert 的 PQ 曲线。
++static void cb1_probe(const struct cb1_history *h, const struct cb1_curve *c,
++                      const struct cb1_frame_plan *plan, float out[CB1_BINS])
++{
++    struct pl_tone_map_params tone;
++    float exposure = 1;
++    if (h->hdr) {
++        tone = plan->hdr10.tone;
++        tone.input_max = c->peak;
++        tone.input_avg = c->avg;
++        tone.function = c->peak > h->white ? &pl_tone_map_st2094_10 : &pl_tone_map_clip;
++    } else {
++        tone = (struct pl_tone_map_params) {
++            .function = pl_color_map_default_params.tone_mapping_function,
++            .constants = pl_color_map_default_params.tone_constants,
++            .input_scaling = PL_HDR_PQ, .output_scaling = PL_HDR_PQ,
++            .input_min = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, plan->image.color.hdr.min_luma),
++            .input_max = fmaxf(c->peak, h->white), .input_avg = c->avg,
++            .output_min = h->black, .output_max = h->white,
++        };
++        float d = (c->avg - 0.09f - h->white) * 0.5f;
++        float target = h->white + d + hypotf(d, 0.04f);
++        if (target > h->white + 1e-4f && target < tone.input_max - 1e-4f) {
++            tone.output_max = target;
++            exposure = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, h->white) /
++                       pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, target);
++            tone.output_min = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ,
++                pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, h->black) / exposure);
++        }
++    }
++    for (int i = 0; i < CB1_BINS; i++) {
++        float pq = (i + 0.5f) / CB1_BINS;
++        if (plan->image.repr.levels == PL_COLOR_LEVELS_LIMITED)
++            pq = MPCLAMP((255 * pq - 16) / 219, 0, 1);
++        float mapped = pl_tone_map_sample(pq, &tone);
++        if (h->hdr) {
++            float range = h->white - h->black;
++            float x = (mapped - h->black) / range, y = 1 - x;
++            mapped += range * x*x*y*y *
++                (c->shape[1]*y + c->shape[0]*x - 4*c->shape[2]*x*y);
++        }
++        if (h->cm4) {
++            double peak = plan->hdr10.cm4.peak_nits;
++            double x = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, mapped) / peak;
++            x = pow(MPCLAMP(x * c->sop[0] + c->sop[1], 0, 1), c->sop[2]);
++            double a = pow(x, c->mid);
++            x = a / (a + pow(1 - x, c->mid));
++            double t = MPCLAMP(2*x - 1, 0, 1);
++            x = MPCLAMP(x + c->clip * x * t*t*(3-2*t), 0, 1);
++            mapped = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, peak * x);
++        } else if (exposure != 1) {
++            mapped = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ,
++                pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, mapped) * exposure);
++        }
++        out[i] = mapped;
++    }
++}
++
++static float cb1_impact(const struct cb1_history *h, const struct cb1_curve *raw,
++                        const struct cb1_frame_plan *plan, const struct cb1_change *change)
++{
++    float before[CB1_BINS], after[CB1_BINS], total = 0;
++    cb1_probe(h, &h->request, plan, before);
++    cb1_probe(h, raw, plan, after);
++    for (int i = 0; i < CB1_BINS; i++)
++        total += change->bins[i] * fabsf(before[i] - after[i]);
++    return total / CB1_N;
++}
++
++static void cb1_stabilize(struct mppl_video *p, struct cb1_frame_plan *plan,
++                          struct pl_render_params *params, bool screenshot)
++{
++    struct cb1_history *h = &p->cb1_history;
++    struct pl_hdr_metadata *l1 = &plan->image.color.hdr;
++    struct cb1_hdr10_expert_plan *expert = &plan->hdr10;
++    bool hdr = params->cb1_tone_map != NULL;
++    bool cm4 = hdr && expert->creative.backend == DVBRIDGE_CREATIVE_CM4;
++    const struct mp_image *mpi = plan->image.user_data;
++    double pts = mpi->pts;
++    float white = hdr ? expert->tone.output_max : plan->sdr_peak;
++    float black = hdr ? expert->tone.output_min : plan->sdr_black;
++    struct cb1_curve raw = {
++        .peak = hdr ? expert->tone.input_max : l1->max_pq_y,
++        .avg = hdr ? expert->tone.input_avg : l1->avg_pq_y,
++    };
++    if (hdr)
++        memcpy(raw.shape, expert->tone_shape, sizeof(raw.shape));
++    if (cm4) {
++        memcpy(raw.sop, expert->cm4.sop, sizeof(raw.sop));
++        raw.mid = expert->cm4.mid_exponent;
++        raw.clip = expert->cm4.clip_strength;
++    }
++
++    // 缺少分析数据时保留原有回退。截图和重绘只读同一时间戳的结果。
++    if (!isfinite(pts) || pts == MP_NOPTS_VALUE || !(raw.peak > 0) ||
++        (hdr && !expert->creative.analysis_valid)) {
++        if (!screenshot)
++            h->valid = false;
++        return;
++    }
++    double dt = pts - h->pts;
++    bool same = h->valid && h->hdr == hdr && h->cm4 == cm4 &&
++                h->white == white && h->black == black;
++    if (screenshot && (!same || dt != 0))
++        return;
++    if (!same || dt != 0) {
++        int slot = 1 - h->slot;
++        bool sampled = cb1_grid(p, &plan->image, slot);
++        // 独立比较相邻的原始请求。受保护的输出不反过来决定下一帧是否突变。
++        double step = cb1_distance(&raw, &h->request);
++        bool continuous = same && dt > 0 && dt <= 0.25;
++        bool abrupt = continuous && step > 0.018;
++        struct cb1_change change = {0};
++        bool inspect = continuous && (abrupt || h->protect);
++        bool measured = inspect && sampled && h->grid_valid &&
++                        h->planes == plan->image.num_planes && cb1_compare(p, &change);
++        h->grid_valid = sampled;
++        h->planes = plan->image.num_planes;
++        if (inspect && !measured && !h->warned) {
++            MP_WARN(p, "CB1: scene probe unavailable, using temporal fallback\n");
++            h->warned = true;
++        }
++        // 刷新标志仅作辅助。只在亮度、色度和结构都近乎不变时抑制突变。
++        bool cut = measured && (change.luma >= 0.012f || change.chroma >= 0.009f ||
++                   change.structure >= 0.015f ||
++                   (change.histogram > 0.20f && change.luma > 0.004f) ||
++                   (plan->refresh && (change.luma > 0.006f || change.chroma > 0.005f)));
++        float impact = abrupt && measured && !cut ? cb1_impact(h, &raw, plan, &change) : 0;
++        bool pulse = abrupt && !cut && (measured ? impact > (hdr ? 0.00055f : 0.003f)
++                                                : step > 0.05);
++        if (!continuous || cut || cb1_distance(&raw, &h->applied) == 0) {
++            h->protect = false;
++        } else if (pulse) {
++            h->protect = true;
++            h->since = pts;
++        }
++
++        h->request = raw;
++        if (h->protect) {
++            // 仅在已经确认异常时限速。使用播放时间，连续小幅更新不会重置等待。
++            const struct cb1_curve *prev = &h->applied;
++            double distance = cb1_distance(&raw, prev);
++            double motion = measured ? MPCLAMP((change.luma - 0.003) / 0.025, 0, 1) : 0.5;
++            double duration = MPCLAMP((pts - h->since - 0.75) / 0.75, 0, 1);
++            double rate = fmax(motion * 0.16, duration * 0.08);
++            double k = distance <= 0.001 ? 1 : fmin(1, rate * fmin(dt, 0.05) / distance);
++            if (k >= 1) {
++                h->protect = false;
++            } else {
++                raw.peak = prev->peak + k * (raw.peak - prev->peak);
++                raw.avg = prev->avg + k * (raw.avg - prev->avg);
++                for (int i = 0; i < 3; i++) {
++                    raw.shape[i] = prev->shape[i] + k * (raw.shape[i] - prev->shape[i]);
++                    raw.sop[i] = prev->sop[i] + k * (raw.sop[i] - prev->sop[i]);
++                }
++                raw.mid = prev->mid + k * (raw.mid - prev->mid);
++                raw.clip = prev->clip + k * (raw.clip - prev->clip);
++            }
++        }
++        MP_TRACE(p, "CB1 stability pts=%.6f guard=%d measured=%d y=%.6f uv=%.6f "
++                 "impact=%.6f curve=%s/%d/%d/%d\n", pts, h->protect, measured,
++                 change.luma, change.chroma, impact, hdr ? "hdr10" : "sdr",
++                 (int)lrintf(raw.peak * 4095), (int)lrintf(raw.avg * 4095),
++                 (int)lrintf(raw.shape[0] * 2048));
++        h->valid = true;
++        h->hdr = hdr;
++        h->cm4 = cm4;
++        h->white = white;
++        h->black = black;
++        h->pts = pts;
++        h->slot = slot;
++        h->applied = raw;
++    }
++    // 未触发保护时原样交还渲染计划，避免重新选择曲线或改动任何创作参数。
++    if (!h->protect)
++        return;
++    const struct cb1_curve *v = &h->applied;
++    if (!hdr) {
++        l1->max_pq_y = v->peak;
++        l1->avg_pq_y = v->avg;
++    } else {
++        expert->tone.input_max = v->peak;
++        expert->tone.input_avg = v->avg;
++        expert->tone.function = v->peak > white ? &pl_tone_map_st2094_10 : &pl_tone_map_clip;
++        expert->tone.lut_size = v->peak > white ? 1024 : 4096;
++        memcpy(params->cb1_tone_shape, v->shape, sizeof(v->shape));
++        if (cm4) {
++            memcpy(expert->cm4.sop, v->sop, sizeof(v->sop));
++            expert->cm4.mid_exponent = v->mid;
++            expert->cm4.clip_strength = v->clip;
++        }
++    }
++}
+ 
+ static bool apply_cb1_linear_trim(pl_shader sh, const void *creative,
+                                   enum pl_color_primaries primaries)
+@@ -1946,9 +2289,12 @@
+         frame_plan->image.repr.dovi = &mapped->dovi;
+         // 沿用普通 SDR 的有效黑位，自动黑位由同一渲染路径推导。
+         target->color.hdr.max_luma = peak;
++        frame_plan->sdr_peak = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, peak);
++        frame_plan->sdr_black = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, fmaxf(target->color.hdr.min_luma, 0));
+         params->color_map_params = &pl_color_map_default_params;
+         params->min_fbo_precision = 32;
+         params->peak_detect_params = NULL;
++        frame_plan->refresh = av_dovi_get_color((const AVDOVIMetadata *)metadata->data)->scene_refresh_flag;
+         MP_TRACE(p, "CB1 SDR mapping: %.0f nit, gamma %.1f, L1=%d FEL=%d\n",
+                  peak, gamma, mapped->color.hdr.max_pq_y > 0, el != NULL);
+         return true;
+@@ -1966,6 +2312,7 @@
+         return false;
+     }
+ 
++    frame_plan->refresh = av_dovi_get_color((const AVDOVIMetadata *)metadata->data)->scene_refresh_flag;
+     params->cb1_linear_trim = apply_cb1_linear_trim;
+     params->cb1_trim_plan = plan;
+     if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4) {
+@@ -2172,10 +2519,15 @@
+         cb1_image = pl_frame_mix_nearest(&mix);
+     struct cb1_frame_plan cb1_plan;
+     bool cb1 = prepare_cb1_frame(p, cb1_image, &target, &params, &cb1_plan);
++    if (cb1 && p->next_opts->cb1_stability)
++        cb1_stabilize(p, &cb1_plan, &params, false);
++    else
++        p->cb1_history.valid = false;
+     bool render_ok = cb1 ? pl_render_image(p->rr, &cb1_plan.image, &target, &params)
+                          : pl_render_image_mix(p->rr, &mix, &target, &params);
+     stats_time_end(p->stats, "render");
+     if (!render_ok) {
++        p->cb1_history.valid = false;
+         MP_ERR(p, "Failed rendering frame!\n");
+         goto done;
+     }
+@@ -2448,6 +2800,8 @@
+ 
+     struct cb1_frame_plan cb1_plan;
+     bool cb1 = args->scaled && prepare_cb1_frame(p, &image, &target, &params, &cb1_plan);
++    if (cb1 && p->next_opts->cb1_stability)
++        cb1_stabilize(p, &cb1_plan, &params, true);
+     if (!pl_render_image(p->rr, cb1 ? &cb1_plan.image : &image, &target, &params)) {
+         MP_ERR(p, "Failed rendering frame!\n");
+         goto done;
+@@ -2798,6 +3152,9 @@
+     // Drain any in-flight uploads.
+     pl_gpu_finish(p->gpu);
+ 
++    for (int i = 0; i < 2; i++)
++        pl_tex_destroy(p->gpu, &p->cb1_history.grid[i]);
++    pl_dispatch_destroy(&p->cb1_history.dp);
+     pl_queue_destroy(&p->queue); // destroy this first
+     for (int i = 0; i < MP_ARRAY_SIZE(p->osd_state.entries); i++)
+         pl_tex_destroy(p->gpu, &p->osd_state.entries[i].tex);

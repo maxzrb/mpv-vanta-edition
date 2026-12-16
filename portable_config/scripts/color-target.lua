@@ -36,6 +36,7 @@ local preference_path=mp.command_native({'expand-path','~~/files/color-target-pr
 local pipeline_path=mp.command_native({'expand-path','~~/files/color-pipeline-preferences.json'})
 local pipeline_names={standard='标准',cb1='CB1 杜比视界',hq='HQ 高色准'}
 local pipeline=pipeline_names[o.pipeline] and o.pipeline or 'standard'
+local stability=true
 local cb1_target
 -- 启动时显式指定的表尺寸属于用户覆盖；保留诊断／高级命令行的可重复性。
 local hq_sizes={}
@@ -45,14 +46,24 @@ for _,key in ipairs({'lut3d_size_I','lut3d_size_C','lut3d_size_h'}) do hq_sizes[
 local pipeline_file=io.open(pipeline_path,'r')
 if pipeline_file then
     local saved=utils.parse_json(pipeline_file:read('*a'));pipeline_file:close()
-    if type(saved)=='table' and pipeline_names[saved.pipeline] then pipeline=saved.pipeline
+    if type(saved)=='table' then
+        if pipeline_names[saved.pipeline] then pipeline=saved.pipeline
+        else msg.error('色彩模式偏好格式错误，使用配置默认模式') end
+        if type(saved.stability)=='boolean' then stability=saved.stability end
     else msg.error('色彩模式偏好格式错误，使用配置默认模式') end
 end
 if pipeline=='cb1' and not has_cb1 then pipeline='standard' end
+local has_stability=has_cb1 and mp.get_property_native('cb1-stability')~=nil
+local function ApplyStability()
+    if not has_stability then return end
+    local ok,err=mp.set_property_native('cb1-stability',stability)
+    if not ok then msg.error('设置 CB1 防跳变失败：'..tostring(err)) end
+end
+ApplyStability()
 local function SavePipeline()
     local file,err=io.open(pipeline_path,'w')
     if not file then return false,'保存色彩模式失败：'..tostring(err) end
-    local ok,write_err=file:write(utils.format_json({pipeline=pipeline}));file:close()
+    local ok,write_err=file:write(utils.format_json({pipeline=pipeline,stability=stability}));file:close()
     return ok~=nil,write_err
 end
 local f=io.open(preference_path,'r')
@@ -358,9 +369,12 @@ Publish=function(status)
     local target=mp.get_property_native('video-target-params',{}) or {}
     local cb1_mapping=pipeline=='cb1' and cb1_target and target['cb1-mapping']==cb1_target
         and actual['cb1-'..cb1_target]==true and cb1_target or nil
+    local stability_state
+    if has_stability then stability_state=stability end
     local payload={
         pipeline=pipeline,pipeline_name=pipeline_names[pipeline],
         cb1_available=has_cb1,cb1_target=cb1_target,cb1_mapping=cb1_mapping,
+        cb1_stability=stability_state,
         mode=mode,requested=requested,status=status_text,reason=reason,manual=manual,
         display=d.name or '未知',display_id=d.uid or '未知',hdr_active=active,hdr_supported=supported,
         hdr_status=d['hdr-status'] or '未知',reported_bits=d['bit-depth'] or '未知',
@@ -759,6 +773,28 @@ local function SetPipeline(value)
     else mp.osd_message('色彩模式：'..pipeline_names[pipeline],3) end
     return true
 end
+local function SetStability(value)
+    if not has_stability then
+        mp.osd_message('此核心不支持 CB1 防跳变开关',3)
+        return false
+    end
+    if value=='toggle' then value=not stability
+    elseif value=='on' or value=='yes' then value=true
+    elseif value=='off' or value=='no' then value=false
+    else return false end
+    stability=value and true or false
+    ApplyStability()
+    local ok,err=SavePipeline()
+    if not ok then msg.error(tostring(err)) end
+    Publish()
+    mp.osd_message('CB1 防跳变：'..(stability and '开' or '关'),3)
+    return true
+end
+mp.register_script_message('toggle-cb1',function()
+    SetPipeline(pipeline=='cb1' and 'standard' or 'cb1')
+end)
+mp.register_script_message('cb1-stability',SetStability)
+mp.register_script_message('toggle-cb1-stability',function() SetStability('toggle') end)
 mp.register_script_message('color-pipeline',SetPipeline)
 mp.register_script_message('cycle-color-pipeline',function()
     local next_pipeline={standard=has_cb1 and 'cb1' or 'hq',cb1='hq',hq='standard'}

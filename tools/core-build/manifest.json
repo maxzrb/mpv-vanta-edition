@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "build_id": "vanta-core-1.7.1-source-repro-1",
+  "build_id": "vanta-core-1.7.1-cb1-stability-2",
   "target": "windows-x86_64-ucrt64",
   "msystem": "UCRT64",
   "mpv_version": "v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache",
@@ -26,7 +26,8 @@
         "tools/patches/mpv/angle-missing-dll.patch",
         "tools/patches/mpv/avs3-raw-probe.patch",
         "tools/patches/mpv/hdr-subs.patch",
-        "tools/patches/mpv/sub-cache.patch"
+        "tools/patches/mpv/sub-cache.patch",
+        "tools/patches/cb1/mpv-cb1-stability.patch"
       ],
       "output_version_file": "MPV_VERSION",
       "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/1eab28e7b5adab874dbe3dc5bb3883ec34be3d94",
@@ -142,6 +143,7 @@
     "tools/patches/mpv/avs3-raw-probe.patch": "a1b55c76c7b27a96530cf0f58cefad9d62e97c29efeb818c92c2a7ea6a398b74",
     "tools/patches/mpv/hdr-subs.patch": "3ff3f5a240f0f8b003710d1dadfde266ff1d726fbf5f77ff0da0220cd031d771",
     "tools/patches/mpv/sub-cache.patch": "47f75f0ad49370153d24a6e42fdc791a6b313dcfdc8b6fa99a9b04f730035d28",
+    "tools/patches/cb1/mpv-cb1-stability.patch": "0977e7a6d4bef5fb22751e62ea79a22e59809940a8673c0c7c10f3b71ae67aee",
     "tools/patches/libplacebo/hq-3fp-static-hdr.patch": "7535c5fec19f8f3d0779b7137620b74c1004f9f3e97199d3ea8c843e5b08ba48",
     "tools/patches/cb1/libplacebo-cb1.patch": "b956feada4a301715096663fd79cc1c1eb923c3464b053d2fb917342aaa4a878",
     "tools/patches/libplacebo/scene-private-json.patch": "1da7c28f3f107020b14b5045bf243d66a007514d2dc3f5b0923a8f35060b058f",

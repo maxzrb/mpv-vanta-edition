@@ -1,6 +1,6 @@
 # Vanta 核心源码可复现构建
 
-本目录固定 v1.7.1 自定义 mpv 核心的上游提交、17 个补丁、subrandr 依赖锁、MSYS2 基础归档、381 个完整包和 Rust 工具链。构建从空源码、空依赖前缀、空 Meson 目录和空 Cargo target 开始，不读取根目录现有核心、正式前缀或构建缓存。
+本目录固定 v1.7.1 自定义 mpv 核心的上游提交、18 个补丁、subrandr 依赖锁、MSYS2 基础归档、381 个完整包和 Rust 工具链。构建从空源码、空依赖前缀、空 Meson 目录和空 Cargo target 开始，不读取根目录现有核心、正式前缀或构建缓存。
 
 ## 机器前提
 
@@ -51,7 +51,7 @@ pwsh -NoProfile -File tools/core-build/scripts/Build-Core.ps1 `
 
 脚本依次执行以下检查与构建。
 
-1. 校验 17 个补丁、9 个源码归档及全部固定文件的大小与 SHA-256。
+1. 校验 18 个补丁、9 个源码归档及全部固定文件的大小与 SHA-256。
 2. 比较独立 MSYS2 前缀的完整包清单、工具链版本和锁定标记。
 3. 按固定提交创建 9 个 Git 源码树并应用补丁。
 4. 校验 subrandr `Cargo.lock` 的 SHA-256 和 264 个 dependency。
@@ -100,6 +100,10 @@ pwsh -NoProfile -File tools/core-build/scripts/Build-Core.ps1 `
 Meson `strip=true` 的安装产物仍包含 PE TimeDateStamp 和 CheckSum。正式入口在继承 `SOURCE_DATE_EPOCH` 的环境内执行 `ninja install`，因此两份独立构建的 PE 时间戳与校验和也会一致。
 
 ## 可复现 FATE
+
+当前构建在 sub-cache 之后应用 `tools/patches/cb1/mpv-cb1-stability.patch`。CB1 的 SDR 与 HDR10 输出都自动保护镜头内亮度，验证方法见 [CB1 回归](../fate/README.md#cb1-镜头内亮度稳定性)。
+
+`core-build-repro` 固定的是 2026-12-12 的历史产物。增加补丁后，旧哈希预期不匹配。只有两次独立的完整构建逐字一致后才能更新参考，不能用本地增量链接产物覆盖。
 
 准备两个完全独立的物理构建根。
 

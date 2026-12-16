@@ -1,5 +1,41 @@
 # STATUS.md — MPV 便携配置项目
 
+## 发布前置检查（v1.7.2，2026-12-17，暂停于 3.2 门禁）
+
+- 3.1 Git：`master...origin/master` 无领先／落后；`git fetch origin` 无新提交。工作区有本次 CB1／uosc 改动未提交，需按功能提交整理后才能发布。
+- 版本：当前 `portable_config/.vanta-version` 为 `1.7.1`，最新标签 `v1.7.1`，按 Z+1 目标为 `1.7.2`。
+- 3.2 大改动评估：**命中**。本次包含新 mpv 核心（`mpv.exe` 3AD9F7BC…5AD6DE0，含新 `--cb1-stability` 渲染选项与防跳变重写）、新增核心补丁与 FATE 参考、`tools/core-build/manifest.json`／`Build-Core.ps1` 变更。属于“mpv 核心、运行时升级/更换”和“构建脚本、产物生成方式修改”。
+- 3.3／3.4 尚未执行。按《发布流程.md》第 9.3 条，命中 3.2 时必须停止发布并汇报，由用户决定豁免或修正流程；本次未修改《发布流程.md》，未构建、未打标签、未上传、未关机。
+- 参考先例：v1.7.1 记录中用户曾明确指定 Z+1 并豁免 3.2 核心运行时门禁。
+
+## uosc 子菜单悬停延迟调整（2026-12-17，Asia/Shanghai）
+
+- `portable_config/script-opts/uosc.conf` 的 `menu_submenu_delay` 由 `0.1` 降至 `0.05` 秒，鼠标停在含子菜单项上时弹出更跟手。`0` 表示立即展开，键盘导航不受影响。
+- 以整合配置在独立桌面加载 uosc 验证，无 Lua 错误；菜单数据正常生成。本次仅改配置，未改核心。
+
+## CB1 菜单层级整理（2026-12-17，Asia/Shanghai）
+
+- 「画面 > 色彩」中的 CB1 项改为子菜单「CB1 杜比视界」，内含「开关」与「防跳变」两个勾选项。开关对应新增 `toggle-cb1` 消息，在 CB1 与标准模式之间切换；防跳变沿用 `cb1-stability toggle`。
+- 使用 mpv 原生 `menu-data` 验证层级为 `色彩 → CB1 杜比视界 → [开关, 防跳变]`，两项均按当前状态勾选；运行中切换 CB1 开／关往返正常，偏好仍保存为 CB1 且防跳变开启。
+- 本次仅改菜单与脚本，核心 `mpv.exe` 保持 SHA-256 `3AD9F7BCCB231E4998EC1B5AD61EF37D3B97D15970D1C6E8C5D691B5F5AD6DE0`，未重新构建。未提交、打包或发布。
+
+## CB1 防跳变开关（2026-12-16，Asia/Shanghai）
+
+- 新增核心选项 `--cb1-stability`，默认 `yes`。关闭时 `cb1_stabilize` 完全跳过，不采样、不读回、不改写曲线，输出回到未加保护的 CB1。菜单「画面 > 色彩 > CB1 杜比视界 > 防跳变」、`script-message cb1-stability toggle|on|off` 均可切换，状态显示在 `Ctrl+Alt+0` 状态页。
+- 开关偏好写入 `files/color-pipeline-preferences.json` 的 `stability` 字段，与色彩模式一起启动恢复；旧文件缺少该字段时按默认 `yes` 处理。
+- 新增 `fate-cb1-off-sdr`／`fate-cb1-off-hdr10`，以 `--cb1-stability=no` 播放 `samples/cb1-stability.mkv`，参考来自未加保护的原始核心。全部 10 个 CB1 FATE 目标在独立桌面 PASS。
+- 根目录 `mpv.exe` 替换为 160,033,280 字节、SHA-256 `3AD9F7BCCB231E4998EC1B5AD61EF37D3B97D15970D1C6E8C5D691B5F5AD6DE0`；`mpv.com` 未变。上一版核心备份在 `backup/core-before-cb1-switch-20261216/`。
+- `manifest.json` 更新 `mpv-cb1-stability.patch` 哈希，`build_id` 为 `vanta-core-1.7.1-cb1-stability-2`。仍未做两次独立完整可复现构建，未提交、打包或发布。
+
+## CB1 防跳变保真度重写（2026-12-16，Asia/Shanghai）
+
+- `tools/patches/cb1/mpv-cb1-stability.patch` 重写为异常优先：分别记录原始曲线请求和已应用曲线，正常帧直接使用 CB1 完整渲染计划。每帧在重塑前合并采样 32×18 亮度与色度点，仅对突变候选回读；以亮度、色度、局部结构和直方图排除真实切镜，再用 16 个灰阶探针按画面亮度分布估算映射曲线变化。只有确认异常时才启动限速恢复。CB1 的 SDR 与 HDR10 两条路径均无条件启用，无关闭开关。
+- 新增固定 FATE：`cb1-stability-*`、`cb1-fidelity-*`、`cb1-cm4-*` 共 6 个目标，`CB1_SUNRISE` 可选注册 2 个本地日出目标。正常彩条（CM v2.9 与 CM v4.0，含 L2／L8）以未加保护核心为参考，逐帧比对 16 位 RGB48 全字节 SHA-256；HDR10 CM v4.0 同时断言 L8 实际应用。日出片段以 12 月 16 日上一版核心为参考，覆盖 6309.303 秒起 80 帧及下一镜头首帧。
+- 独立 Windows 桌面实测：FFmpeg 原生 Makefile 的 8 个目标全部 PASS；正常彩条无 `guard=1`，软解与 D3D11VA 硬解逐帧一致；日出三处元数据跳变（6310.262／6310.888／6311.430）继续被抑制，6312.598 切镜立即采用新参数；日出 SDR 相邻帧最大跳变 0.3526（原始 CB1 29.8 量级），HDR10 0.1746。
+- 实时播放 1920×802、D3D11VA、221 帧：显示与解码掉帧均为 0，无探测失败和渲染错误。整合配置启动复测为 CB1／SDR，77 帧保护记录，0 错误。
+- 根目录 `mpv.exe` 已替换为 160,033,280 字节、SHA-256 `2FEFA3A40B2CB756499FA3191473F3C9882EE972503D51071913EC68202BE36F`；`mpv.com` 保持 `9DB0CA42…3EBA2DAF6`。旧核心与 8 项报告保存在 `backup/core-before-cb1-fidelity-20261216/`。
+- `manifest.json` 补丁总数 18，`build_id` 为 `vanta-core-1.7.1-cb1-stability-1`。本次为现有构建树增量编译，未做两次独立完整可复现构建，`core-build-repro` 历史哈希仍指向 12 月 12 日产物。未提交、打包或发布。
+
 ## 自定义核心源码可复现构建（2026-12-12 19:35，Asia/Shanghai）
 
 - 新增 `tools/core-build/` 固定构建套件，锁定 mpv `1eab28e7b5`、FFmpeg `e9abcb89`、libplacebo `c2cf6e72`、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 头文件、AMF 头文件、CUDA Runtime `12.9.79`、Rust `1.100.1-x86_64-pc-windows-gnu`、17 个补丁及全部归档 SHA-256。

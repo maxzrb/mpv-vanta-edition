@@ -1,5 +1,12 @@
 .gitattributes text eol=lf
 tools/patches/cb1/*.patch whitespace=-blank-at-eol,-blank-at-eof
+tools/patches/cb1/mpv-cb1-stability.patch text eol=lf
+tools/fate/cb1-stability.mak text eol=lf
+tools/fate/samples/cb1-stability.mkv binary
+tools/fate/samples/cb1-fidelity.mkv binary
+tools/fate/samples/cb1-cm4.mkv binary
+tools/fate/ref/cb1-* text eol=lf
+tools/test-cb1-fidelity-fate.py text eol=lf
 tools/core-build/** text eol=lf
 tools/core-build/vendor/** text eol=lf whitespace=-blank-at-eol,-blank-at-eof
 tools/patches/davs2/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof

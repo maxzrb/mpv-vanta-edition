@@ -4,7 +4,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$BuildRoot = (Join-Path $env:LOCALAPPDATA 'VantaCoreBuild\vanta-core-1.7.1-source-repro-1'),
+    [string]$BuildRoot = (Join-Path $env:LOCALAPPDATA 'VantaCoreBuild\vanta-core-1.7.1-cb1-stability-2'),
     [string]$MsysRoot = 'C:\msys64',
     [int]$Jobs = 4,
     [switch]$Clean,
