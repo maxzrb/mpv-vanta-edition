@@ -34,6 +34,7 @@ local startup_geometry = mp.get_property('geometry') or ''
 -- ---- Win32 API（Windows + LuaJIT 才可用） ----
 local ffi_ok, ffi = pcall(require, 'ffi')
 local user32, dwmapi, win_api = nil, nil, false
+local is_window_arranged
 if ffi_ok then
 	local ok1, u = pcall(ffi.load, 'user32')
 	local ok2, d = pcall(ffi.load, 'dwmapi')
@@ -44,6 +45,7 @@ if ffi_ok then
 				typedef struct { long left; long top; long right; long bottom; } RECT;
 				int GetWindowRect(void* hWnd, RECT* lpRect);
 				int GetClientRect(void* hWnd, RECT* lpRect);
+				int IsWindowArranged(void* hWnd);
 				int DwmGetWindowAttribute(void* hwnd, unsigned int dwAttribute, void* pvAttribute, unsigned int cbAttribute);
 				unsigned GetDpiForWindow(void* hWnd);
 				unsigned GetDpiForSystem(void);
@@ -51,6 +53,11 @@ if ffi_ok then
 			]]
 		end)
 		win_api = ok_cdef
+		-- Windows 10 1903 之前没有此接口，缺少符号时保留原有窗口记忆。
+		if win_api then
+			local available, query = pcall(function() return user32.IsWindowArranged end)
+			if available then is_window_arranged = query end
+		end
 	end
 end
 local DWMWA_EXTENDED_FRAME_BOUNDS = 9
@@ -216,6 +223,8 @@ local function get_window_state()
 		return nil
 	end
 	local hwnd = ffi.cast('void*', wid)
+	-- 左右半屏、四分屏等贴靠状态仍可能是普通窗口，不能覆盖贴靠前的尺寸和位置。
+	if is_window_arranged and is_window_arranged(hwnd) ~= 0 then return nil end
 	local rect = ffi.new('RECT')
 	if user32.GetWindowRect(hwnd, rect) == 0 then return nil end
 	local crect = ffi.new('RECT')
