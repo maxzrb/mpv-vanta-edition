@@ -188,6 +188,28 @@ local function show_color_status()
     end
     table.insert(lines, '输出选择：' .. tostring(color.requested or '未知') .. (color.manual and '（本次会话手动覆盖）' or '（自动匹配）'))
     local content_peak = mp.get_property_native('user-data/hdr-content-peak', {}) or {}
+    local input = mp.get_property_native('video-params', {}) or {}
+    if color.pipeline == 'hq' and (input.gamma == 'pq' or input.gamma == 'hlg') then
+        -- 管理器只能说明请求了哪条路线，实际转换以最近一次新帧的渲染报告为准。
+        local passes = mp.get_property_native('vo-passes', {}) or {}
+        local mapping = '等待渲染报告'
+        for _, pass in ipairs(passes.fresh or {}) do
+            local desc = pass.desc or ''
+            if desc:find('3FP reference color conversion', 1, true) then
+                mapping = '已执行 3FP 色彩转换'
+                break
+            elseif desc:find('tone map', 1, true) then
+                mapping = desc
+            elseif mapping == '等待渲染报告' then
+                mapping = '未报告 3FP 色彩转换'
+            end
+        end
+        table.insert(lines, '最近新帧：' .. mapping)
+        table.insert(lines, ('输入 MaxCLL / 母版峰值：%s / %s nit'):format(
+            input['max-cll'] or '未知', input['max-luma'] or '未知'))
+        local peak = mp.get_property_number('hq-3fp-sdr-peak', 0)
+        if peak > 0 then table.insert(lines, '3FP SDR 映射目标设置：' .. peak .. ' nit') end
+    end
     if color.pipeline=='hq' and target['hq-source-peak'] then
         local origins={maxcll='MaxCLL',mastering='母版峰值',default='默认值',vivid='HDR Vivid 场景',hdr10plus='HDR10+ 场景'}
         table.insert(lines,string.format('HDR 映射源峰值：%.1f nit（%s）',target['hq-source-peak'],origins[target['hq-peak-origin']] or '片源'))

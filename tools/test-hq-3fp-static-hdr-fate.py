@@ -37,6 +37,18 @@ def fixtures():
         yield media
 
 
+def downscaled_fixture(source):
+    # 模拟半屏软解播放，色块中心沿用原始 3FP 码值参考。
+    path = OUT / 'pq-420-downscale.mkv'
+    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error',
+                    '-y', '-i', str(source), '-vf', 'scale=1024:1024:flags=neighbor,format=yuv420p10le',
+                    '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params',
+                    'lossless=1:pools=1:frame-threads=1:log-level=error:max-cll=400,55:'
+                    'master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,10)',
+                    str(path)], check=True, timeout=30)
+    return path
+
+
 def rendered_codes(backend, media, executable, color_args, system_white=None):
     reader = 'gpu-readback.py' if backend == 'd3d11' else 'gpu-readback-vulkan.py'
     create_player = runpy.run_path(str(ROOT / 'tools' / reader))['create_player']
@@ -95,13 +107,16 @@ def main():
     outputs = {}
     media = {path.stem: path for path in fixtures()}
     cases = [(name, path, SAMPLE['sdr_peak_nits']) for name, path in media.items()]
+    cases.append(('pq-420-downscale', downscaled_fixture(media['pq-cll-400']), SAMPLE['sdr_peak_nits']))
     cases.extend([('system-white-fallback', media['pq-cll-97'], 0),
                   ('system-white-120', media['pq-cll-97'], SAMPLE['alternate_system_white_nits'])])
     for backend in ('d3d11', 'vulkan'):
         outputs[backend] = {}
         for name, path, white in cases:
-            pixels = rendered_codes(backend, path, args.mpv, [], system_white=white)
-            expected = reference['pq-cll-97' if name == 'system-white-fallback' else name]
+            pixels = rendered_codes(backend, path, args.mpv, ['--linear-downscaling=yes', '--dscale=catmull_rom']
+                                    if name == 'pq-420-downscale' else [], system_white=white)
+            ref_name = {'system-white-fallback': 'pq-cll-97', 'pq-420-downscale': 'pq-cll-400'}.get(name, name)
+            expected = reference[ref_name]
             error = max(abs(x - y) for a, b in zip(pixels, expected, strict=True) for x, y in zip(a, b, strict=True))
             outputs[backend][name] = dict(codes=pixels, max_error=error)
     (OUT / 'actual.json').write_text(json.dumps(outputs, indent=2) + '\n', encoding='utf-8', newline='\n')

@@ -70,28 +70,12 @@ function Speed:update_position()
 	end
 
 	-- 小窗口下媒体信息可能从左侧伸到速度滑块，碰撞时将速度滑块上移一行。
-	-- 优先放在媒体信息上方；若画面顶部空间不足，则尝试放到下方。
 	local normal_rect = {ax = ax, ay = ay, bx = ax + width, by = ay + height}
 	local media_rect = Elements:maybe('media_info', 'get_layout_rect')
 	if rects_overlap(media_rect, normal_rect) then
 		local gap = round(SPEED_LAYOUT_GAP * controls_scale)
-		local above_ay = media_rect.ay - gap - height
-		local below_ay = media_rect.by + gap
-		local picture_top, picture_bottom = Elements:maybe('media_info', 'get_picture_bounds')
-		local min_ay = picture_top or 0
-		local max_ay = (picture_bottom or display.height) - height
-		if min_ay <= max_ay then
-			if above_ay >= min_ay then
-				ay = above_ay
-			elseif below_ay <= max_ay then
-				ay = below_ay
-			else
-				ay = clamp(min_ay, above_ay, max_ay)
-			end
-		else
-			-- 画面高度不足以容纳两行时，至少保持速度滑块在媒体信息上方。
-			ay = above_ay
-		end
+		-- 只在时间轴上方换行，不让视频黑边把滑块拉离胶囊。
+		ay = math.max(0, media_rect.ay - gap - height)
 	end
 	if self.ax ~= ax or self.ay ~= ay or self.height ~= height then
 		self:set_coordinates(ax, ay, ax + width, ay + height)

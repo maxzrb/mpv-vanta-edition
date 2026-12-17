@@ -30,7 +30,6 @@ local MediaInfo = class(Element)
 local MEDIA_INFO_FONT_SIZE = 14
 local MEDIA_INFO_CAPSULE_HEIGHT = 27
 local MEDIA_INFO_TIMELINE_OFFSET = 30
-local MEDIA_INFO_PICTURE_INSET = 10
 local MEDIA_INFO_LETTER_SPACING = 0.2
 
 local function format_rate(bits_per_second)
@@ -139,21 +138,6 @@ local function read_network_speed()
 	if bytes <= 0 then return '' end
 	if bytes >= 1024 * 1024 then return string.format('↓ %.1f MB/s', bytes / 1024 / 1024) end
 	return string.format('↓ %d KB/s', math.floor(bytes / 1024 + 0.5))
-end
-
--- 信箱黑边时返回视频画面的纵向范围（uosc 坐标），用于把胶囊夹在画面内
-local function get_video_display_vertical_bounds()
-	local dimensions = mp.get_property_native('osd-dimensions', {})
-	local osd_height = type(dimensions) == 'table' and tonumber(dimensions.h) or nil
-	local display_height = tonumber(display.height)
-	if not osd_height or osd_height <= 0 or not display_height or display_height <= 0 then
-		return nil, nil
-	end
-	local scale_y = display_height / osd_height
-	local top = clamp(0, (tonumber(dimensions.mt) or 0) * scale_y, display_height)
-	local bottom = clamp(0, (osd_height - (tonumber(dimensions.mb) or 0)) * scale_y, display_height)
-	if bottom <= top then return nil, nil end
-	return top, bottom
 end
 
 local function append(parts, text, tone, group, compact_before)
@@ -420,17 +404,12 @@ function MediaInfo:get_layout_rect()
 	}
 end
 
--- 暴露信箱黑边对应的画面纵向范围，供速度滑块的双行布局复用
-function MediaInfo:get_picture_bounds()
-	return get_video_display_vertical_bounds()
-end
-
 -- 供速度滑块等元素对齐胶囊字号
 function MediaInfo:get_font_size()
 	return round(MEDIA_INFO_FONT_SIZE * get_controls_scale())
 end
 
--- 供速度滑块等元素对齐胶囊中心（与 render 中 mi_y 同一计算）
+-- 绘制、点击和速度滑块共用时间轴坐标，黑边不改变底栏间距。
 function MediaInfo:get_center_y()
 	local timeline = Elements.timeline
 	if not (timeline and timeline.enabled and timeline.size > 0) then return nil end
@@ -439,17 +418,7 @@ function MediaInfo:get_center_y()
 	local bar_height = math.max(3, round(4 * state.scale))
 	local hit_bay = timeline.by - timeline.size - timeline.top_border
 	local bay = hit_bay + (timeline.size - bar_height) / 2
-	local mi_y = bay - round(MEDIA_INFO_TIMELINE_OFFSET * scale)
-	-- 与 render 相同的信箱黑边夹持，保证胶囊和滑块在任何画幅下都对齐
-	local picture_top, picture_bottom = get_video_display_vertical_bounds()
-	if picture_top and picture_bottom then
-		local half_height = round(MEDIA_INFO_CAPSULE_HEIGHT * scale) / 2
-		local picture_inset = round(MEDIA_INFO_PICTURE_INSET * scale)
-		local min_y = picture_top + picture_inset + half_height
-		local max_y = picture_bottom - picture_inset - half_height
-		if min_y <= max_y then mi_y = clamp(min_y, mi_y, max_y) end
-	end
-	return mi_y
+	return bay - round(MEDIA_INFO_TIMELINE_OFFSET * scale)
 end
 
 function MediaInfo:render()
@@ -475,27 +444,13 @@ function MediaInfo:render()
 	local scale = get_controls_scale()
 	local ass = assdraw.ass_new()
 
-	-- 与参考版一致：胶囊悬在时间轴上方约 45px，而不是贴进底部面板
-	local timeline = Elements.timeline
-	if not (timeline and timeline.enabled and timeline.size > 0) then
+	local mi_y = self:get_center_y()
+	if not mi_y then
 		self.layout_width = 0
 		return ass
 	end
-	local bar_height = math.max(3, round(4 * state.scale))
-	local hit_bay = timeline.by - timeline.size - timeline.top_border
-	local bay = hit_bay + (timeline.size - bar_height) / 2
+	local timeline = Elements.timeline
 	local mi_x = timeline.ax
-	local mi_y = bay - round(MEDIA_INFO_TIMELINE_OFFSET * scale)
-
-	-- 信箱黑边时把整行文字夹在视频画面内，避免胶囊落在黑边上
-	local picture_top, picture_bottom = get_video_display_vertical_bounds()
-	if picture_top and picture_bottom then
-		local half_height = round(MEDIA_INFO_CAPSULE_HEIGHT * scale) / 2
-		local picture_inset = round(MEDIA_INFO_PICTURE_INSET * scale)
-		local min_y = picture_top + picture_inset + half_height
-		local max_y = picture_bottom - picture_inset - half_height
-		if min_y <= max_y then mi_y = clamp(min_y, mi_y, max_y) end
-	end
 
 	local click_hits, layout_width = render_segments(
 		ass, mi_x, mi_y, segments, visibility, timeline.bx - mi_x, scale

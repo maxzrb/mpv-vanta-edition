@@ -145,6 +145,8 @@ python -X utf8 tools/test-hq-hlg-black-edge-fate.py
 
 ## HQ 与 3FP 的静态 HDR 转 SDR
 
+另测 `pq-420-downscale`。将 MaxCLL 400 的固定色块以最近邻扩展为 1024×1024 的 HEVC Main 10 4:2:0 输入，用线性 Catmull-Rom 缩至 256×256。均匀色块中心复用 `pq-cll-400` 的 3FP 参考输出。本项只检查缩放后的色块亮度和颜色，不比较边缘滤波。
+
 ```powershell
 python -X utf8 tools/test-hq-3fp-static-hdr-fate.py --mpv <候选核心路径>
 ```
