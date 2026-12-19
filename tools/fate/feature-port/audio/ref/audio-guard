@@ -1,0 +1,6 @@
+recover.command=true
+recover.phase=completed
+recover.retried=true
+fail.command=true
+fail.phase=failed
+fail.stopped=true

@@ -16,7 +16,7 @@ uv = struct.pack('<H', 512) * (w * h // 2)
 rows = []
 for levels in ['tv', 'pc']:
     source, image = OUT / ('color-range-' + levels + '.mkv'), OUT / ('color-range-' + levels + '.png')
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'rawvideo', '-pixel_format', 'yuv420p10le', '-video_size', '64x32',
                     '-framerate', '1', '-color_range', levels, '-colorspace', 'bt709',
                     '-color_primaries', 'bt709', '-color_trc', 'bt709',
@@ -24,7 +24,7 @@ for levels in ['tv', 'pc']:
                     '-color_range', levels, '-colorspace', 'bt709', '-color_primaries', 'bt709',
                     '-color_trc', 'bt709', str(source)], input=y + uv, check=True, timeout=20)
     # 先回读样本，避免生成工具先改范围而误归因于播放器。
-    decoded = subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-v', 'error', '-i', str(source),
+    decoded = subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-v', 'error', '-i', str(source),
                               '-frames:v', '1', '-pix_fmt', 'yuv420p10le', '-f', 'rawvideo', '-'],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=20)
     assert [struct.unpack_from('<H', decoded.stdout, x * 2)[0] for x in [8, 24, 40, 56]] == [0, 64, 940, 1023]

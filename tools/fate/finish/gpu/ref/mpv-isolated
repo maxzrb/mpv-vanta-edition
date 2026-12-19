@@ -1,0 +1,9 @@
+startup=ok
+default_adaptive=disabled,false,false,false
+default_ai=disabled,false
+quality_state=未启用
+master_gate=standby,master-off,true,false,auto
+master_on=waiting,true,true
+superres_toggle_off=standby,superres-disabled,false,false,false
+ai_waiting=waiting,true
+log_errors=0

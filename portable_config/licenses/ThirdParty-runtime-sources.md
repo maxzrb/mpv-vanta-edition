@@ -1,10 +1,10 @@
-# 第三方组件与分发边界（v1.6.0）
+# 第三方组件与分发边界
 
 各组件遵循自身原始许可，不因播放器、配置仓库或插件总体许可而改变。版本和文件哈希见 `portable_config/components.lock.json`；本地补丁配方见 `portable_config/vs/patches/`。使用随包运行库还须遵循厂商 SDK 条款。
 
 | 组件 | 原始来源／许可 |
 |---|---|
-| mpv／FFmpeg／libplacebo | [mpv](https://github.com/mpv-player/mpv)、[FFmpeg](https://ffmpeg.org/)、[libplacebo](https://github.com/haasn/libplacebo)；匹配 [shinchiro 20261008](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261008) 构建；各项目 GPL／LGPL 及随附依赖许可分别适用 |
+| mpv／FFmpeg／libplacebo | [mpv](https://github.com/mpv-player/mpv)、[FFmpeg](https://ffmpeg.org/)、[libplacebo](https://github.com/haasn/libplacebo)；Vanta 动态核心使用独立的 FFmpeg Max Shared，构建参数见 `runtimes/ffmpeg/reports/ffmpeg-buildconf.txt`，当前套件启用了 nonfree；各项目 GPL／LGPL 及随附依赖许可分别适用 |
 | K7sfunc | [1.8.1 源码](https://github.com/LumeCraft-Labs/K7sfunc/tree/1.8.1)；src 下 GPLv3，根目录和未另行指定部分 MIT；原始 GPL 见 K7sfunc-GPL-3.0.txt；随包 Python 源码及本地补丁保留 |
 | vs-mlrt／vsort | [官方仓库](https://github.com/AmusementClub/vs-mlrt)和[版本源码／资产](https://github.com/AmusementClub/vs-mlrt/releases)；插件 GPLv3，见 vs-mlrt-GPL-3.0.txt；模型及第三方推理库许可独立，不以插件 GPL 替代 |
 | zsmooth | [官方源](https://github.com/adworacz/zsmooth)，MIT；原始文本见 zsmooth-LICENSE.md |

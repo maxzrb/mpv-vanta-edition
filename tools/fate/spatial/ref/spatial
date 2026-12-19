@@ -1,0 +1,141 @@
+== derive pad-default ==
+render:
+  osc: false
+  binaural:
+    output_mode: speakers
+  synthetic_objects_enabled: true
+  object_generator_id: pad
+  generator_params:
+    pad:
+      strength: 0.5
+      hpf_hz: 300.0
+      gain_db: 0.0
+      center_amount: 0.4
+      center_hpf_hz: 3000.0
+
+== derive pad-custom ==
+render:
+  osc: false
+  binaural:
+    output_mode: speakers
+  synthetic_objects_enabled: true
+  object_generator_id: pad
+  generator_params:
+    pad:
+      strength: 0.75
+      hpf_hz: 300.0
+      gain_db: -6.0
+      center_amount: 0.4
+      center_hpf_hz: 3000.0
+
+== derive dirac-default ==
+render:
+  osc: false
+  binaural:
+    output_mode: speakers
+  synthetic_objects_enabled: true
+  object_generator_id: dirac
+  generator_params:
+    dirac:
+      amount: 0.5
+      diffuse_bias: 0.0
+      hpf_hz: 500.0
+
+== derive off ==
+render:
+  osc: false
+  binaural:
+    output_mode: speakers
+  synthetic_objects_enabled: false
+
+== derive replace-existing ==
+render:
+  osc: false
+  binaural:
+    output_mode: speakers
+  master_gain: -3.0
+  synthetic_objects_enabled: true
+  object_generator_id: pad
+  generator_params:
+    pad:
+      strength: 0.5
+      hpf_hz: 300.0
+      gain_db: 0.0
+      center_amount: 0.4
+      center_hpf_hz: 3000.0
+
+== derive missing-render ==
+foo: 1
+render:
+  synthetic_objects_enabled: true
+  object_generator_id: dirac
+  generator_params:
+    dirac:
+      amount: 0.5
+      diffuse_bias: 0.0
+      hpf_hz: 500.0
+
+== derive binaural-base ==
+render:
+  osc: false
+  binaural:
+    output_mode: binaural
+  synthetic_objects_enabled: true
+  object_generator_id: pad
+  generator_params:
+    pad:
+      strength: 0.5
+      hpf_hz: 300.0
+      gain_db: 0.0
+      center_amount: 0.4
+      center_hpf_hz: 3000.0
+
+cycle start=off -> off/pad/dirac/off/pad
+step pad strength + from=0.99 -> 1.0
+step pad gain_db - from=-23.5 -> -24.0
+step dirac hpf_hz + from=7950 -> 8000.0
+step pad center_amount = from=0.9 -> 0.4
+step dirac amount - from=0 -> 0.0
+== menu off ==
+title=空间音频
+  - 关闭（不补天空） [script-message spatial-set-generator off] active=true
+  - PAD [script-message spatial-set-generator pad] active=false
+  - DirAC [script-message spatial-set-generator dirac] active=false
+  - 声场对象视图 [script-message spatial-toggle-overlay] active=false
+== menu pad-on ==
+title=空间音频
+  - 关闭（不补天空） [script-message spatial-set-generator off] active=false
+  - PAD [script-message spatial-set-generator pad] active=true
+  - DirAC [script-message spatial-set-generator dirac] active=false
+  - 声场对象视图 [script-message spatial-toggle-overlay] active=true
+  - 视图显示
+    - 对象名称 [script-message spatial-overlay labels] active=true
+    - 对象标记 [script-message spatial-overlay objects] active=true
+    - 运动拖尾 [script-message spatial-overlay trails] active=true
+    - 能量热图 [script-message spatial-overlay heatmap] active=true
+  - 参数（PAD）
+    - 氛围强度：0.5
+      - 增加 [script-message spatial-param pad strength +]
+      - 减少 [script-message spatial-param pad strength -]
+      - 重置 [script-message spatial-param pad strength =]
+    - 低频截止：300.0 Hz
+      - 增加 [script-message spatial-param pad hpf_hz +]
+      - 减少 [script-message spatial-param pad hpf_hz -]
+      - 重置 [script-message spatial-param pad hpf_hz =]
+    - 天空电平：0.0 dB
+      - 增加 [script-message spatial-param pad gain_db +]
+      - 减少 [script-message spatial-param pad gain_db -]
+      - 重置 [script-message spatial-param pad gain_db =]
+    - 中置到天空：0.4
+      - 增加 [script-message spatial-param pad center_amount +]
+      - 减少 [script-message spatial-param pad center_amount -]
+      - 重置 [script-message spatial-param pad center_amount =]
+    - 中置低频截止：3000.0 Hz
+      - 增加 [script-message spatial-param pad center_hpf_hz +]
+      - 减少 [script-message spatial-param pad center_hpf_hz -]
+      - 重置 [script-message spatial-param pad center_hpf_hz =]
+normalize PAD -> pad
+normalize Dirac -> dirac
+normalize none -> off
+normalize  -> off
+normalize bogus -> off

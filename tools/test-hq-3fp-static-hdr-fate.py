@@ -27,7 +27,7 @@ def fixtures():
         params = ('lossless=1:repeat-headers=1:pools=1:frame-threads=1:log-level=error:'
                   'master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,10):'
                   f'max-cll={peak},{55 if peak else 0}')
-        ffmpeg = [str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
+        ffmpeg = [str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
         subprocess.run(ffmpeg + ['-y', '-f', 'rawvideo', '-pixel_format', 'yuv444p10le',
                        '-video_size', '256x256', '-framerate', '24', *tags, '-i', str(source),
                        '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', params, *tags, str(media)],
@@ -40,7 +40,7 @@ def fixtures():
 def downscaled_fixture(source):
     # 模拟半屏软解播放，色块中心沿用原始 3FP 码值参考。
     path = OUT / 'pq-420-downscale.mkv'
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error',
                     '-y', '-i', str(source), '-vf', 'scale=1024:1024:flags=neighbor,format=yuv420p10le',
                     '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params',
                     'lossless=1:pools=1:frame-threads=1:log-level=error:max-cll=400,55:'

@@ -2,16 +2,24 @@
 
 使用固定样本定义和参考输出，运行真实 mpv，并将规范化结果逐字比较。大多数播放器回归不需要构建 FFmpeg，也不需要独立测试应用。AVS2、AVS3 和 `libplacebo_scene` 另以维护构建中的 FFmpeg 原生 FATE 目标做像素回归。
 
+## 动态运行库
+
+`pwsh -File tools/core-build/scripts/Test-Core.ps1 -ArtifactRoot .` 校验整套文件并执行运行库、合成、图形和 LuaSocket 回归。`samples/ffmpeg-runtime.json` 规定了 160×96、每秒 12 帧、时长 1 秒的 MPEG-4 测试图，`ref/ffmpeg-runtime` 按输入规格固定编码、尺寸和 12 帧结果。缺库测试将七个有效 DLL 放进工作目录和 PATH，要求播放器逐个报告缺失项，退出码为 125。
+
+## 菜单与空间音频回归
+
+`python -B -X utf8 tools/test-playback-menu-fate.py --root .` 使用固定输入检查菜单边界、遮挡、悬停、搜索、CB1 参数、色彩 A/B 与音频切换。输入见 `samples/playback-menu.json`，预期输出见 `ref/playback-menu`。63 个完整的 E-AC-3 包各有 1536 帧，共 96768 帧。声道与帧数通过 ffprobe 核对。ASIO 硬件、功放、IAMF 解复用和扩展格式需要实机实片验收。
+
 ## 核心源码可复现构建
 
 ```powershell
 pwsh -NoProfile -File tools/core-build/scripts/Test-ReproducibleBuild.ps1 `
-  -ReferenceBuild C:\VantaCoreBuild\v1.7.1-repro-1 `
-  -CandidateBuild C:\VantaCoreBuild\v1.7.1-repro-2
+  -ReferenceBuild C:\VantaCoreBuild\v1.7.2-repro-1 `
+  -CandidateBuild C:\VantaCoreBuild\v1.7.2-repro-2
 ```
 
-- 固定样本 `samples/core-build-artifacts.json` 列出 `mpv.exe`、`mpv.com`、`ffmpeg.exe`、`ffprobe.exe`、`BUILDINFO.json` 和 `SHA256SUMS.txt`。
-- `ref/core-build-repro` 固定六个产物的字节数与 SHA-256。参考由两次空目录构建共同确认，任何一项不同都会输出实际文件并以非零状态退出。
+- 固定样本 `samples/core-build-artifacts.json` 列出三个核心文件、三个 FFmpeg 工具和两份构建清单。
+- `ref/core-build-repro` 保留旧静态核心的历史结果。动态核心参考 `ref/core-build-dynamic-repro` 须由两次独立的空目录构建共同确认。
 - 构建 A 与 B 使用不同的物理根目录、独立源码／Meson／Cargo 输出和同一份恢复后的锁定 MSYS2 前缀。全部路径在编译期映射到固定 `V:\`。
 - 需要新增参考时才使用 `-UpdateReference`。日常验证不得自动更新参考。
 - 完整工具链恢复和构建命令见 `tools/core-build/README.md`，最终结果见 `docs/modernization/核心源码可复现构建-20261212.md`。
@@ -210,6 +218,15 @@ python -X utf8 tools/test-overload-fate.py
 - 真实 mpv 使用随包 FFmpeg 生成 AV1／H.264／HEVC／VP9 固定短片，在 D3D11／Vulkan 上检查参考帧往返、暂停和轨道保存、硬解优先、换片／重启完整解码、快速关闭／停止／替换、命令行覆盖、无音轨及 HQ／标准画质切换；没有独立测试应用。
 - `samples/overload-playback.lua` 仅回放固定传感输入，实际解码／定位／轨道／事件仍由真实 mpv 执行；双后端各验证仅 VO 掉帧不进入、解码供帧不足时进入、暂停保护、追赶期间线程仍可升档、模式内最多一次同步补救且解码器打开数不增加、用户跳转保持及关闭恢复。D3D11VA 直出及 Vulkan 渲染下的 D3D11VA copy 检查非参考帧追赶、自动恢复、换片清理及未启用非参考帧跳过的硬解路径仅在持续落后时限频同步。八组固定编码与后端组合分别以完整解码和非参考帧解码读取帧数。带有 `-vanta-av1-nonref` FFmpeg 构建标记的核心使用 `ref/overload-av1-nonref`。AV1 的三个应省略时间戳来自样本帧头，其余帧的时间戳逐一对照。真实 FATE 共 26 项播放生命周期用例及 16 项帧数测量，输出 16 行。性能需要另用真实播放测量。
 - 自然过载的性能对照单独使用 `tools/benchmark-overload-catchup.py`。`--full-config --native-budget` 保留日常配置和线程预算；30 秒后的 0.25 倍速段验证默认保持，传入 `--auto-recover` 则验证可选恢复，不计入正常速度性能统计。
+
+## 胶囊视频格式与统计页解码器
+
+```powershell
+python -X utf8 tools/test-video-codecs-fate.py
+```
+
+- `samples/video-codecs.lua` 回放轨道属性，覆盖 AV2、VVC、AV1、AVS2/3、AVC 和带误导标题的 MPEG-4。AV2 标签测试不要求核心具备 AV2 解码器。
+- 随包 FFmpeg 以固定测试图生成 MPEG-4 和 AV1 短片，真实 mpv 软解后将统计页输出到终端。结果与 `ref/video-codecs` 比较，实际输出写入 `tmp/modernization/video-codecs-fate/actual.txt`。
 
 ## 统计面板固定字号
 

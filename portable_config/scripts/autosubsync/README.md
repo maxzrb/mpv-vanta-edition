@@ -55,9 +55,7 @@ Example config:
 ```
 # Absolute paths to the executables, if needed:
 
-# 1. ffmpeg
-ffmpeg_path=C:/Program Files/ffmpeg/bin/ffmpeg.exe
-ffmpeg_path=/usr/bin/ffmpeg
+# 1. Vanta uses ffmpeg and ffprobe from runtimes/ffmpeg beside mpv.exe.
 
 # 2. ffsubsync
 ffsubsync_path=C:/Program Files/ffsubsync/ffsubsync.exe

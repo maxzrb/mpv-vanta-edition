@@ -12,7 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 FATE = ROOT / 'tools/fate'
 PLAYER = runpy.run_path(str(ROOT / 'tools/validate-modernization.py'))['Player']
-FFMPEG = ROOT / 'ffmpeg/ffmpeg.exe'
+FFMPEG = ROOT / 'runtimes/ffmpeg/ffmpeg.exe'
 
 
 def capture(exe, mode, media, folder, start, count, hwdec, width, height):

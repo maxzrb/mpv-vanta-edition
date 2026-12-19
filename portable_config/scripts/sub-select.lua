@@ -32,11 +32,17 @@ local o = {
 opt.read_options(o, "sub_select")
 
 local prefs
+local EPISODE_TRACKS_CONTROL = 'user-data/episode-preferences/control/trackselect'
 
 local ENABLED = o.force_enable or true
 local latest_audio = {}
 local audio_tracks = {}
 local sub_tracks = {}
+
+local function episode_controls_tracks()
+    -- 同季记忆开启后由 episode-preferences 独占选轨，避免自动规则覆盖手动选择。
+    return mp.get_property_native(EPISODE_TRACKS_CONTROL) == true
+end
 
 -- represents when there is no audio or subtitle track selected
 local NO_TRACK = {
@@ -315,6 +321,7 @@ end
 
 --extract the language code from an audio track node and pass it to select_subtitles
 local function select_tracks(audio)
+    if episode_controls_tracks() then return end
     local aid, sid = find_valid_tracks(audio)
     if sid then
         set_track('sid', sid == 0 and 'no' or sid)
@@ -333,6 +340,7 @@ end
 
 --select subtitles synchronously during the on_preloaded hook
 local function preload()
+    if episode_controls_tracks() then return end
     if o.select_audio then return select_tracks() end
 
     local audio = predict_audio()
@@ -360,6 +368,7 @@ end)
 
 --reselect the subtitles if the audio is different from what was last used
 local function reselect_subtitles()
+    if episode_controls_tracks() then return end
     local initial = INITIAL_LOAD
     INITIAL_LOAD = false
     if not selection_enabled() then return end

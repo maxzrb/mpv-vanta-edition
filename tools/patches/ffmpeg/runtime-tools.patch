@@ -1,0 +1,42 @@
+--- a/fftools/ffmpeg.c
++++ b/fftools/ffmpeg.c
+@@ -996,7 +996,8 @@
+ #endif
+ }
+ 
+-int main(int argc, char **argv)
++__declspec(dllexport) int ff_entry(int argc, char **argv);
++__declspec(dllexport) int ff_entry(int argc, char **argv)
+ {
+     Scheduler *sch = NULL;
+ 
+--- a/fftools/ffprobe.c
++++ b/fftools/ffprobe.c
+@@ -3578,7 +3578,8 @@
+             do_show_##varname = 1;                                      \
+     } while (0)
+ 
+-int main(int argc, char **argv)
++__declspec(dllexport) int ff_entry(int argc, char **argv);
++__declspec(dllexport) int ff_entry(int argc, char **argv)
+ {
+     const AVTextFormatter *f;
+     AVTextFormatContext *tctx;
+--- a/fftools/ffplay.c
++++ b/fftools/ffplay.c
+@@ -4553,11 +4553,13 @@
+ }
+ 
+ /* Called from the main */
+-int main(int argc, char **argv)
+-{
++__declspec(dllexport) int ff_entry(int argc, char **argv);
++__declspec(dllexport) int ff_entry(int argc, char **argv)
++{
+     int flags, ret;
+     VideoState *is;
+ 
++    SDL_SetMainReady();
+     init_dynload();
+ 
+     av_log_set_flags(AV_LOG_SKIP_REPEATED);

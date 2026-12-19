@@ -1,0 +1,30 @@
+case=warmup-burst-grace
+tick=1: status=warming severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=1 grace=0 reset=-
+tick=2: status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=2 grace=0 reset=-
+tick=3:health,change status=severe severity=severe reason=burst_frame_drops(5_in_2s) drops30=5 drops10=5 timing=0 maxav=0.000 played=3 grace=0 reset=-
+tick=4: status=severe severity=severe reason=burst_frame_drops(5_in_2s) drops30=5 drops10=5 timing=0 maxav=0.000 played=4 grace=0 reset=-
+reset-window status=grace severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=4 grace=2 reset=seek
+tick=5:change status=grace severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=5 grace=1 reset=seek
+tick=6: status=grace severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=6 grace=0 reset=seek
+tick=7: status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=7 grace=0 reset=seek
+case=timing-collapse
+tick=1: status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=1 grace=0 reset=-
+tick=2:change status=stable severity=- reason=- drops30=4 drops10=4 timing=0 maxav=0.000 played=2 grace=0 reset=-
+tick=3:change status=stable severity=- reason=- drops30=4 drops10=0 timing=8 maxav=0.000 played=3 grace=0 reset=-
+tick=4:health,change status=severe severity=severe reason=drops_and_timing_collapse(drop=4,timing=16) drops30=4 drops10=0 timing=16 maxav=0.000 played=4 grace=0 reset=-
+tick=5: status=severe severity=severe reason=drops_and_timing_collapse(drop=4,timing=16) drops30=4 drops10=0 timing=16 maxav=0.000 played=5 grace=0 reset=-
+tick=6: status=severe severity=severe reason=drops_and_timing_collapse(drop=4,timing=16) drops30=0 drops10=0 timing=16 maxav=0.000 played=6 grace=0 reset=-
+tick=7: status=severe severity=severe reason=drops_and_timing_collapse(drop=4,timing=16) drops30=0 drops10=0 timing=8 maxav=0.000 played=7 grace=0 reset=-
+tick=8:health status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=8 grace=0 reset=-
+case=jitter-mild
+tick=1: status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=1 grace=0 reset=-
+tick=2:change status=stable severity=- reason=- drops30=4 drops10=4 timing=0 maxav=0.000 played=2 grace=0 reset=-
+tick=3:health status=mild severity=mild reason=drops_with_high_jitter(drop=4,jitter=10.0%) drops30=4 drops10=4 timing=0 maxav=0.000 played=3 grace=0 reset=-
+tick=4: status=mild severity=mild reason=drops_with_high_jitter(drop=4,jitter=10.0%) drops30=4 drops10=4 timing=0 maxav=0.000 played=4 grace=0 reset=-
+case=av-drift
+tick=1: status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.160 played=1 grace=0 reset=-
+tick=2: status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.160 played=2 grace=0 reset=-
+tick=3:health status=severe severity=severe reason=sustained_av_drift(0.160s_3s) drops30=0 drops10=0 timing=0 maxav=0.160 played=3 grace=0 reset=-
+tick=4:health,change status=stable severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.160 played=4 grace=0 reset=-
+case=audio-sync-bypass
+tick=1: status=bypassed severity=- reason=- drops30=0 drops10=0 timing=0 maxav=0.000 played=1 grace=0 reset=-

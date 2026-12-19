@@ -25,7 +25,7 @@ def command(player, *args):
 def frame_digest(player, path, mode):
     command(player, 'screenshot-to-file', str(path), mode)
     pixels = subprocess.check_output([
-        str(ROOT / 'ffmpeg/ffmpeg.exe'), '-nostdin', '-v', 'error', '-i', str(path),
+        str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-nostdin', '-v', 'error', '-i', str(path),
         '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
     ], timeout=15)
     assert len(pixels) == 640 * 360 * 3, len(pixels)

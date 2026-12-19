@@ -110,8 +110,8 @@ MPV 个人私用全量包 v${Version}
 
 本包已内置 Qwen 本地语音字幕模型及运行时。打开有音轨的视频后，按 Alt+F 开始识别。
 
-这是公开包的完整并集，包含播放器、配置、着色器、VapourSynth、Python、
-工具和公开包说明。
+完整 FFmpeg Max Shared 位于 runtimes/ffmpeg。可将该目录加入 PATH，直接调用 ffmpeg、ffprobe 和 ffplay。
+更换运行库时，请保留原目录并完整替换。不要将 DLL 复制到 mpv.exe 旁边。
 解压后即可按项目配置使用。
 
 本包含个人运行时状态与工具，只限个人本地备份和使用。

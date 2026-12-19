@@ -39,7 +39,7 @@ def fixtures():
     video = SAMPLE['video']
     for codec, args in encoders.items():
         media = OUT / (codec + '.mkv')
-        subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+        subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                         '-f', 'lavfi', '-i', f"testsrc2=size={video['width']}x{video['height']}:rate={video['fps']}",
                         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
                         '-t', str(video['seconds']), '-threads', '2', *args, '-g', str(video['gop']),

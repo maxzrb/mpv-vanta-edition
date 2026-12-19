@@ -28,6 +28,7 @@ local icon_width_factor = {
 local Controls = class(Element)
 
 function Controls:new() return Class.new(self) --[[@as Controls]] end
+local store=dofile(mp.get_script_directory()..'/../../script-modules/safe-file.lua')
 function Controls:init()
 	-- 底栏是 Timeline、MediaInfo 和 Speed 的共同显隐锚点，只按鼠标 Y 轴距离驱动。
 	Element.init(self, 'controls', {render_order = 6, proximity_axis = 'vertical'})
@@ -36,7 +37,89 @@ function Controls:init()
 	---@type ControlItem[] Only controls that match current dispositions.
 	self.layout = {}
 
+	self:load_visibility()
 	self:init_options()
+end
+
+function Controls:load_visibility()
+	self.hidden = {}
+	self.visibility_path = mp.command_native({'expand-path', '~~/files/controls-visibility.json'})
+	local file = io.open(self.visibility_path, 'r')
+	if not file then return end
+	local value = utils.parse_json(file:read('*a'))
+	file:close()
+	if type(value) == 'table' and type(value.hidden) == 'table' then
+		for key, hidden in pairs(value.hidden) do
+			if type(key) == 'string' and type(hidden) == 'boolean' then self.hidden[key] = hidden end
+		end
+	end
+end
+
+function Controls:is_hidden(control)
+	local override = control.key and self.hidden[control.key]
+	if override ~= nil then return override end
+	return control.default_hidden == true
+end
+
+function Controls:save_visibility(hidden)
+    local ok,err=store.write(self.visibility_path,utils.format_json({hidden=hidden}))
+    if not ok then msg.error(tostring(err));return false end
+    self.hidden=hidden
+    self:reflow()
+    request_render()
+    return true
+end
+function Controls:apply_preset(preset)
+	local mode = tostring(preset or ''):lower()
+	local hidden = {}
+	if mode == 'reset' or mode == 'default' then
+		hidden = {}
+	elseif mode == 'compact' then
+		for _, control in ipairs(self.controls) do
+			if control.key then hidden[control.key] = not control.basic or nil end
+		end
+	else
+		return false, 'invalid'
+	end
+	if not self:save_visibility(hidden) then return false, 'io' end
+	return true, mode == 'compact' and 'compact' or 'reset'
+end
+
+function Controls:visibility_menu()
+	local menu
+	local function data()
+        local items={
+			{title = '精简常用按钮', value = 'compact', keep_open = true},
+			{title = '恢复默认布局', value = 'reset', keep_open = true, separator = true},
+		}
+		for _, control in ipairs(self.controls) do
+			if control.key and not control.editor_helper then
+				local shown = not self:is_hidden(control)
+				items[#items + 1] = {title = control.label, hint = shown and '显示' or '隐藏', icon = shown and 'check_box' or 'check_box_outline_blank',
+					value = control.key, keep_open = true}
+			end
+		end
+        return {type='controls-visibility',title='底部控制栏按钮',items=items}
+	end
+	menu = Menu:open(data(), function(event)
+		if event.type ~= 'activate' then return end
+		if event.value == 'reset' or event.value == 'compact' then
+			local ok = self:apply_preset(event.value)
+			if ok then menu:update(data())
+			else mp.osd_message('控制栏设置保存失败', 4) end
+			return
+		end
+		local hidden = {}
+		for key, value in pairs(self.hidden) do hidden[key] = value end
+		for _, control in ipairs(self.controls) do
+			if control.key == event.value then
+				hidden[control.key] = not self:is_hidden(control)
+				break
+			end
+		end
+		if self:save_visibility(hidden) then menu:update(data())
+		else mp.osd_message('控制栏设置保存失败', 4) end
+	end, {anchor = false})
 end
 
 function Controls:destroy()
@@ -241,7 +324,12 @@ function Controls:init_options()
 		end
 
 		if control.element then
-			for _, prop in ipairs(disposition_props) do
+            local key=item.config:match('^[^?]+')
+            control.key=key
+            control.label=({time='播放时间',speed='播放速度',['play-pause']='播放 / 暂停',['loop-file']='单集循环'})[key] or tooltip or key
+            control.basic=key=='play-pause' or key=='time' or key=='fullscreen' or key=='audio' or key=='subtitles' or key=='open-file' or key=='speed'
+                or key:find('skip_next',1,true) or key:find('skip_previous',1,true) or key:find('more_vert',1,true)
+            for _, prop in ipairs(disposition_props) do
 				control.element:observe_mp_property(prop, function() self:reflow() end)
 			end
 		end
@@ -282,7 +370,7 @@ function Controls:reflow()
 		end
 
 		if conditions_num == 0 then matches = true end
-		local show = matches and (not control.element or control.element.hide ~= true)
+		local show = matches and not self:is_hidden(control) and (not control.element or control.element.hide ~= true)
 		if control.element then control.element.enabled = show end
 		if show then self.layout[#self.layout + 1] = control end
 	end

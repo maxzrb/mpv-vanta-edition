@@ -15,7 +15,7 @@ OUT = SUITE['OUT']
 
 def fixture():
     base = next(path for path in SUITE['STATIC_HDR']['fixtures']() if path.stem == 'pq-cll-97')
-    ffmpeg = [str(ROOT / 'ffmpeg/ffmpeg.exe'), '-v', 'error']
+    ffmpeg = [str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-v', 'error']
     annex = subprocess.check_output(ffmpeg + ['-i', str(base), '-c', 'copy', '-bsf:v',
                                              'hevc_mp4toannexb', '-f', 'hevc', '-'])
     nals = [n for n in re.split(rb'\x00\x00\x00?\x01', annex) if n]

@@ -4,14 +4,22 @@
   "seconds": 6,
   "webui_port": 8060,
   "modules": [
-    "zlib1.dll",
-    "vulkan-1.dll",
-    "libgcc_s_seh-1.dll",
-    "libhwy.dll",
-    "libstdc++-6.dll",
-    "libwinpthread-1.dll",
+    "mpv-core.dll",
+    "runtimes/ffmpeg/runtime/libs/zlib1.dll",
+    "runtimes/ffmpeg/runtime/libs/vulkan-1.dll",
+    "runtimes/ffmpeg/runtime/gcc/libgcc_s_seh-1.dll",
+    "runtimes/ffmpeg/runtime/libs/libhwy.dll",
+    "runtimes/ffmpeg/runtime/gcc/libstdc++-6.dll",
+    "runtimes/ffmpeg/runtime/gcc/libwinpthread-1.dll",
     "lua51.dll",
     "socket/core.dll",
-    "mime/core.dll"
+    "mime/core.dll",
+    "runtimes/ffmpeg/runtime/ffmpeg/avutil-61.dll",
+    "runtimes/ffmpeg/runtime/ffmpeg/avcodec-63.dll",
+    "runtimes/ffmpeg/runtime/ffmpeg/avformat-63.dll",
+    "runtimes/ffmpeg/runtime/ffmpeg/swscale-10.dll",
+    "runtimes/ffmpeg/runtime/ffmpeg/avdevice-63.dll",
+    "runtimes/ffmpeg/runtime/ffmpeg/avfilter-12.dll",
+    "runtimes/ffmpeg/runtime/ffmpeg/swresample-7.dll"
   ]
 }

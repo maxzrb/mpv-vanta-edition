@@ -2,8 +2,12 @@
   "artifacts": [
     "mpv.exe",
     "mpv.com",
-    "ffmpeg.exe",
-    "ffprobe.exe",
+    "mpv-core.dll",
+    "runtimes/ffmpeg/ffmpeg.exe",
+    "runtimes/ffmpeg/ffprobe.exe",
+    "runtimes/ffmpeg/ffplay.exe",
+    "runtimes/vst3/vst3_host.dll",
+    "runtimes/tvled/tvled_bridge.dll",
     "BUILDINFO.json",
     "SHA256SUMS.txt"
   ]

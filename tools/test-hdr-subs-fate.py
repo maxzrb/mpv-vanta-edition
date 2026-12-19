@@ -15,7 +15,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 FATE = ROOT / 'tools/fate'
 SAMPLE = json.loads((FATE / 'samples/hdr-subs.json').read_text(encoding='utf-8'))
-FFMPEG = ROOT / 'ffmpeg/ffmpeg.exe'
+FFMPEG = ROOT / 'runtimes/ffmpeg/ffmpeg.exe'
 Player = runpy.run_path(str(ROOT / 'tools/validate-modernization.py'))['Player']
 PEAKS = ('sub-hdr-peak', 'image-subs-hdr-peak', 'osd-hdr-peak')
 SPACE = 'image-subs-colorspace'

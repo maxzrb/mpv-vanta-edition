@@ -1,0 +1,26 @@
+480x270 cursor cascade columns=1 back=着色器 > 专家库
+1280x720 cursor cascade columns=3 back=着色器 > 专家库
+880x495 left drill columns=1 back=着色器 > 专家库
+880x495 right cascade columns=3 back=着色器 > 专家库
+calibration=step,repeat,reset-one,reset-group shortcuts=4,Ctrl+BS
+bottom-right hover=着色器 > 专家库
+search=CB1 防跳变 results=1 cancel=restored
+pipeline=hq,standard pause=kept pts=kept
+CB1=sdr gamma2.2 peak=200 contrast=40000
+open=cb1-settings
+open=audio_passthrough
+open=playback-diagnostics
+open=menu-appearance
+menu=audio-devices
+menu=bluray_titles_menu
+menu=episode_preferences
+menu=vst3
+menu=beq-menu
+logos=audio-only mouse=off
+TV-led software=player output=rgba8 peak=250 restore=auto
+resolution=nscale-fast
+audio switches=12 channels=2,12,6 pause=kept pid=kept
+spatial pad=12 dirac=12 binaural=2 reset=off
+binaural channels=2 frames=96768 rate=48000
+speakers channels=12 frames=96768 rate=48000
+missing renderer fallback=eac3

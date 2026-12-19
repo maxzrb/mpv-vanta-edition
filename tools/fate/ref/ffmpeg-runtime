@@ -1,0 +1,4 @@
+codec_name=mpeg4
+width=160
+height=96
+nb_read_frames=12

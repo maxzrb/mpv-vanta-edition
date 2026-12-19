@@ -1,0 +1,17 @@
+content_info.version=1
+content_info.status=no-metadata
+content_info.render=native
+content_info.render_modes=native,binaural,speakers
+content_info.speaker_layout=7.1.4
+content_info.content_in_native=true
+content_info.selected=-1
+content_info.applied=false
+content_info.contents=0
+content_info.objects=0
+audio.samplerate=44100
+audio.channels=12
+audio.layout=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr
+audio.format=float
+option.render=native
+option.content=-1
+file_option.content=-1

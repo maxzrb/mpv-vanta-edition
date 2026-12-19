@@ -1,0 +1,108 @@
+--- a/meson.build
++++ b/meson.build
+@@ -62,6 +62,8 @@
+     'audio/chmap_sel.c',
+     'audio/decode/ad_dsd.c',
+     'audio/decode/ad_lavc.c',
++    'audio/decode/ad_orender.c',
++    'audio/out/ao_asio.c',
+     'audio/decode/ad_spdif.c',
+     'audio/filter/af_drop.c',
+     'audio/filter/af_format.c',
+--- a/audio/out/ao.c
++++ b/audio/out/ao.c
+@@ -49,6 +49,7 @@
+ extern const struct ao_driver audio_out_openal;
+ extern const struct ao_driver audio_out_opensles;
+ extern const struct ao_driver audio_out_null;
++extern const struct ao_driver audio_out_asio;
+ extern const struct ao_driver audio_out_alsa;
+ extern const struct ao_driver audio_out_wasapi;
+ extern const struct ao_driver audio_out_pcm;
+@@ -104,6 +105,7 @@
+ #if HAVE_SNDIO
+     &audio_out_sndio,
+ #endif
++    &audio_out_asio,
+     &audio_out_null,
+ #if HAVE_COREAUDIO
+     &audio_out_coreaudio_exclusive,
+@@ -327,6 +329,9 @@
+             const struct ao_driver *driver = audio_out_drivers[n];
+             if (driver == &audio_out_null)
+                 break;
++            // 允许设备菜单枚举 ASIO，只在用户指定驱动时打开。
++            if (driver == &audio_out_asio)
++                continue;
+             MP_TARRAY_APPEND(tmp, ao_list, ao_num,
+                 (struct m_obj_settings){.name = (char *)driver->name});
+         }
+--- a/options/options.h
++++ b/options/options.h
+@@ -400,6 +400,7 @@
+ 
+     struct vd_lavc_params *vd_lavc_params;
+     struct ad_lavc_params *ad_lavc_params;
++    struct ad_orender_params *ad_orender_params;
+ 
+     struct hwdec_opts *hwdec_opts;
+ 
+--- a/options/options.c
++++ b/options/options.c
+@@ -75,6 +75,7 @@
+ #endif
+ extern const struct m_sub_options vd_lavc_conf;
+ extern const struct m_sub_options ad_lavc_conf;
++extern const struct m_sub_options ad_orender_conf;
+ extern const struct m_sub_options hwdec_conf;
+ extern const struct m_sub_options input_config;
+ extern const struct m_sub_options encode_config;
+@@ -711,6 +712,7 @@
+ 
+     {"", OPT_SUBSTRUCT(dec_wrapper, dec_wrapper_conf)},
+     {"", OPT_SUBSTRUCT(vd_lavc_params, vd_lavc_conf)},
++    {"ad-orender", OPT_SUBSTRUCT(ad_orender_params, ad_orender_conf)},
+     {"ad-lavc", OPT_SUBSTRUCT(ad_lavc_params, ad_lavc_conf)},
+ 
+     {"", OPT_SUBSTRUCT(hwdec_opts, hwdec_conf)},
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -124,6 +124,7 @@
+ 
+ extern const struct mp_decoder_fns vd_lavc;
+ extern const struct mp_decoder_fns ad_lavc;
++extern const struct mp_decoder_fns ad_orender;
+ extern const struct mp_decoder_fns ad_spdif;
+ extern const struct mp_decoder_fns ad_dsd;
+ 
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -422,6 +422,7 @@
+ {
+     struct mp_decoder_list *list = talloc_zero(NULL, struct mp_decoder_list);
+     ad_lavc.add_decoders(list);
++    ad_orender.add_decoders(list);
+     return list;
+ }
+ 
+@@ -478,6 +479,9 @@
+     if (!list) {
+         struct mp_decoder_list *full = talloc_zero(NULL, struct mp_decoder_list);
+         driver->add_decoders(full);
++        // 仅显式选择时加入候选，初始化失败后继续原有的 FFmpeg 解码。
++        if (driver == &ad_lavc && user_list && strcmp(user_list, "orender") == 0)
++            ad_orender.add_decoders(full);
+         const char *codec = p->codec->codec;
+         if (codec && strcmp(codec, "null") == 0)
+             codec = fallback;
+@@ -491,7 +495,9 @@
+         struct mp_decoder_entry *sel = &list->entries[n];
+         MP_VERBOSE(p, "Opening decoder %s\n", sel->decoder);
+ 
+-        p->decoder = driver->create(p->decf, p->codec, sel->decoder);
++        const struct mp_decoder_fns *selected =
++            driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0 ? &ad_orender : driver;
++        p->decoder = selected->create(p->decf, p->codec, sel->decoder);
+         if (p->decoder) {
+             p->codec->decoder = talloc_strdup(p->codec, sel->decoder);
+             p->codec->decoder_desc = talloc_strdup(p->codec, sel->desc && sel->desc[0] ? sel->desc : NULL);

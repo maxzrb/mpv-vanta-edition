@@ -1,160 +1,81 @@
+-- 基于 VisionMPV 1.38.14 的 uosc 菜单，保留 Vanta 遮挡处理和 HQ 磨砂校正。
 local Element = require('elements/Element')
-local Frosted = require('lib/frosted')
+local limit_depth = require('lib/menu_depth')
+local Frosted = require 'lib/frosted'
+local PlaylistPreview = require 'lib/playlist_preview'
+local VISION_PANEL_THEMES = {
+	obsidian = {surface = '111723', accent = '38BDF8', text = 'F8FAFC'},
+	amber    = {surface = '1A1512', accent = 'F59E0B', text = 'FAF5EE'},
+	aurora   = {surface = '0D1925', accent = '2DD4BF', text = 'F0FDFA'},
+	violet   = {surface = '151226', accent = 'A78BFA', text = 'F5F3FF'},
+	emerald  = {surface = '0B1914', accent = '34D399', text = 'ECFDF5'},
+	crimson  = {surface = '1C0E13', accent = 'F43F5E', text = 'FFF1F2'},
+}
+local VISION_ICON_STYLES = {color = true, mono = true, none = true}
+
 
 ---@alias MenuAction {name: string; icon: string; label?: string; filter_hidden?: boolean;}
----@alias MenuSearchAction {name: string; icon: string; label?: string;}
 
 -- Menu data structure accepted by `Menu:open(menu)`.
----@alias MenuData {id?: string; type?: string; title?: string; hint?: string; min_width?: number; min_width_px?: boolean; fixed_columns?: boolean; uniform_title_size?: boolean; footnote: string; content_padding_bottom?: number; search_style?: 'on_demand' | 'palette' | 'disabled'; search_action?: MenuSearchAction; search_cursor_blink?: boolean; search_focus_indicator?: boolean; item_actions?: MenuAction[]; item_actions_place?: 'inside' | 'outside'; callback?: string[]; keep_open?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; separator?: boolean; align?: 'left'|'center'|'right'; items?: MenuDataChild[]; selected_index?: integer; on_search?: string|string[]; on_search_action?: string|string[]; on_paste?: string|string[]; on_move?: string|string[]; on_close?: string|string[]; search_debounce?: number|string; search_submenus?: boolean; search_suggestion?: string; search_submit?: boolean; back_on_escape?: boolean; bind_keys?: string[]}
+---@alias MenuData {id?: string; type?: string; title?: string; hint?: string; footnote: string; search_style?: 'on_demand' | 'palette' | 'disabled';  item_actions?: MenuAction[]; item_actions_place?: 'inside' | 'outside'; callback?: string[]; keep_open?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; separator?: boolean; align?: 'left'|'center'|'right'; items?: MenuDataChild[]; selected_index?: integer; on_search?: string|string[]; on_paste?: string|string[]; on_move?: string|string[]; on_close?: string|string[]; search_debounce?: number|string; search_submenus?: boolean; search_suggestion?: string; search_submit?: boolean; bind_keys?: string[]}
 ---@alias MenuDataChild MenuDataItem|MenuData
----@alias MenuDataItem {title?: string; hint?: string; icon?: string; value: any; actions?: MenuAction[]; actions_place?: 'inside' | 'outside'; active?: boolean; keep_open?: boolean; selectable?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; opacity?: number; separator?: boolean; align?: 'left'|'center'|'right'}
+---@alias MenuDataItem {title?: string; hint?: string; icon?: string; value: any; actions?: MenuAction[]; actions_place?: 'inside' | 'outside'; active?: boolean; keep_open?: boolean; selectable?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; separator?: boolean; align?: 'left'|'center'|'right'}
 ---@alias MenuOptions {mouse_nav?: boolean;}
 
 -- Internal data structure created from `MenuData`.
----@alias MenuStack {id?: string; type?: string; title?: string; hint?: string; footnote: string; min_width?: number; min_width_px?: boolean; fixed_columns?: boolean; uniform_title_size?: boolean; content_padding_bottom?: number; search_style?: 'on_demand' | 'palette' | 'disabled'; search_action?: MenuSearchAction; search_cursor_blink?: boolean; search_focus_indicator?: boolean; item_actions?: MenuAction[]; item_actions_place?: 'inside' | 'outside'; callback?: string[]; selected_index?: number; action_index?: number; keep_open?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; separator?: boolean; align?: 'left'|'center'|'right'; items: MenuStackChild[]; on_search?: string|string[]; on_search_action?: string|string[]; on_paste?: string|string[]; on_move?: string|string[]; on_close?: string|string[]; search_debounce?: number|string; search_submenus?: boolean; search_suggestion?: string; search_submit?: boolean; back_on_escape?: boolean; bind_keys?: string[]; parent_menu?: MenuStack; submenu_path: integer[]; active?: boolean; width: number; height: number; top: number; scroll_y: number; scroll_height: number; title_width: number; hint_width: number; max_hint_width: number; max_item_width: number; max_width: number; is_root?: boolean; fling?: Fling, search?: Search, ass_safe_title?: string}
+---@alias MenuStack {id?: string; type?: string; title?: string; hint?: string; footnote: string; search_style?: 'on_demand' | 'palette' | 'disabled';  item_actions?: MenuAction[]; item_actions_place?: 'inside' | 'outside'; callback?: string[]; selected_index?: number; action_index?: number; keep_open?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; separator?: boolean; align?: 'left'|'center'|'right'; items: MenuStackChild[]; on_search?: string|string[]; on_paste?: string|string[]; on_move?: string|string[]; on_close?: string|string[]; search_debounce?: number|string; search_submenus?: boolean; search_suggestion?: string; search_submit?: boolean; bind_keys?: string[]; parent_menu?: MenuStack; submenu_path: integer[]; active?: boolean; width: number; height: number; top: number; scroll_y: number; scroll_height: number; title_width: number; hint_width: number; max_width: number; is_root?: boolean; fling?: Fling, search?: Search, ass_safe_title?: string}
 ---@alias MenuStackChild MenuStackItem|MenuStack
----@alias MenuStackItem {title?: string; hint?: string; icon?: string; value: any; actions?: MenuAction[]; actions_place?: 'inside' | 'outside'; active?: boolean; keep_open?: boolean; selectable?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; opacity?: number; separator?: boolean; align?: 'left'|'center'|'right'; title_width: number; hint_width: number; ass_safe_hint?: string}
+---@alias MenuStackItem {title?: string; hint?: string; icon?: string; value: any; actions?: MenuAction[]; actions_place?: 'inside' | 'outside'; active?: boolean; keep_open?: boolean; selectable?: boolean; bold?: boolean; italic?: boolean; muted?: boolean; separator?: boolean; align?: 'left'|'center'|'right'; title_width: number; hint_width: number; ass_safe_hint?: string}
 ---@alias Fling {y: number, distance: number, time: number, easing: fun(x: number), duration: number, update_cursor?: boolean}
 ---@alias Search {query: string; cursor: number; timeout: unknown; min_top: number; max_width: number; source: {width: number; top: number; scroll_y: number; selected_index?: integer; items?: MenuStackChild[]}}
 
 ---@alias MenuEventActivate {type: 'activate'; index: number; value: any; action?: string; modifiers?: string; alt: boolean; ctrl: boolean; shift: boolean; is_pointer: boolean; keep_open?: boolean; menu_id: string;}
 ---@alias MenuEventMove {type: 'move'; from_index: number; to_index: number; menu_id: string;}
 ---@alias MenuEventSearch {type: 'search'; query: string; menu_id: string;}
----@alias MenuEventSearchAction {type: 'search_action'; action: string; query: string; menu_id: string; is_pointer: boolean;}
 ---@alias MenuEventKey {type: 'key'; id: string; key: string; modifiers?: string; alt: boolean; ctrl: boolean; shift: boolean; menu_id: string; selected_item?: {index: number; value: any; action?: string;}}
 ---@alias MenuEventPaste {type: 'paste'; value: string; menu_id: string; selected_item?: {index: number; value: any; action?: string;}}
 ---@alias MenuEventBack {type: 'back';}
 ---@alias MenuEventClose {type: 'close';}
----@alias MenuEvent MenuEventActivate | MenuEventMove | MenuEventSearch | MenuEventSearchAction | MenuEventKey | MenuEventPaste | MenuEventBack | MenuEventClose
+---@alias MenuEvent MenuEventActivate | MenuEventMove | MenuEventSearch | MenuEventKey | MenuEventPaste | MenuEventBack | MenuEventClose
 ---@alias MenuCallback fun(data: MenuEvent)
 
 ---@class Menu : Element
 local Menu = class(Element)
 
--- Menu motion stays local because the global animation duration can be disabled.
--- A short, shallow alpha transition softens context-menu open/close without
--- re-enabling the legacy wide submenu slide animations.
-local menu_open_opacity = 0.98
-local menu_open_duration = 80
-local menu_close_duration = 60
-local wheel_scroll_rows = 2
-local wheel_scroll_duration = 0.09
-local wheel_hover_suppression = 0.12
-local search_cursor_blink_interval = 0.55
-
-local function is_file_navigation_menu(menu)
-	local menu_type = tostring(menu.type or '')
-	return menu_type == 'open-file' or menu_type:match('^load%-') ~= nil
-end
-
-local function uses_uniform_title_size(menu)
-	return menu.uniform_title_size
-		or menu.type == 'playlist'
-		or menu.type == 'sub'
-		or menu.type == 'audio'
-		or menu.type == 'video'
-		or menu.type == 'menu_subtitle'
-		or menu.type == 'recent_menu'
-		or is_file_navigation_menu(menu)
-end
-
-local function uses_fixed_columns(menu)
-	return menu.fixed_columns
-		or (uses_uniform_title_size(menu) and (menu.max_hint_width or 0) > 0)
-end
-
-local function get_responsive_width_bounds(menu)
-	if menu.type == 'recent_menu' then return nil, nil end
-
-	local scale = math.max(state.scale, 0.01)
-	local logical_display_width = display.width / scale
-	local logical_content_width = (
-		is_file_navigation_menu(menu) and menu.max_item_width
-		or menu.max_width
-		or 0
-	) / scale
-	local minimum_width, maximum_width
-
-	if is_file_navigation_menu(menu) then
-		-- Directory titles are often much longer than the visible file rows.
-		-- Size from row content and let the centered title ellipsize instead of
-		-- turning the browser into a wide empty panel.
-		maximum_width = math.min(logical_display_width * 0.60, 760)
-		minimum_width = math.min(math.max(logical_content_width * 1.04, 560), maximum_width)
-	elseif menu.type == 'playlist' then
-		maximum_width = math.min(logical_display_width * 0.72, 1020)
-		minimum_width = math.min(math.max(logical_content_width * 1.22, 680), maximum_width)
-	elseif menu.uniform_title_size and (menu.search or menu.search_style == 'palette') then
-		maximum_width = math.min(logical_display_width * 0.60, 640)
-		minimum_width = math.min(math.max(logical_content_width * 1.06, 480), maximum_width)
-	elseif uses_uniform_title_size(menu) and (menu.max_hint_width or 0) > 0 then
-		-- 轨道菜单的 hint 含语言/编码/声道/采样率等完整信息，
-		-- 放宽宽度上限，避免 "eng, truehd, 6 声道, 96 kHz" 被省略。
-		maximum_width = math.min(logical_display_width * 0.78, 980)
-		minimum_width = math.min(math.max(logical_content_width * 1.04, 520), maximum_width)
-	end
-
-	return minimum_width and minimum_width * scale or nil,
-		maximum_width and maximum_width * scale or nil
-end
-
-local function utf8_prefix_for_width(value, max_width, opts)
-	local prefix = ''
-	for char in value:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
-		local candidate = prefix .. char
-		if text_width(candidate, opts) > max_width then break end
-		prefix = candidate
-	end
-	return prefix
-end
-
--- Calculate the size needed to fit text, then add a visible ellipsis after
--- reaching the readable minimum instead of ending abruptly.
-local function fit_text_to_width(value, max_width, base_size, min_size, opts, policy)
-	if not value or value == '' or max_width <= 0 then return base_size, nil end
-
-	-- libass can render mixed Latin/CJK labels a little wider than the width
-	-- estimated from cached glyph metrics. Fit overflowing labels against a
-	-- conservative budget so they do not reach the hard clip at runtime.
-	local fit_ratio = policy and policy.fit_ratio or 0.92
-	local fit_width = max_width * fit_ratio
-	local measure_opts = table_assign({}, opts or {}, {size = base_size})
-	local width = text_width(value, measure_opts)
-	if width <= fit_width then return base_size, nil end
-
-	local fitted_size = math.max(min_size, math.floor(base_size * fit_width / width))
-	measure_opts.size = fitted_size
-	local force_ellipsis = policy and (
-		(policy.force_ellipsis_when_scaled and fitted_size < base_size)
-		or (policy.force_ellipsis_at_floor and fitted_size <= min_size + 1)
-	)
-	if text_width(value, measure_opts) <= fit_width and not force_ellipsis then
-		return fitted_size, nil
-	end
-
-	local ellipsis = '…'
-	-- Once text has reached its readable minimum, leave a larger final guard.
-	-- Very long Latin runs can accumulate enough metric error to push the
-	-- ellipsis itself outside the clip even when the measured prefix fits.
-	local ellipsis_ratio = policy and policy.ellipsis_ratio or fit_ratio * 0.88
-	local prefix_width = math.max(
-		0,
-		max_width * ellipsis_ratio - text_width(ellipsis, measure_opts)
-	)
-	local prefix = utf8_prefix_for_width(value, prefix_width, measure_opts)
-	return fitted_size, ass_escape(prefix .. ellipsis)
-end
-
 ---@param data MenuData
 ---@param callback MenuCallback
 ---@param opts? MenuOptions
 function Menu:open(data, callback, opts)
+
 	local open_menu = Menu:is_open()
+	opts = table_assign({}, opts or {})
+	local remembered, current
 	if open_menu then
+		-- 视界: a menu re-opened in place (same type) keeps its position.
+		if opts.anchor == nil and open_menu.type == data.type then
+			opts.anchor = open_menu.anchor or false
+			opts.anchor_menu_id = open_menu.anchor_menu_id
+			opts.reopened = true
+		end
+		if open_menu.type == data.type then
+			data.on_back = data.on_back or open_menu.root.on_back
+			remembered, current = {}, open_menu.current.id
+			for _,child in ipairs(open_menu.all) do
+				remembered[child.id] = {selected_index=child.selected_index,scroll_y=child.scroll_y}
+			end
+		end
 		open_menu.is_being_replaced = true
 		open_menu:close(true)
 	end
-	return Menu:new(data, callback, opts)
+	local menu = Menu:new(data, callback, opts)
+	if remembered and data.selected_index == nil then
+		for id,values in pairs(remembered) do
+			local child=menu.by_id[id]
+			if child then child.selected_index=values.selected_index;child.scroll_y=values.scroll_y end
+		end
+		if menu.by_id[current] then menu:activate_menu(current) end
+	end
+	return menu
 end
 
 ---@param menu_type? string
@@ -200,6 +121,8 @@ function Menu:close(immediate, callback)
 		end
 
 		menu.is_closing = true
+		menu:remove_key_bindings()
+		mp.flush_keybindings()
 
 		if immediate then
 			close()
@@ -224,11 +147,11 @@ function Menu:init(data, callback, opts)
 	self.callback = callback
 	self.opts = opts or {}
 	self.offset_x = 0 -- Used for submenu transition animation.
-	self.anchor_x, self.anchor_y = nil, nil -- 右键打开时跟随光标（仅鼠标导航菜单）
 	self.mouse_nav = self.opts.mouse_nav -- Stops pre-selecting items
+	self.mouse_hovered_index = nil -- Current menu's item being hovered by mouse, ignoring it's selectable or not.
 	self.item_height = nil
 	self.min_width = nil
-	self.item_spacing = 0
+	self.item_spacing = 1
 	self.item_padding = nil
 	self.separator_size = nil
 	self.padding = nil
@@ -237,9 +160,11 @@ function Menu:init(data, callback, opts)
 	self.font_size_hint = nil
 	self.scroll_step = nil -- Item height + item spacing.
 	self.scroll_height = nil -- Items + spacings - container height.
-	self.opacity = menu_open_opacity -- Used to fade in/out.
+	self.opacity = 0 -- Used to fade in/out.
 	self.type = data.type
-	self.defer_submenu_widths = data.defer_submenu_widths
+	self.panel = data.type ~= 'menu'
+	self.single_line_tracks = data.type == 'audio' or data.type == 'sub'
+	self.track_panel = self.single_line_tracks or data.type == 'video'
 	---@type MenuStack Root MenuStack.
 	self.root = nil
 	---@type MenuStack Current MenuStack.
@@ -251,51 +176,55 @@ function Menu:init(data, callback, opts)
 	self.type_to_search = options.menu_type_to_search
 	self.is_being_replaced = false
 	self.is_closing = false
-	self.drag_last_y = nil
+	if self.type == 'playlist' then PlaylistPreview:attach(self) end
+    self.preview_timer = mp.add_timeout(0, function()
+        self.hover_pending = nil
+        request_render()
+    end)
+    self.preview_timer:kill()
+    self.drag_last_y = nil
 	self.is_dragging = false
-	self.scrollbar_hide_timer = mp.add_timeout(0.8, function() request_render() end)
-	self.scrollbar_hide_timer:kill()
-	self:register_disposer(function() self.scrollbar_hide_timer:kill() end)
-	-- 子菜单 hover 延迟展开：鼠标停到有子菜单的项上并停留满延迟时间后才真正绘制子菜单，
-	-- 避免快速扫过父菜单时误弹出子菜单挡住目标项
-	self.submenu_open_timer = mp.add_timeout(0, function() request_render() end)
-	self.submenu_open_timer:kill()
-	self:register_disposer(function() self.submenu_open_timer:kill() end)
-	self.search_cursor_visible = true
-	self.search_cursor_timer = mp.add_periodic_timer(search_cursor_blink_interval, function()
-		local menu = self.current
-		if menu and menu.search and menu.search_cursor_blink and not menu.selected_index
-			and not self.is_closing then
-			self.search_cursor_visible = not self.search_cursor_visible
-			request_render()
-		elseif not self.search_cursor_visible then
-			self.search_cursor_visible = true
-			request_render()
+	-- 视界: menus cascade like a desktop context menu. The first menu opens at the
+	-- mouse (or centered when the cursor is hidden), submenus open beside their item.
+	-- When fixed-edge docking (`left`/`right`) is enabled, ignore cursor position.
+	---@type {x: number, y: number}|false
+	self.anchor = self.opts.anchor
+	if self:is_docked() then
+		self.anchor = false
+	elseif self.anchor == nil then
+		local inside = not cursor.hidden and cursor.x >= 0 and cursor.y >= 0
+			and cursor.x <= display.width and cursor.y <= display.height
+		if inside and not self.mouse_nav then
+			-- Shortcut / remote invocation: ignore a mouse cursor parked in an edge/corner.
+			local edge_x = math.max(24, round(display.width * 0.02))
+			local edge_y = math.max(24, round(display.height * 0.02))
+			if cursor.x <= edge_x or cursor.x >= display.width - edge_x
+				or cursor.y <= edge_y or cursor.y >= display.height - edge_y then
+				inside = false
+			end
 		end
-	end)
-	self:register_disposer(function() self.search_cursor_timer:kill() end)
-	self.pointer_menu = nil
-	self.pointer_index = nil
+		self.anchor = inside and {x = cursor.x + 2, y = cursor.y + 2} or false
+	end
+
+	if self.panel then self.anchor = false end
+	self.anchor_menu_id = self.opts.anchor_menu_id -- menu placed at the anchor; nil = root
+	---@type table[] Rectangles of all menus drawn in the last render.
+	self.drawn_rects = {}
 
 	if utils.shared_script_property_set then
 		utils.shared_script_property_set('uosc-menu-type', self.type or 'undefined')
 	end
-	mp.set_property_native('user-data/uosc/menu/type', self.type or 'undefined')
 	self:update(data)
-	-- 菜单一出现就撤销时间轴预览，避免上一帧的 thumbfast 画面残留在菜单旁。
 	Elements:maybe('timeline', 'clear_thumbnail')
-
-	-- 鼠标导航（右键）菜单跟随光标位置打开，而不是固定在屏幕中央
-	if self.mouse_nav and cursor.x < math.huge and cursor.y < math.huge then
-		self.anchor_x, self.anchor_y = cursor.x, cursor.y
-		self:update_dimensions()
-	end
 
 	for _, menu in ipairs(self.all) do self:scroll_to_index(menu.selected_index, menu.id) end
 	if self.mouse_nav then self.current.selected_index = nil end
 
-	self:tween_property('opacity', self.opacity, 1, menu_open_duration)
+	self:tween_property('opacity', 0, 1)
 	self:enable_key_bindings()
+	-- 菜单显示前立即提交按键，避免首个方向键落到播放器的快进行为。
+	mp.flush_keybindings()
+	mp.set_property_native('user-data/uosc/menu/type', self.type or 'undefined')
 	Elements:maybe('curtain', 'register', self.id)
 
 	if data.search_submit then
@@ -308,17 +237,24 @@ function Menu:init(data, callback, opts)
 end
 
 function Menu:destroy()
+    self.preview_timer:kill()
+    PlaylistPreview:detach(self)
 	Element.destroy(self)
 	self.is_closing = false
 	if not self.is_being_replaced then Elements:maybe('curtain', 'unregister', self.id) end
 	if utils.shared_script_property_set then
 		utils.shared_script_property_set('uosc-menu-type', nil)
 	end
+	mp.set_property_native('user-data/uosc/menu/context', nil)
+	mp.set_property_native('user-data/uosc/menu/rects', nil)
 	mp.set_property_native('user-data/uosc/menu/type', nil)
 end
 
 ---@param data MenuData
 function Menu:update(data)
+	if data.on_back == nil and self.root then data.on_back=self.root.on_back end
+	self.source_data = data
+	if self.type == 'menu' and not data.callback then data = limit_depth(data, 3) end
 	local new_root = {is_root = true, submenu_path = {}}
 	local new_all = {}
 	local new_menus = {} -- menus that didn't exist before this `update()`
@@ -329,6 +265,9 @@ function Menu:update(data)
 	local internal_props_set = create_set(itable_append({'is_root', 'submenu_path', 'id', 'items'}, menu_state_props))
 
 	table_assign_exclude(new_root, data, internal_props_set)
+	if self.type == 'playlist' and PlaylistPreview:is_active(self) then
+		new_root.footnote = nil
+	end
 
 	local i = 0
 	while i < #menus_to_serialize do
@@ -365,6 +304,16 @@ function Menu:update(data)
 			local item = {}
 			table_assign_exclude(item, item_data, internal_props_set)
 			if item.keep_open == nil then item.keep_open = menu.keep_open end
+            -- 设置的实际选择与指针焦点分别绘制，保留子菜单箭头和轨道专用图标。
+            if not item.items and (item_data.checked ~= nil or item.icon == 'check_box'
+                or item.icon == 'check_box_outline_blank' or item.icon == 'check'
+                or (item.active ~= nil and not item.icon and not self.track_panel and
+                    (self.type == 'cb1-settings' or self.type == 'audio_passthrough'
+                    or self.type == 'menu-appearance' or self.type == 'vst3' or self.type == 'spatial' or self.type == 'beq-menu' or self.type == 'audio-devices'))) then
+                local on = item.active == true or item.icon == 'check_box' or item.icon == 'check'
+                item.active, item.bold = on, on
+                item.icon = on and 'radio_button_checked' or 'radio_button_unchecked'
+            end
 
 			-- Submenu
 			if item_data.items then
@@ -443,96 +392,89 @@ function Menu:update_items(items)
 end
 
 function Menu:update_content_dimensions()
-	local logical_display_height = display.height / math.max(state.scale, 0.01)
-	local density_scale = logical_display_height < 600 and 0.86
-		or logical_display_height < 800 and 0.86
-		or logical_display_height < 900 and 0.94
-		or 1
-	self.item_height = round(options.menu_item_height * state.scale * density_scale)
-	self.min_width = round(options.menu_min_width * state.scale)
+	local context=self.type=='menu'
+	local preview_metrics=self.type=='playlist' and PlaylistPreview:is_active(self)
+		and PlaylistPreview:metrics() or nil
+    local adaptive=math.min(1.4,math.max(1,display.height/770/state.scale))
+    local factor=context and (({compact=.9,normal=1,large=1.4})[options.menu_size] or adaptive) or 1
+    self.item_height = round(options.menu_item_height * state.scale * factor)
+    self.min_width = round(options.menu_min_width * state.scale * factor)
+	local unit = display.height / 1080
+	if self.panel then
+		local row_height = self.single_line_tracks and 52 or self.track_panel and 72 or 48
+		if self.single_line_tracks and not state.fullormaxed then
+			-- Keep enough rows visible in a small window on high DPI displays.
+			self.item_height = math.min(self.item_height, round(math.max(38, 60 * unit)))
+		end
+		self.item_height = math.max(self.item_height, round(row_height * unit))
+		self.min_width = math.max(self.min_width, round((self.track_panel and 660 or 520) * unit))
+	end
+	if preview_metrics then
+		self.item_height = preview_metrics.row_height
+		self.min_width = math.max(160, preview_metrics.width - preview_metrics.padding * 2)
+	end
 	self.separator_size = round(1 * state.scale)
 	self.scrollbar_size = round(2 * state.scale)
-	self.padding = round(options.menu_padding * state.scale)
+	self.padding = math.max(round(options.menu_padding * state.scale), round((self.panel and 14 or 6) * unit))
+	if preview_metrics then self.padding = preview_metrics.padding end
 	self.gap = round(2 * state.scale)
-	-- 紧凑菜单：字号在默认比例基础上再减 1px（随 DPI 缩放）
-	self.font_size = math.max(
-		round(8 * state.scale),
-		round(self.item_height * 0.5 * options.font_scale) - round(1 * state.scale)
-	)
-	self.font_size_hint = self.font_size - round(1 * state.scale)
-	self.font = options.menu_font ~= '' and options.menu_font or config.font
-	self.item_padding = round((self.item_height - self.font_size) * 0.6)
+	local font_size = self.track_panel and 24 * unit or self.item_height * 0.48
+	if self.single_line_tracks then font_size = math.max(18, font_size) end
+	self.font_size = preview_metrics and preview_metrics.font_size
+		or round(font_size * (context and factor>1 and options.font_scale/1.1 or options.font_scale))
+	self.font_size_hint = preview_metrics and preview_metrics.meta_size
+		or self.track_panel and round(self.font_size * (self.single_line_tracks and .8 or .73))
+		or self.font_size - 1
+	self.item_padding = preview_metrics and math.max(4, round(preview_metrics.padding * 0.55))
+		or round((self.item_height - self.font_size) * 0.6)
 	self.scroll_step = self.item_height + self.item_spacing
+	if preview_metrics then
+		self.min_width = math.max(160, preview_metrics.width - self.padding * 2)
+	end
 
-	self.ellipsis_width = text_width('…', {size = self.font_size, font = self.font})
+	self.font = options.menu_font ~= '' and options.menu_font or config.font
+    local title_opts = {font = self.font, size = self.font_size, italic = false, bold = false}
+	local hint_opts = {font = self.font, size = self.font_size_hint}
+
 	for _, menu in ipairs(self.all) do
-		-- 主菜单只先测当前层及已经展开或搜索过的分支。
-		if not self.defer_submenu_widths or menu == self.current or menu.width or menu.search then
-			self:measure_menu_widths(menu)
+		title_opts.bold, title_opts.italic = true, false
+		local max_width = text_width(menu.title, title_opts) + 2 * self.item_padding
+		if self:has_drill_back(menu) then
+			local header_width = self:drill_back_width() + self.item_padding
+				+ text_width(menu.title, title_opts) + self.item_padding
+			if header_width > max_width then max_width = header_width end
 		end
+
+		-- Estimate width of a widest item
+		local icon_style = VISION_ICON_STYLES[options.menu_icon_style] and options.menu_icon_style or 'color'
+		local show_leading_icons = icon_style ~= 'none'
+		menu.has_descriptions = false
+		menu.has_leading_icons = false
+		for _, item in ipairs(menu.items) do
+			if item.description then menu.has_descriptions = true end
+			if show_leading_icons and item.leading_icon then menu.has_leading_icons = true end
+		end
+		local leading_slot = menu.has_leading_icons and (self.font_size + round(self.item_padding * 0.7)) or 0
+		for _, item in ipairs(menu.items) do
+			local icon_width = (item.icon or self.single_line_tracks) and self.font_size or 0
+			title_opts.bold, title_opts.italic = item.bold or false, item.italic or false
+			item.title_width = text_width(item.title, title_opts)
+			item.hint_width = text_width(item.hint, hint_opts)
+			local spacings_in_item = 1 + (item.title_width > 0 and 1 or 0)
+				+ (item.hint_width > 0 and 1 or 0) + (icon_width > 0 and 1 or 0)
+			local label_width = self.track_panel and not self.single_line_tracks
+				and math.max(item.title_width, item.hint_width) or item.title_width + item.hint_width
+			local pair_cushion = (not self.track_panel or self.single_line_tracks)
+				and item.title_width > 0 and item.hint_width > 0 and round(self.font_size * 0.5) or 0
+			local estimated_width = leading_slot + label_width + icon_width + pair_cushion
+				+ (self.item_padding * spacings_in_item)
+			if estimated_width > max_width then max_width = estimated_width end
+		end
+
+		menu.max_width = max_width
 	end
+
 	self:update_dimensions()
-end
-
-function Menu:measure_menu_widths(menu)
-	local title_opts = {size = self.font_size, font = self.font, bold = true}
-	-- 固定列菜单按标题字号测提示，保留混合中西文的完整宽度。
-	local hint_opts = {size = self.font_size, font = self.font}
-	local max_width = text_width(menu.title, title_opts) + 2 * self.item_padding
-	local max_title_width = 0
-	local max_hint_width = 0
-	local max_icon_width = 0
-	local max_item_width = 0
-
-	-- Estimate width of a widest item
-	for _, item in ipairs(menu.items) do
-		local icon_width = item.icon and self.font_size or 0
-		-- Keep a small guard around measured glyphs. libass fallback fonts
-		-- can be wider than the cached metrics, especially for CJK/Latin mixes.
-		item.title_width = math.ceil(text_width(item.title, title_opts) * 1.06)
-		item.hint_width = math.ceil(text_width(item.hint, hint_opts) * 1.08)
-		max_title_width = math.max(max_title_width, item.title_width)
-		max_hint_width = math.max(max_hint_width, item.hint_width)
-		max_icon_width = math.max(max_icon_width, icon_width)
-		local spacings_in_item = 1 + (item.title_width > 0 and 1 or 0)
-			+ (item.hint_width > 0 and 1 or 0) + (icon_width > 0 and 1 or 0)
-		local estimated_width = item.title_width + item.hint_width + icon_width
-			+ (self.item_padding * spacings_in_item)
-		max_item_width = math.max(max_item_width, estimated_width)
-		if estimated_width > max_width then max_width = estimated_width end
-	end
-
-	menu.max_hint_width = max_hint_width
-	if uses_fixed_columns(menu) and max_hint_width > 0 then
-		local column_spacings = 3 + (max_icon_width > 0 and 1 or 0)
-		local fixed_column_width = max_title_width + max_hint_width + max_icon_width
-			+ self.item_padding * column_spacings
-		max_item_width = math.max(max_item_width, fixed_column_width)
-		max_width = math.max(max_width, fixed_column_width)
-	end
-	menu.max_item_width = max_item_width
-	menu.max_width = max_width
-end
-
-function Menu:fit_menu_width(menu)
-	local margin = round(self.item_height / 2)
-	local external_buttons_reserve = display.width / self.item_height > 14 and self.scroll_step * 6 - margin * 2 or 0
-	local width_available = display.width - margin * 2 - self.padding * 2 - external_buttons_reserve
-	local width = math.max(menu.search and menu.search.max_width or 0, menu.max_width)
-	local preferred_width, maximum_width = get_responsive_width_bounds(menu)
-	if maximum_width then width = math.min(width, maximum_width) end
-	if preferred_width then width = math.max(width, preferred_width) end
-	local menu_min_width = menu.min_width and (
-		menu.min_width_px and round(menu.min_width)
-		or round(menu.min_width * state.scale)
-	) or math.min(self.min_width, width_available)
-	return round(clamp(math.min(menu_min_width, width_available), width, width_available))
-end
-
-function Menu:ensure_menu_width(menu)
-	if menu.width then return end
-	self:measure_menu_widths(menu)
-	menu.width = self:fit_menu_width(menu)
 end
 
 function Menu:update_dimensions()
@@ -540,44 +482,36 @@ function Menu:update_dimensions()
 	-- above it, so we need to account for that in max_height and ay position.
 	-- This is a debt from an era where we had different cursor event handling,
 	-- and dumb titles with no search inputs. It could use a refactor.
-	local margin = round(self.item_height / 2)
-	local height_available = display.height - margin * 2 - self.padding * 2
+	local preview_metrics=self.type=='playlist' and PlaylistPreview:is_active(self)
+		and PlaylistPreview:metrics() or nil
+	local margin = preview_metrics and preview_metrics.margin or round(self.item_height / 2)
+	local external_buttons_reserve = not preview_metrics
+		and display.width / self.item_height > 14 and self.scroll_step * 6 - margin * 2 or 0
+	local width_available = display.width - margin * 2 - self.padding * 2 - external_buttons_reserve
+	local height_available = preview_metrics
+		and (display.height - preview_metrics.safe_top - preview_metrics.safe_bottom - self.padding * 2)
+		or (display.height - margin * 2 - self.padding * 2)
+	local min_width = math.min(self.min_width, width_available)
 
 	for _, menu in ipairs(self.all) do
-		menu.width = menu.max_width and self:fit_menu_width(menu)
-		local title_height = (menu.is_root and menu.title or menu.search) and
-			self.scroll_step + self.separator_size + 1 or 0
-		-- Do not reserve an invisible footer. The default command menu has no
-		-- footnote, so unconditional reserve made its top/bottom margins uneven.
-		local footnote_height = menu.footnote and self.font_size * 1.5 or 0
-		local max_height = height_available - title_height - footnote_height
-		local content_padding_bottom = round((menu.content_padding_bottom or 0) * state.scale)
-		local content_height = self.scroll_step * #menu.items + content_padding_bottom
-		local full_content_height = content_height - self.item_spacing
-		menu.height = math.min(full_content_height, max_height)
-		if full_content_height > max_height then
-			-- A viewport ending between two rows exposes a clipped half-row at
-			-- rest. Quantize overflowing menus to complete rows; scrolling
-			-- remains responsible for revealing the remaining items.
-			local visible_rows = math.floor((max_height + self.item_spacing) / self.scroll_step)
-			if visible_rows > 0 then
-				menu.height = visible_rows * self.scroll_step - self.item_spacing
-			end
+		local width = math.max(menu.search and menu.search.max_width or 0, menu.max_width)
+		menu.width = round(clamp(min_width, width, width_available))
+		if preview_metrics and menu.is_root then
+			menu.width = math.min(menu.width, math.max(1, preview_metrics.width - self.padding * 2), width_available)
 		end
-		local top_min = title_height + margin + self.padding
-		local centered_top = round((height_available - menu.height + title_height) / 2)
-		if menu.is_root and self.anchor_y and not menu.search then
-			-- 根菜单跟随右键位置，并允许落在屏幕下半区
-			local top_max = math.max(top_min, height_available - menu.height - self.padding)
-			local panel_top = self.anchor_y - round(10 * state.scale)
-			menu.top = clamp(top_min, panel_top + title_height + self.padding, top_max)
-		else
-			menu.top = clamp(
-				top_min,
-				menu.search and math.min(menu.search.min_top, menu.search.source.top) or height_available,
-				centered_top
-			)
-		end
+		local title_height = self:title_height(menu)
+		local footnote_height = (menu.footnote and self.font_size * 1.5 or 0) + self:footer_height(menu) + self:description_height(menu)
+		local max_height = math.max(self.item_height, height_available - title_height - footnote_height)
+		local content_height = self.scroll_step * #menu.items
+		if content_height - self.item_spacing > max_height then
+            max_height = math.floor((max_height + self.item_spacing) / self.scroll_step) * self.scroll_step - self.item_spacing
+        end
+        menu.height = math.min(content_height - self.item_spacing, max_height)
+		menu.top = clamp(
+			title_height + margin + self.padding,
+			menu.search and math.min(menu.search.min_top, menu.search.source.top) or height_available,
+			round((height_available - menu.height + title_height) / 2)
+		)
 		if menu.search then
 			menu.search.min_top = math.min(menu.search.min_top, menu.top)
 			menu.search.max_width = math.max(menu.search.max_width, menu.width)
@@ -586,29 +520,290 @@ function Menu:update_dimensions()
 		self:set_scroll_to(menu.scroll_y, menu.id) -- clamps scroll_y to scroll limits
 	end
 
-	-- Rendering used to walk the complete submenu tree on every frame just to
-	-- reserve cascade width. Cache it whenever dimensions change so short menu
-	-- fades and scroll flings do not multiply that work.
 	self:update_coordinates()
 end
 
 -- Updates element coordinates to match padding box of currently open (sub)menu.
 function Menu:update_coordinates()
-	local centered_ax = round((display.width - self.current.width) / 2 - self.padding)
-	local ax = centered_ax + self.offset_x
-	if self.anchor_x and self.current.is_root then
-		-- 根菜单跟随右键光标：只按根菜单自身宽度保证不超出屏幕。
-		-- 不再为整条子菜单链预留展开宽度（否则根菜单会被压到左侧、脱离光标），
-		-- 子菜单展开时的放不下/翻转/贴边由展开期级联定位逻辑处理。
-		local root_width = self.current.width + self.padding * 2
-		local min_x = self.padding
-		local max_x = math.max(min_x, display.width - self.padding - root_width)
-		ax = clamp(min_x, self.anchor_x - round(10 * state.scale), max_x)
+	self:layout()
+	local c = self.current
+	local ax, ay = c.x + self.offset_x + PlaylistPreview:offset(self), c.top - self.padding
+	local bx, by = ax + c.width + self.padding * 2, c.top + c.height + self.padding
+	if ax ~= self.ax or ay ~= self.ay or bx ~= self.bx or by ~= self.by then
+		self:set_coordinates(ax, ay, bx, by)
 	end
-	self:set_coordinates(
-		ax, self.current.top - self.padding,
-		ax + self.current.width + self.padding * 2, self.current.top + self.current.height + self.padding
-	)
+end
+
+-- 视界: fixed-edge docking & submenu expand modes ----------------------------
+
+-- Returns 'left', 'right', or nil (default cursor mode). Only applies to context menus.
+function Menu:dock_side()
+	if self.panel then return nil end
+	local pos = options.menu_position
+	if pos == 'left' or pos == 'right' then return pos end
+	return nil
+end
+
+function Menu:is_docked()
+	return self:dock_side() ~= nil
+end
+
+-- Submenu mode under fixed-edge docking: 'drill' (single column) or 'cascade' (fixed direction).
+function Menu:submenu_mode()
+	if not self:is_docked() then return 'cascade' end
+	local mode = options.menu_submenu_mode
+	return mode == 'cascade' and 'cascade' or 'drill'
+end
+
+function Menu:is_drill()
+    -- 两栏放不下时改用带返回栏的单栏菜单，避免预览完全盖住当前行。
+    if not self.panel and display.width < 2 * (self.min_width + self.padding * 2 + self:screen_margin()) + self.gap then return true end
+    return self:is_docked() and self:submenu_mode() == 'drill'
+end
+
+function Menu:has_drill_back(menu)
+	return self:is_drill() and menu ~= nil and (menu.parent_menu ~= nil or self.root.on_back ~= nil)
+end
+
+function Menu:has_title(menu)
+	if not menu then return false end
+	if menu.search then return true end
+	if (menu.is_root or self.panel) and menu.title then return true end
+	if self:has_drill_back(menu) then return true end
+	return false
+end
+
+function Menu:drill_back_label()
+	return '返回'
+end
+
+function Menu:drill_back_width()
+	local icon_sz = self.font_size * 1.15
+	local label_w = text_width(self:drill_back_label(), {size = self.font_size_hint, bold = true})
+	return round(self.item_padding + icon_sz + self.gap + label_w + self.item_padding * 0.5)
+end
+
+function Menu:dock_margin()
+	return math.max(round(12 * state.scale), self:screen_margin())
+end
+
+-- 视界: cascade layout ------------------------------------------------------
+
+function Menu:outer_width(menu) return menu.width + self.padding * 2 end
+function Menu:title_height(menu)
+	return self:has_title(menu) and (self.scroll_step + self.separator_size + 1) or 0
+end
+function Menu:screen_margin() return round(self.item_height / 4) end
+-- 视界: items can carry a `description`; the selected item's one is shown in a panel under
+-- the menu, so titles and hints stay short and the menu narrow.
+function Menu:description_height(menu)
+	return menu.has_descriptions and (round(self.item_height * 0.9) + self.gap * 3) or 0
+end
+-- 视界: a bar of quick buttons under a menu (`footer = {{icon, label, value, align, active, muted}}`).
+function Menu:footer_height(menu)
+	return (menu.is_root and type(menu.footer) == 'table' and #menu.footer > 0)
+		and (self.item_height + self.padding * 2 + self.gap * 3) or 0
+end
+
+-- Keeps a menu's content top inside the screen.
+function Menu:clamp_top(menu, top)
+	local margin, th = self:screen_margin(), self:title_height(menu)
+	local footnote = (menu.footnote and self.font_size * 1.5 or 0) + self:footer_height(menu)
+		+ self:description_height(menu)
+	return round(clamp(margin + self.padding + th, top,
+		display.height - margin - self.padding - menu.height - footnote))
+end
+
+-- Places the anchor menu: at the mouse, flipped left/up when it would leave the screen,
+-- or anchored to the fixed left/right viewport edge when docked.
+function Menu:place_anchor(menu)
+	local margin, ow, th = self:screen_margin(), self:outer_width(menu), self:title_height(menu)
+	local bg_h = th + menu.height + self.padding * 2
+	local dock = self:dock_side()
+	local a, x, bg_ay = self.anchor, nil, nil
+	if dock then
+		local window_border = Elements:v('window_border', 'size', 0)
+		local dm = self:dock_margin()
+		if dock == 'left' then
+			x = window_border + dm
+		else
+			x = display.width - window_border - dm - ow
+		end
+		bg_ay = (display.height - bg_h) / 2
+		menu.x = round(clamp(margin, x, display.width - margin - ow))
+		menu.dir = dock == 'left' and 1 or -1
+	else
+		if a then
+			x = a.x
+			if x + ow > display.width - margin and a.x - ow >= margin then x = a.x - ow end
+			bg_ay = a.y
+			if bg_ay + bg_h > display.height - margin and a.y - bg_h >= margin then bg_ay = a.y - bg_h end
+		else
+			x = (display.width - ow) / 2
+			bg_ay = (display.height - bg_h) / 2
+		end
+		menu.x = round(clamp(margin, x, display.width - margin - ow))
+		menu.dir = (a and x < a.x) and -1 or 1
+	end
+	local top = bg_ay + self.padding + th
+	-- While searching, the list shrinks; keep its top still instead of re-centering.
+	if menu.search then
+		menu.search.cascade_top = menu.search.cascade_top or menu.top_placed or top
+		top = menu.search.cascade_top
+	end
+	menu.top = self:clamp_top(menu, top)
+	menu.top_placed = menu.top
+end
+
+-- Places `child` beside the item of `parent` that opens it.
+function Menu:place_child(parent, child)
+	local margin, ow = self:screen_margin(), self:outer_width(child)
+	local right_x = parent.x + self:outer_width(parent) + self.gap
+	local left_x = parent.x - self.gap - ow
+	local dock = self:dock_side()
+	if dock then
+		-- 视界: fixed-direction cascade under edge docking:
+		-- docked-left always expands rightward, docked-right always expands leftward.
+		local dir = dock == 'left' and 1 or -1
+		local x = dir > 0 and right_x or left_x
+		child.x, child.dir = round(clamp(margin, x, display.width - margin - ow)), dir
+		local index = itable_index_of(parent.items, child) or 1
+		local item_ay = parent.top - parent.scroll_y + self.scroll_step * (index - 1)
+		item_ay = clamp(parent.top, item_ay, parent.top + parent.height - self.item_height)
+		child.top = self:clamp_top(child, item_ay)
+		return
+	end
+	-- 视界: never land on top of an open ancestor (its click zone would take the clicks).
+	local min_ax, max_bx = parent.x, parent.x + self:outer_width(parent)
+	local a = parent.parent_menu
+	while a do
+		if a.x then
+			min_ax = math.min(min_ax, a.x)
+			max_bx = math.max(max_bx, a.x + self:outer_width(a))
+		end
+		a = a.parent_menu
+	end
+	local function free(cx)
+		local m = parent.parent_menu
+		while m do
+			if m.x and cx < m.x + self:outer_width(m) and cx + ow > m.x then return false end
+			m = m.parent_menu
+		end
+		return true
+	end
+	local fits_right = right_x + ow <= display.width - margin and free(right_x)
+	local fits_left = left_x >= margin and free(left_x)
+	local x, dir
+	if (parent.dir or 1) > 0 then
+		if fits_right then x, dir = right_x, 1 elseif fits_left then x, dir = left_x, -1 end
+	else
+		if fits_left then x, dir = left_x, -1 elseif fits_right then x, dir = right_x, 1 end
+	end
+	if not x then
+		-- 视界: no room on its side. Slide the open chain (parent and ancestors) over so the
+		-- child still sits right beside its parent; placing it past the other menus would make
+		-- the mouse cross them on the way and select their items (the submenu then closes).
+		local d = parent.dir or 1
+		local shift
+		if d < 0 then
+			shift = margin - left_x                        -- move the chain right
+			if shift <= 0 or max_bx + shift > display.width - margin then shift = nil end
+		else
+			shift = -(right_x + ow - (display.width - margin)) -- move the chain left
+			if shift >= 0 or min_ax + shift < margin then shift = nil end
+		end
+		if shift then
+			local m = parent
+			while m do
+				if m.x then m.x = round(m.x + shift) end
+				m = m.parent_menu
+			end
+			x, dir = (d < 0 and left_x or right_x) + shift, d
+		end
+	end
+	if not x then
+		-- Beside the whole open chain, on whichever side has room.
+		local far_right, far_left = max_bx + self.gap, min_ax - self.gap - ow
+		if far_right + ow <= display.width - margin then x, dir = far_right, 1
+		elseif far_left >= margin then x, dir = far_left, -1
+		elseif (parent.dir or 1) > 0 then x, dir = right_x, 1
+		else x, dir = left_x, -1 end
+	end
+	child.x, child.dir = round(clamp(margin, x, display.width - margin - ow)), dir
+	local index = itable_index_of(parent.items, child) or 1
+	local item_ay = parent.top - parent.scroll_y + self.scroll_step * (index - 1)
+	item_ay = clamp(parent.top, item_ay, parent.top + parent.height - self.item_height)
+	child.top = self:clamp_top(child, item_ay)
+end
+
+-- Places `parent` so that its item leading to `child` sits beside `child` (used when
+-- a menu is opened straight into a submenu: the parents fold out to the left).
+function Menu:place_parent(parent, child)
+	local margin, ow = self:screen_margin(), self:outer_width(parent)
+	local left_x = child.x - self.gap - ow
+	local right_x = child.x + self:outer_width(child) + self.gap
+	if left_x >= margin or right_x + ow > display.width - margin then
+		parent.x, parent.dir = round(clamp(margin, left_x, display.width - margin - ow)), 1
+	else
+		parent.x, parent.dir = round(right_x), -1
+	end
+	local index = itable_index_of(parent.items, child) or 1
+	parent.top = self:clamp_top(parent, child.top - (self.scroll_step * (index - 1) - parent.scroll_y))
+end
+
+-- Positions every menu from the root to the current one.
+function Menu:layout()
+	self.preview_visible = false
+    if self.panel or self:is_drill() then
+        self:place_anchor(self.current)
+        if self.type == 'playlist' then PlaylistPreview:layout(self, self.current) end
+		return
+	end
+	local anchor_menu = (not self:is_docked() and self.anchor_menu_id and self.by_id[self.anchor_menu_id]) or self.root
+	local placed = {}
+	self:place_anchor(anchor_menu)
+	placed[anchor_menu] = true
+	local child, parent = anchor_menu, anchor_menu.parent_menu
+	while parent do
+		self:place_parent(parent, child)
+		placed[parent] = true
+		child, parent = parent, parent.parent_menu
+	end
+	local chain, m = {}, self.current
+	while m do
+		table.insert(chain, 1, m)
+		m = m.parent_menu
+	end
+	for _, menu in ipairs(chain) do
+		if not placed[menu] and menu.parent_menu then
+			self:place_child(menu.parent_menu, menu)
+			placed[menu] = true
+		end
+	end
+	-- 预览子菜单可能为了靠边展开而平移整条菜单链，必须在任何绘制和命中区域生成前完成。
+	local selected = self.current.selected_index and self.current.items[self.current.selected_index]
+	if selected and selected.items and self:outer_width(self.current) + self:outer_width(selected)
+        + self.gap + 2 * self:screen_margin() <= display.width then
+        self:place_child(self.current, selected)
+        self.preview_visible = selected.x + self:outer_width(selected) <= self.current.x
+            or self.current.x + self:outer_width(self.current) <= selected.x
+    end
+end
+
+-- Makes `id` the menu that sits at the anchor (menus opened straight into a submenu).
+function Menu:set_anchor_menu(id)
+	if self.by_id[id] then
+		self.anchor_menu_id = id
+		self:update_coordinates()
+	end
+end
+
+-- Whether the cursor is over any of the drawn menus.
+function Menu:cursor_is_over()
+	for _, rect in ipairs(self.drawn_rects) do
+		if get_point_to_rectangle_proximity(cursor, rect) <= 0 then return true end
+	end
+	return false
 end
 
 function Menu:reset_navigation()
@@ -641,9 +836,7 @@ function Menu:set_offset_x(offset)
 	self:set_coordinates(self.ax + delta, self.ay, self.bx + delta, self.by)
 end
 
-function Menu:fadeout(callback)
-	self:tween_property('opacity', self.opacity, 0, menu_close_duration, callback)
-end
+function Menu:fadeout(callback) self:tween_property('opacity', 1, 0, callback) end
 
 -- If `menu_id` is provided, will return menu with that id or `nil`. If `menu_id` is `nil`, will return current menu.
 ---@param menu_id? string
@@ -723,8 +916,6 @@ function Menu:select_index(index, menu_id)
 	local menu = self:get_menu(menu_id)
 	if not menu then return end
 	menu.selected_index = (index and index >= 1 and index <= #menu.items) and index or nil
-	-- 键盘/滚动等非鼠标导航立即展开子菜单，不套用 hover 延迟
-	menu.submenu_open_at = mp.get_time() - 1000
 	self:select_action(menu.action_index, menu_id) -- normalize selected action index
 	request_render()
 end
@@ -810,16 +1001,15 @@ end
 function Menu:activate_menu(id)
 	local menu = self:get_menu(id)
 	if menu then
-		self:ensure_menu_width(menu)
 		self.current = menu
+        self.preview_timer:kill()
+        self.hover_pending = nil
+        self:reset_navigation()
 		self:update_coordinates()
-		self:reset_navigation()
 		self:search_ensure_key_bindings()
 		local parent = menu.parent_menu
 		while parent do
-			self:ensure_menu_width(parent)
 			parent.selected_index = itable_index_of(parent.items, menu)
-			self:scroll_to_index(parent.selected_index, parent)
 			menu, parent = parent, parent.parent_menu
 		end
 		request_render()
@@ -852,9 +1042,8 @@ end
 function Menu:slide_in_menu(id, x)
 	local menu = self:get_menu(id)
 	if not menu then return end
+	-- 视界: menus stay where they are (cascade), so no slide animation.
 	self:activate_menu(id)
-	self:tween(-(display.width / 2 - menu.width / 2 - x), 0, function(offset) self:set_offset_x(offset) end)
-	self.opacity = 1 -- in case tween above canceled fade in animation
 end
 
 function Menu:back()
@@ -864,8 +1053,10 @@ function Menu:back()
 	local parent = current.parent_menu
 
 	if parent then
-		self:ensure_menu_width(parent)
-		self:slide_in_menu(parent.id, display.width / 2 - current.width / 2 - parent.width / 2 + self.offset_x)
+		self:activate_menu(parent.id)
+	elseif self.root.on_back then
+		local command = self.root.on_back
+		self:close(true, function() self:command_or_event(command, {}, {type = 'back'}) end)
 	else
 		self.callback({type = 'back'})
 	end
@@ -883,8 +1074,6 @@ function Menu:activate_selected_item(shortcut, is_pointer)
 				self:select_index(1, item.id)
 			end
 			self:activate_menu(item.id)
-			self:tween(self.offset_x + menu.width / 2, 0, function(offset) self:set_offset_x(offset) end)
-			self.opacity = 1 -- in case tween above canceled fade in animation
 		else
 			local actions = item.actions or menu.item_actions
 			local action = actions and actions[menu.action_index]
@@ -930,16 +1119,33 @@ function Menu:move_selected_item_by(delta)
 end
 
 function Menu:on_display()
-	-- 窗口高度变化时重算行高和字号，避免沿用大窗密度挤掉更多菜单项。
-	self:update_content_dimensions()
+	if self.single_line_tracks then self:update_content_dimensions() else self:update_dimensions() end
 end
 function Menu:on_prop_fullormaxed() self:update_content_dimensions() end
 function Menu:on_options() self:update_content_dimensions() end
 
+-- Resolve clicks from their actual position. Hover/action state belongs to
+-- the last rendered frame and can still point at Delete after a quick move.
+function Menu:pointer_target()
+	local menu = self.current
+	for index, hit in pairs(menu.pointer_items or {}) do
+		if point_collides_with(cursor, hit.rect) then
+			local action_index
+			for i, rect in pairs(hit.actions) do
+				if point_collides_with(cursor, rect) then action_index = i; break end
+			end
+			return index, action_index
+		end
+	end
+end
+
 function Menu:handle_cursor_down()
-	if self.proximity_raw <= 0 then
+	-- 视界: a click anywhere outside the open menus (all levels) closes them.
+	if self.proximity_raw <= 0 or self:cursor_is_over() then
 		self.drag_last_y = cursor.y
 		self.current.fling = nil
+		self.pointer_down_menu = self.current.id
+		self.pointer_down_index = self:pointer_target()
 	else
 		self:close()
 	end
@@ -947,8 +1153,11 @@ end
 
 ---@param shortcut? Shortcut
 function Menu:handle_cursor_up(shortcut)
-	if self.proximity_raw <= -self.padding and self.drag_last_y and not self.is_dragging then
-		self:activate_pointer_item(shortcut)
+	local index, action_index = self:pointer_target()
+	if self.proximity_raw <= -self.padding and self.drag_last_y and not self.is_dragging
+	and self.pointer_down_menu == self.current.id and index and index == self.pointer_down_index then
+		self.current.selected_index, self.current.action_index = index, action_index
+		self:activate_selected_item(shortcut, true)
 	end
 	if self.is_dragging then
 		local distance = cursor:get_velocity().y / -3
@@ -968,52 +1177,14 @@ function Menu:handle_cursor_up(shortcut)
 	self.drag_last_y = nil
 end
 
----@param shortcut? Shortcut
----@param target_menu? MenuStack
----@param target_index? integer
-function Menu:activate_pointer_item(shortcut, target_menu, target_index)
-	local menu = target_menu or self.pointer_menu or self.current
-	local index = target_index or self.pointer_index or menu.selected_index
-	local item = index and menu.items[index]
-	if not item then return end
-
-	-- Pointer navigation uses cascading panels. Hovering a submenu is enough to open it;
-	-- clicking the parent must not replace and recenter the current panel.
-	if item.items then
-		-- 鼠标明确点击有子菜单的项：跳过 hover 延迟，立即展开
-		menu.submenu_open_at = mp.get_time() - 1000
-		self.submenu_open_timer:kill()
-		request_render()
-		return
-	end
-
-	local actions = item.actions or menu.item_actions
-	local action = actions and menu.action_index and actions[menu.action_index]
-	self.callback({
-		type = 'activate',
-		index = index,
-		value = item.value,
-		is_pointer = true,
-		action = action and action.name,
-		keep_open = item.keep_open or menu.keep_open,
-		modifiers = shortcut and shortcut.modifiers or nil,
-		alt = shortcut and shortcut.alt or false,
-		ctrl = shortcut and shortcut.ctrl or false,
-		shift = shortcut and shortcut.shift or false,
-		menu_id = menu.id,
-	})
-end
-
 function Menu:on_global_mouse_move()
-	self.mouse_nav = true
-	-- A real pointer move is the signal that hover selection may resume after a
-	-- wheel fling. Until then, keep the row that opened the cascade stable.
-	for _, menu in ipairs(self.all) do menu.hover_suppressed_until = 0 end
+    -- 重排和窗口重绘也会通知鼠标位置。键盘接管后等指针真的移动再切换。
+    if self.keyboard_x == cursor.x and self.keyboard_y == cursor.y and not self.drag_last_y then return end
+    self.keyboard_x, self.keyboard_y = nil, nil
+    self.mouse_nav = true
 	if self.drag_last_y then
-		self.is_dragging = self.is_dragging
-			or math.abs(cursor.y - self.drag_last_y) >= round(10 * state.scale)
+		self.is_dragging = self.is_dragging or math.abs(cursor.y - self.drag_last_y) >= 10
 		if self.is_dragging then
-			self:show_scrollbar()
 			local distance = self.drag_last_y - cursor.y
 			if distance ~= 0 then self:set_scroll_by(distance) end
 			self.drag_last_y = cursor.y
@@ -1022,40 +1193,8 @@ function Menu:on_global_mouse_move()
 	request_render()
 end
 
----@param menu_id? string
-function Menu:show_scrollbar(menu_id)
-	local menu = self:get_menu(menu_id)
-	if not menu or menu.scroll_height <= 0 then return end
-	menu.scrollbar_visible_until = mp.get_time() + 0.8
-	self.scrollbar_hide_timer:kill()
-	self.scrollbar_hide_timer:resume()
-	request_render()
-end
-
----@param menu_id? string
-function Menu:handle_wheel_up(menu_id)
-	local menu = self:get_menu(menu_id)
-	if not menu or menu.scroll_height <= 0 then return end
-	self:show_scrollbar(menu_id)
-	menu.hover_suppressed_until = mp.get_time() + wheel_hover_suppression
-	self:scroll_by(self.scroll_step * -wheel_scroll_rows, menu_id, {
-		update_cursor = true,
-		duration = wheel_scroll_duration,
-		easing = ease_out_quart,
-	})
-end
----@param menu_id? string
-function Menu:handle_wheel_down(menu_id)
-	local menu = self:get_menu(menu_id)
-	if not menu or menu.scroll_height <= 0 then return end
-	self:show_scrollbar(menu_id)
-	menu.hover_suppressed_until = mp.get_time() + wheel_hover_suppression
-	self:scroll_by(self.scroll_step * wheel_scroll_rows, menu_id, {
-		update_cursor = true,
-		duration = wheel_scroll_duration,
-		easing = ease_out_quart,
-	})
-end
+function Menu:handle_wheel_up() self:scroll_by(self.scroll_step * -3, nil, {update_cursor = true}) end
+function Menu:handle_wheel_down() self:scroll_by(self.scroll_step * 3, nil, {update_cursor = true}) end
 
 ---@param offset integer
 ---@param menu? MenuStack
@@ -1240,11 +1379,15 @@ function search_items(items, query, recursive, prefix)
 					score = 90
 				end
 			end
+			if not match and prefix and prefix:lower():find(query, 1, true) then
+				match = true
+				score = 80
+			end
 
 			if match then
 				local new_item = table_assign({}, item)
 				new_item.title = prefixed_title
-				new_item.ass_safe_title = prefix and prefix .. ' / ' .. (ass_safe_title or '') or ass_safe_title
+				new_item.ass_safe_title = ass_safe_title and (prefix and prefix .. ' / ' .. ass_safe_title or ass_safe_title)
 				new_item.score = score
 				result[#result + 1] = new_item
 			end
@@ -1291,16 +1434,7 @@ function Menu:search_cursor_move(amount, word_mode)
 
 		menu.search.cursor = clamp(0, cursor, #query)
 	end
-	self:search_cursor_blink_reset()
 	request_render()
-end
-
-function Menu:search_cursor_blink_reset()
-	self.search_cursor_visible = true
-	if self.search_cursor_timer then
-		self.search_cursor_timer:kill()
-		self.search_cursor_timer:resume()
-	end
 end
 
 ---@param query string
@@ -1331,7 +1465,6 @@ end
 function Menu:search_trigger(menu_id, immediate)
 	local menu = self:get_menu(menu_id)
 	if not menu or not menu.search then return end
-	self:search_cursor_blink_reset()
 	if menu.search_debounce ~= 'submit' then
 		if menu.search.timeout then menu.search.timeout:kill() end
 		if menu.search.timeout and not immediate then
@@ -1377,7 +1510,7 @@ function Menu:search_query_backspace(event, word_mode)
 		local is_palette = self.current.search_style == 'palette'
 		if not is_palette and self.type_to_search then
 			self:search_cancel()
-		elseif is_palette and event ~= 'repeat' and not self.current.search_keep_open_on_empty then
+		elseif is_palette and event ~= 'repeat' then
 			self:back()
 		end
 	end
@@ -1396,11 +1529,11 @@ function Menu:search_query_delete(event, word_mode)
 	if word_mode then
 		tail_cursor = find_string_segment_bound(tail, 0, 1) + 1
 	else
-		-- 先跳过完整首字符，再跨过其 UTF-8 续字节，避免 Delete 留下残字节。
-		tail_cursor = 2
-		while tail_cursor <= #tail and tail:byte(tail_cursor) >= 0x80 and tail:byte(tail_cursor) <= 0xbf do
+		-- The while loop is for skipping utf8 continuation bytes
+		while tail_cursor < #tail and tail:byte(tail_cursor) >= 0x80 and tail:byte(tail_cursor) <= 0xbf do
 			tail_cursor = tail_cursor + 1
 		end
+		tail_cursor = tail_cursor + 1
 	end
 
 	local new_query = head .. tail:sub(tail_cursor)
@@ -1414,7 +1547,7 @@ function Menu:search_query_delete(event, word_mode)
 		local is_palette = self.current.search_style == 'palette'
 		if not is_palette and self.type_to_search then
 			self:search_cancel()
-		elseif is_palette and event ~= 'repeat' and not self.current.search_keep_open_on_empty then
+		elseif is_palette and event ~= 'repeat' then
 			self:back()
 		end
 	end
@@ -1458,7 +1591,6 @@ function Menu:search_init(menu_id)
 	local menu = self:get_menu(menu_id)
 	if not menu then return end
 	if menu.search then return end
-	self:ensure_menu_width(menu)
 	if state.ime_active == false then
 		mp.set_property_bool('input-ime', true)
 	end
@@ -1483,7 +1615,6 @@ function Menu:search_init(menu_id)
 			items = not menu.on_search and menu.items or nil,
 		},
 	}
-	self:search_cursor_blink_reset()
 end
 
 ---@param menu_id? string
@@ -1499,7 +1630,7 @@ end
 function Menu:search_clear_query(menu_id)
 	local menu = self:get_menu(menu_id)
 	if not menu then return end
-	if not self.current.search_style == 'palette' and self.type_to_search then
+	if self.current.search_style ~= 'palette' and self.type_to_search then
 		self:search_cancel(menu_id)
 	else
 		self:search_query_replace('', menu_id)
@@ -1527,12 +1658,13 @@ function Menu:search_ensure_key_bindings()
 end
 
 function Menu:enable_key_bindings()
-	local standalone_keys = {'/', 'kp_divide', 'mbtn_back', 'ctrl+f', 'ctrl+v', 'ctrl+c'}
+	local standalone_keys = {'/', 'kp_divide', 'mbtn_back', 'go_back', 'ctrl+f', 'ctrl+v', 'ctrl+c'}
 	if type(self.root.bind_keys) == 'table' then itable_append(standalone_keys, self.root.bind_keys) end
 	-- `+` at the end enables `repeatable` flag
 	local modifiable_keys = {'up+', 'down+', 'left', 'right', 'enter', 'kp_enter', 'bs', 'tab', 'esc', 'pgup+',
 		'pgdwn+', 'home', 'end', 'del'}
-	local modifiers = {nil, 'alt', 'alt+ctrl', 'alt+shift', 'alt+ctrl+shift', 'ctrl', 'ctrl+shift', 'shift'}
+	-- Keep the unmodified entry in a dense array (nil makes # undefined).
+	local modifiers = {false, 'alt', 'alt+ctrl', 'alt+shift', 'alt+ctrl+shift', 'ctrl', 'ctrl+shift', 'shift'}
 
 	---@param shortcut Shortcut
 	---@param flags table<string, boolean>
@@ -1568,6 +1700,7 @@ function Menu:handle_shortcut(shortcut, info)
 	if not self:is_alive() then return end
 
 	self.mouse_nav = info.is_mouse
+    if not self.mouse_nav then self.keyboard_x, self.keyboard_y = cursor.x, cursor.y end
 	local menu, id, key, modifiers = self.current, shortcut.id, shortcut.key, shortcut.modifiers
 	local selected_index = menu.selected_index
 	local selected_item = menu and selected_index and menu.items[selected_index]
@@ -1624,14 +1757,15 @@ function Menu:handle_shortcut(shortcut, info)
 	elseif id == '/' or id == 'kp_divide' or id == 'ctrl+f' then
 		self:search_start()
 	elseif key == 'esc' then
-		if menu.back_on_escape then
-			self.callback({type = 'back'})
-		elseif menu.search and menu.search_style ~= 'palette' then
+		if menu.search and menu.search_style ~= 'palette' then
 			self:search_cancel()
+		elseif menu.parent_menu or self.root.on_back then
+			-- 视界: Esc goes up one level; the top level closes.
+			self:back()
 		else
 			self:close()
 		end
-	elseif id == 'left' and menu.parent_menu then
+	elseif id == 'left' and (menu.parent_menu or self.root.on_back) and not menu.search then
 		self:back()
 	elseif key == 'bs' then
 		if menu.search then
@@ -1641,7 +1775,7 @@ function Menu:handle_shortcut(shortcut, info)
 				self:search_query_backspace(info.event, modifiers == 'ctrl')
 			end
 		elseif not modifiers and info.event ~= 'repeat' then
-			self:back()
+			if menu.parent_menu or self.root.on_back then self:back() else self:close() end
 		end
 	elseif menu.search and (id == 'del' or id == 'ctrl+del' or id == 'shift+del') then
 		if id == 'shift+del' then
@@ -1651,8 +1785,8 @@ function Menu:handle_shortcut(shortcut, info)
 		else
 			self:search_query_delete(info.event, modifiers == 'ctrl')
 		end
-	elseif key == 'mbtn_back' then
-		self:back()
+	elseif key == 'mbtn_back' or key == 'go_back' then
+		if menu.parent_menu or self.root.on_back then self:back() else self:close() end
 	elseif id == 'ctrl+v' then
 		self:paste()
 	else
@@ -1693,10 +1827,30 @@ function Menu:command_or_event(command, params, event)
 	return nil
 end
 
-function Menu:render()
-	self.pointer_menu = nil
-	self.pointer_index = nil
+local function fit_track_title(item, width, font_size)
+	local opts = {size = font_size, bold = item.bold, italic = item.italic}
+	if item.title_width <= width then return item.title end
+	if item.fitted_width == width and item.fitted_font == font_size then return item.fitted_title end
+	local ends = {}
+	for index, char in utf8_iter(item.title) do ends[#ends + 1] = index + #char - 1 end
+	local low, high, fitted = 1, #ends, '…'
+	while low <= high do
+		local mid = math.floor((low + high) / 2)
+		local candidate = item.title:sub(1, ends[mid]):gsub('%s+$', '') .. '…'
+		if text_width(candidate, opts) <= width then
+			fitted, low = candidate, mid + 1
+		else
+			high = mid - 1
+		end
+	end
+	item.fitted_width, item.fitted_font, item.fitted_title = width, font_size, fitted
+	return fitted
+end
 
+function Menu:render()
+	local active_theme = VISION_PANEL_THEMES[options.menu_theme] or VISION_PANEL_THEMES.obsidian
+	local fg, bg = serialize_rgba(active_theme.accent).color, serialize_rgba(active_theme.surface).color
+	local fgt, bgt = serialize_rgba(active_theme.text).color, serialize_rgba(active_theme.text).color
 	for _, menu in ipairs(self.all) do
 		if menu.fling then
 			local time_delta = state.render_last_time - menu.fling.time
@@ -1706,51 +1860,30 @@ function Menu:render()
 		end
 	end
 
-	local function bind_zone(event, hitbox, callback)
-		if not self.is_closing then cursor:zone(event, hitbox, callback) end
-	end
-	bind_zone('primary_down', display, self:create_action(function() self:handle_cursor_down() end))
-	bind_zone('primary_up', display, self:create_action(function(shortcut) self:handle_cursor_up(shortcut) end))
+	self:update_coordinates()
+	PlaylistPreview:begin_frame(self)
+	self.drawn_rects = {}
+	self.header_buttons = {}
+	---@type string|nil Menu to make current because the mouse moved into it.
+	local hover_menu_id = nil
+
+	cursor:zone('primary_down', display, self:create_action(function() self:handle_cursor_down() end))
+	cursor:zone('primary_up', display, self:create_action(function(shortcut) self:handle_cursor_up(shortcut) end))
+	cursor:zone('wheel_down', self, function() self:handle_wheel_down() end)
+	cursor:zone('wheel_up', self, function() self:handle_wheel_up() end)
 
 	local ass = assdraw.ass_new()
-	local now = mp.get_time()
 	local icon_size = self.font_size
-	local menu_bg = config.color.menu_background or bg
-	local menu_fg = config.color.menu_foreground or fg
-	local menu_text = config.color.menu_text or bgt
-	local menu_selection = config.color.menu_selection or fg
-	local menu_active = config.color.menu_active or config.color.match
-	local menu_title = config.color.menu_title or fg
-	local menu_title_text = config.color.menu_title_text or bg
-
-	-- 测量模式用的 no-op ASS 对象：任何方法调用都无副作用，
-	-- 用于阶段1 只计算子菜单链几何位置（不写入渲染缓冲、不绑定事件）
-	local noop_ass = setmetatable({}, {
-		__index = function() return function() end end,
-	})
 
 	---@param menu MenuStack
 	---@param x number
 	---@param pos number Horizontal position index. 0 = current menu, <0 parent menus, >1 submenu.
-	---@param direction? number 级联展开方向：1 向右 / -1 向左。整条级联链保持一致，
-	---  避免子菜单左翻后深层子菜单又右开撞回右侧祖先造成重叠。
-	---@param force_opaque? boolean 极端窗口下子菜单无任何可用空间时允许重叠并强制不透明
-	---@param measure_only? boolean 只计算几何返回整条后代链合并 rect，不绘制、不绑定事件。
-	---  用于阶段1 悬停判断（真实整链 rect），阶段2 再真正绘制保证 z-order。
-	---@param chain_ax? number 本层及以上所有已绘制面板的水平范围左端（用于重叠检测）
-	---@param chain_bx? number 本层及以上所有已绘制面板的水平范围右端
-	local function draw_menu(menu, x, pos, direction, force_opaque, measure_only, chain_ax, chain_bx)
+	local function draw_menu(menu, x, pos)
 		local is_current, is_parent, is_submenu = pos == 0, pos < 0, pos > 0
-		-- 测量模式：屏蔽 ASS 绘制与事件绑定（bind_zone 内部通过 cursor:zone 注册，
-		-- 全部走局部遮蔽；ass 用 no-op 对象拦截所有绘制调用）
-		local ass = measure_only and noop_ass or ass
-		local bind_zone = measure_only and function() end or bind_zone
-		local menu_opacity = (
-			force_opaque and 1
-			or pos == 0 and 1
-			or config.opacity.submenu ^ math.abs(pos)
-		) * self.opacity
-		local cascade_direction = direction or 1
+		local preview_enabled = self.type == 'playlist' and PlaylistPreview:is_active(self)
+		menu.pointer_items = {}
+		-- 视界: every open level is drawn fully, so both sides read and click the same.
+		local menu_opacity = self.opacity
 		-- Scrollable content area coordinates
 		local content_rect = {
 			ax = x + self.padding,
@@ -1758,118 +1891,37 @@ function Menu:render()
 			bx = x + self.padding + menu.width,
 			by = menu.top + menu.height,
 		}
-		local content_padding_bottom = round((menu.content_padding_bottom or 0) * state.scale)
 		-- local ax, ay, bx, by = x + self.padding, menu.top, x + menu.width + self.padding, menu.top + menu.height
-		local draw_title = menu.is_root and menu.title or menu.search
+		local draw_title = self:has_title(menu)
 		local scroll_clip = '\\clip(0,' .. content_rect.ay .. ',' .. display.width .. ',' .. content_rect.by .. ')'
 		local start_index = math.floor(menu.scroll_y / self.scroll_step) + 1
 		local end_index = math.ceil((menu.scroll_y + menu.height) / self.scroll_step)
 		local bg_rect = {
 			ax = x,
-			ay = content_rect.ay - (draw_title and self.scroll_step or 0) - self.padding,
+			ay = content_rect.ay - self:title_height(menu) - self.padding,
 			bx = content_rect.bx + self.padding,
 			by = content_rect.by + self.padding,
 		}
-		-- Every visible cascade level owns its selection independently. This
-		-- allows pointer retreat to collapse one level at a time (3 -> 2 -> 1)
-		-- instead of a descendant loss clearing the whole chain at once.
-		local hover_frozen = self.mouse_nav and (
-			(menu.fling and menu.fling.update_cursor)
-			or now < (menu.hover_suppressed_until or 0)
-			or (self.is_dragging and menu == self.current)
-		)
-		local blur_selected_index = self.mouse_nav and (is_current or is_submenu) and not hover_frozen
 		local blur_action_index = self.mouse_nav and menu.action_index ~= nil
-		local item_title_font_size = self.font_size
-		local uniform_title_size = uses_uniform_title_size(menu)
-		local fixed_columns = uses_fixed_columns(menu)
 
-		-- A narrow menu with only short command labels looks oversized when it
-		-- inherits the full result-list font. Reduce only these compact panels;
-		-- playlists, tracks and search results keep their readable shared size.
-		local logical_menu_width = menu.width / math.max(state.scale, 0.01)
-		local narrow_file_fit_policy = is_file_navigation_menu(menu)
-			and logical_menu_width < 700
-			and {
-				fit_ratio = 0.86,
-				ellipsis_ratio = 0.85,
-				force_ellipsis_when_scaled = true,
-			}
-			or nil
-		-- Recent-history rows have a fixed right metadata column.  Use the
-		-- measured space up to that column instead of applying the generic
-		-- conservative ellipsis reserve a second time.
-		local title_fit_policy = menu.type == 'recent_menu'
-			and {fit_ratio = 0.98, ellipsis_ratio = 0.92, force_ellipsis_at_floor = true}
-			or narrow_file_fit_policy
-		if not uniform_title_size and logical_menu_width < 420 then
-			item_title_font_size = round(self.font_size * 0.90)
-		end
-
-		if uniform_title_size then
-			-- Search/result menus should stay comfortably readable. Once a
-			-- shared size reaches this floor, exceptionally long titles are
-			-- ellipsized instead of shrinking every row to a tiny font.
-			-- Playlists use a slightly lower floor than search results, but
-			-- still prioritize readability over showing every character of
-			-- an exceptionally long file name.
-			local logical_width = display.width / math.max(state.scale, 0.01)
-			-- Recent history often contains one exceptionally long ISO or release
-			-- name. Keep the whole list at the normal readable size and ellipsize
-			-- that title instead of shrinking every row to match it.
-			local recent_font_ratio = 1
-			local search_result_ratio = menu.search and menu.uniform_title_size and 0.92
-				or menu.uniform_title_size and 0.84
-			local min_font_ratio = menu.type == 'recent_menu' and recent_font_ratio
-				or search_result_ratio or 0.82
-			local min_font_size = math.max(round(8 * state.scale), round(self.font_size * min_font_ratio))
-			local base_content_width = math.max(0, menu.width - self.item_padding * 2)
-
-			-- Selected menu groups can share one size derived from their most
-			-- constrained title. This avoids a visibly uneven mix of large and
-			-- small labels while keeping the size stable as the list scrolls.
-			for _, item in ipairs(menu.items) do
-				if item.title then
-					local available_width = base_content_width
-						- (item.icon and icon_size + self.item_padding or 0)
-					if item.hint_width > 0 then
-						local width_before_hint = available_width - self.item_padding
-						local hint_width = fixed_columns and menu.max_hint_width or item.hint_width
-						local hint_reserve = math.min(
-							width_before_hint * 0.58,
-							hint_width + self.item_padding * 1.5
-						)
-						available_width = width_before_hint - hint_reserve
-					end
-
-					local fitted_size = fit_text_to_width(
-						item.title,
-						math.max(0, available_width - round(2 * state.scale)),
-						self.font_size,
-						min_font_size,
-						{
-							font = self.font,
-							italic = item.italic,
-							bold = item.bold == true or item.active,
-						},
-						title_fit_policy
-					)
-					item_title_font_size = math.min(item_title_font_size, fitted_size)
-				end
-			end
-		end
-
-		-- Background
-		-- 重叠兜底（force_opaque）时背景提升为完全不透明，确保下层菜单被完全遮盖；
-		-- 所有菜单绘制 1px 边缘条：普通菜单浅灰、兜底菜单白色高亮，重叠时也能看清边界。
-		local edge_border = math.max(1, round(1 * state.scale))
+		-- 碰到已绘制的祖先面板时使用实色背景，避免透出下层文字。
+        local menu_bg, force_opaque = bg, false
+        for _, drawn in ipairs(self.drawn_rects) do
+            if bg_rect.ax < drawn.bx and bg_rect.bx > drawn.ax and bg_rect.ay < drawn.by and bg_rect.by > drawn.ay then
+                force_opaque = true
+                break
+            end
+        end
+        local edge_border = math.max(1, round(1 * state.scale))
 		-- 毛玻璃（伪）：半透明背景 + 磨砂噪点 + 顶部高光。mpv ASS 无法真正模糊
 		-- 背后画面，此为视觉近似；重叠兜底时关闭保持内容清晰可读
+		local context=self.type=='menu'
 		local frosted = options.menu_frosted and not force_opaque
 		local bg_opacity = force_opaque and 1
-			or (menu_opacity * config.opacity.menu * (frosted and 0.82 or 1))
+			or (context and menu_opacity * (frosted and math.max(.94,config.opacity.menu) or 1))
+            or (menu_opacity * config.opacity.menu * (frosted and 0.82 or 1))
 		local draw_bg, draw_opacity = menu_bg, bg_opacity
-		if frosted and options.menu_frosted_match then
+		if frosted and not context and options.menu_frosted_match then
 			local lower, upper = Frosted.curtain_range(config.color.curtain, config.opacity.curtain, state.menu_standard_target)
 			draw_bg, draw_opacity = Frosted.background_style(menu_bg, bg_opacity, state.menu_target,
 				state.menu_standard_target, lower, upper)
@@ -1878,13 +1930,13 @@ function Menu:render()
 			color = draw_bg,
 			opacity = {
 				main = draw_opacity,
-				border = force_opaque and 1 or menu_opacity * 0.55,
+				border = force_opaque and 1 or menu_opacity * (context and .12 or .25),
 			},
-			radius = state.radius > 0 and math.min(state.radius + self.padding, state.radius * 3) or 0,
+			radius = state.radius > 0 and math.max(state.radius, round((self.panel and 20 or 12) * display.height / 1080)) or 0,
 			border = edge_border,
-			border_color = force_opaque and 'FFFFFF' or (config.color.menu_foreground or fg),
+			border_color = context and fg or force_opaque and 'FFFFFF' or (config.color.menu_foreground or fg),
 		})
-		if frosted then
+		if frosted and not context then
 			-- 磨砂噪点：细颗粒铺满面板内部（内缩避开边缘条与圆角），模拟玻璃磨砂面
 			local noise_inset = edge_border + round(state.radius * 0.5)
 			local noise_strength = menu_opacity * clamp(0, tonumber(options.menu_frosted_noise) or 0.05, 1)
@@ -1912,180 +1964,55 @@ function Menu:render()
 				{color = highlight_color, opacity = highlight_opacity}
 			)
 		end
-		-- Every visible cascade panel owns its wheel input. The recursive submenus
-		-- are not `self.current`, so binding only the element rectangle either
-		-- missed their wheel events or scrolled the root panel.
-		local target_menu_id = menu.id
-		bind_zone('wheel_down', bg_rect, self:create_action(function()
-			self:handle_wheel_down(target_menu_id)
-		end))
-		bind_zone('wheel_up', bg_rect, self:create_action(function()
-			self:handle_wheel_up(target_menu_id)
-		end))
+		self.drawn_rects[#self.drawn_rects + 1] = bg_rect
+        -- 滚轮只影响指针所在的菜单。
+        cursor:zone('wheel_down', bg_rect, self:create_action(function() self:scroll_by(self.scroll_step * 3, menu.id) end))
+        cursor:zone('wheel_up', bg_rect, self:create_action(function() self:scroll_by(-self.scroll_step * 3, menu.id) end))
+
+		-- 视界: the active menu takes its own clicks again here, after the parents' zones (they
+		-- are drawn first): when it overlaps a parent on a narrow screen, that parent's "go back"
+		-- zone would win otherwise. Its own buttons and search box are bound later and still win.
+		if is_current then
+			cursor:zone('primary_down', bg_rect, self:create_action(function() self:handle_cursor_down() end))
+			cursor:zone('primary_up', bg_rect, self:create_action(function(shortcut) self:handle_cursor_up(shortcut) end))
+		end
 
 		if is_parent then
-			bind_zone('primary_down', bg_rect, self:create_action(function() self:slide_in_menu(menu.id, x) end))
+			cursor:zone('primary_down', bg_rect, self:create_action(function() self:slide_in_menu(menu.id, x) end))
+			-- Mouse moved back into a parent: it becomes the active menu again.
+			if self.mouse_nav and get_point_to_rectangle_proximity(cursor, bg_rect) <= 0
+				and get_point_to_rectangle_proximity(cursor, self) > 0 then
+				hover_menu_id = menu.id
+			end
 		end
 
-		-- 超长菜单始终提供滚动提示，避免小窗底部选项看起来被删除。
-		local scrollbar_hover_rect = {
-			ax = content_rect.bx - round(14 * state.scale),
-			ay = content_rect.ay,
-			bx = bg_rect.bx,
-			by = content_rect.by,
-		}
-		local scrollbar_active = self.is_dragging or menu.fling
-			or now < (menu.scrollbar_visible_until or 0)
-			or get_point_to_rectangle_proximity(cursor, scrollbar_hover_rect) <= 0
-		local function draw_scrollbar()
-			if menu.scroll_height <= 0 then return end
-			local groove_inset = math.min(round(10 * state.scale), menu.height / 4)
-			local groove_height = menu.height - groove_inset * 2
-			local thumb_height = math.min(groove_height, math.max(
-				(menu.height / (menu.scroll_height + menu.height)) * groove_height,
-				round(40 * state.scale)
-			))
-			local thumb_y = content_rect.ay + groove_inset
-				+ ((menu.scroll_y / menu.scroll_height) * (groove_height - thumb_height))
+		-- Scrollbar
+		if menu.scroll_height > 0 then
+			local groove_height = menu.height - 2
+			local thumb_height = math.max((menu.height / (menu.scroll_height + menu.height)) * groove_height, 40)
+			local thumb_y = content_rect.ay + 1 + ((menu.scroll_y / menu.scroll_height) * (groove_height - thumb_height))
 			local sax = content_rect.bx - round(self.scrollbar_size / 2)
 			local sbx = sax + self.scrollbar_size
-			ass:rect(sax, content_rect.ay + groove_inset, sbx, content_rect.by - groove_inset, {
-				color = menu_fg, opacity = menu_opacity * 0.14,
-			})
-			ass:rect(sax, thumb_y, sbx, thumb_y + thumb_height, {
-				color = config.color.match, opacity = menu_opacity * (scrollbar_active and 0.9 or 0.65),
-			})
-			local indicator_x = content_rect.bx - round(4 * state.scale)
-			local indicator_size = round(12 * state.scale)
-			if menu.scroll_y > 0.5 then
-				ass:icon(indicator_x, content_rect.ay + groove_inset / 2, indicator_size, 'expand_less', {
-					color = menu_text, opacity = menu_opacity * 0.85,
-				})
-			end
-			if menu.scroll_y < menu.scroll_height - 0.5 then
-				ass:icon(indicator_x, content_rect.by - groove_inset / 2, indicator_size, 'expand_more', {
-					color = menu_text, opacity = menu_opacity * 0.85,
-				})
-			end
+			ass:rect(sax, thumb_y, sbx, thumb_y + thumb_height, {color = fg, opacity = menu_opacity * 0.8})
 		end
 
-		-- Draw submenu if selected（两阶段绘制）
-		-- 阶段1：仅计算子菜单几何位置，供本层 items 循环判断鼠标是否在子菜单内；
-		-- 阶段2（本层全部内容绘制完成后）才真正递归绘制子菜单，保证子菜单 z-order
-		-- 高于父菜单内容——重叠时父菜单文字/高亮不会盖在子菜单上面。
-		local submenu_rect, current_item = nil,
-			not hover_frozen and (is_current or is_submenu)
-			and menu.selected_index and menu.items[menu.selected_index]
+		-- Draw submenu if selected
+		local submenu_rect, current_item = nil, is_current and menu.selected_index and menu.items[menu.selected_index]
 		local submenu_is_hovered = false
-		local submenu_draw = nil
-		-- 子菜单及其后代的链范围（供阶段2 递归时传入，作用域提升到 if 块外）
-		local submenu_chain_ax, submenu_chain_bx
-		if current_item and current_item.items then
-			self:ensure_menu_width(current_item)
-			-- Align cascading submenu with the hovered parent item instead of centering it independently.
-			local parent_item_ay = content_rect.ay - menu.scroll_y
-				+ self.scroll_step * (menu.selected_index - 1)
-			local original_top = current_item.top
-			-- Keep cascades clear of the viewport edge. A padding-only margin is
-			-- effectively invisible with compact themes and makes the last row look
-			-- clipped even when it technically fits by a few pixels.
-			local edge_margin = math.max(self.padding * 2, round(self.item_height / 2))
-			local min_top = edge_margin
-			local max_top = math.max(
-				min_top,
-				display.height - current_item.height - self.padding - edge_margin
-			)
-			current_item.top = clamp(min_top, parent_item_ay + self.padding, max_top)
-			-- 子菜单定位：优先沿当前级联方向完整展开；放不下时尝试另一侧完整展开
-			-- （首级即"左翻/右翻"，并决定整条链方向）；两侧都不足时以完整宽度
-			-- 重叠兜底（贴屏幕边缘 + 强制不透明 + 白色高亮边缘条保证可读）。
-			-- 不做宽度压缩：压缩会导致菜单内容被省略成"..."，比重叠更难读。
-			local submenu_width = current_item.width + self.padding * 2
-			local original_width = current_item.width
-			local submenu_x, child_direction, force_opaque
-			local right_x = bg_rect.bx + self.gap
-			local right_space = display.width - edge_margin - right_x
-			local left_space = bg_rect.ax - self.gap - edge_margin
-			local function overlap_fallback()
-				-- 两侧空间都不足：完整宽度重叠兜底，位置贴近当前方向屏幕边缘，
-				-- 强制不透明 + 白色高亮边缘条，保证内容完整可读
-				if cascade_direction == 1 then
-					submenu_x = clamp(edge_margin, right_x, display.width - edge_margin - submenu_width)
-				else
-					submenu_x = math.max(edge_margin, bg_rect.ax - self.gap - submenu_width)
-				end
-				child_direction = cascade_direction
-				force_opaque = true
+		-- 视界: on a narrow screen the submenu can overlap this menu. It is drawn into its own
+		-- buffer and added after this menu's items (so it shows on top), and the mouse over it
+		-- belongs to it: entering it never selects this menu's items underneath.
+		local submenu_ass, over_submenu = nil, false
+		if self.preview_visible and current_item and current_item.items and self.hover_pending ~= current_item then
+			local own_ass = ass
+			ass = assdraw.ass_new()
+			submenu_rect = draw_menu(current_item --[[@as MenuStack]], current_item.x, 1)
+			submenu_ass, ass = ass, own_ass
+			over_submenu = get_point_to_rectangle_proximity(cursor, submenu_rect) <= 0
+			-- Mouse moved into the submenu: it becomes the active menu (no click needed).
+			if self.mouse_nav and over_submenu then
+				hover_menu_id = current_item.id
 			end
-			-- 子菜单与父菜单面板在 x 方向重叠时强制不透明（内容完整 + 白色高亮边缘条），
-			-- 避免半透明叠层导致父菜单文字透出难以辨认
-			local function mark_overlap_opaque()
-				-- 与直接父菜单或任意祖先面板在 x 方向重叠时强制不透明，
-				-- 保证重叠处子菜单内容完整可读（半透明叠层会透出下层文字）
-				local overlaps_ancestor = chain_ax and chain_bx
-					and submenu_x < chain_bx and submenu_x + submenu_width > chain_ax
-				if not force_opaque and (
-					overlaps_ancestor
-					or (submenu_x < bg_rect.bx and submenu_x + submenu_width > bg_rect.ax)
-				) then
-					force_opaque = true
-				end
-			end
-			-- 当前方向完整展开
-			if cascade_direction == 1 and right_space >= submenu_width then
-				submenu_x, child_direction = right_x, 1
-			elseif cascade_direction == -1 and left_space >= submenu_width then
-				submenu_x = bg_rect.ax - self.gap - submenu_width
-				child_direction = -1
-			-- 另一侧完整展开（首级=翻转并决定链方向；深层同样允许，保证内容完整）
-			elseif left_space >= submenu_width then
-				submenu_x = bg_rect.ax - self.gap - submenu_width
-				child_direction = -1
-			elseif right_space >= submenu_width then
-				submenu_x, child_direction = right_x, 1
-			else
-				overlap_fallback()
-			end
-			mark_overlap_opaque()
-			-- 更新链范围供下一层重叠检测
-			submenu_chain_ax = chain_ax and math.min(chain_ax, submenu_x) or math.min(bg_rect.ax, submenu_x)
-			submenu_chain_bx = chain_bx and math.max(chain_bx, submenu_x + submenu_width) or math.max(bg_rect.bx, submenu_x + submenu_width)
-			-- 阶段1：以 measure_only 递归测量整条后代链的真实合并 rect
-			-- （不绘制、不绑事件）。它是“本层展开的全部子菜单”的完整范围，
-			-- 鼠标在任意深层子菜单上时本层都能正确保持选中，不会折叠菜单。
-			local compressed_width = current_item.width
-			local submenu_top = current_item.top
-			-- 测量前先恢复原始 width/top（resolve 可能已压缩/下移子菜单面板），
-			-- 供本层 items 循环使用原始值绘制父菜单行
-			current_item.width = original_width
-			current_item.top = original_top
-			-- 测量时需要子菜单面板的压缩宽度与 clamp 后的 top
-			current_item.width = compressed_width
-			current_item.top = submenu_top
-			submenu_rect = draw_menu(
-				current_item --[[@as MenuStack]],
-				submenu_x,
-				1,
-				child_direction,
-				force_opaque,
-				true --[[ measure_only ]],
-				submenu_chain_ax,
-				submenu_chain_bx
-			)
-			current_item.width = original_width
-			current_item.top = original_top
-			submenu_is_hovered = get_point_to_rectangle_proximity(cursor, submenu_rect) <= 0
-			-- 暂存阶段2 绘制参数（含压缩宽度与 clamp 后 top，供真实绘制时还原）
-			submenu_draw = {
-				item = current_item,
-				x = submenu_x,
-				direction = child_direction,
-				force_opaque = force_opaque,
-				original_width = original_width,
-				original_top = original_top,
-				compressed_width = compressed_width,
-				submenu_top = submenu_top,
-			}
 		end
 
 		---@type MenuAction|nil
@@ -2097,55 +2024,82 @@ function Menu:render()
 
 			local item_ay = content_rect.ay - menu.scroll_y + self.scroll_step * (index - 1)
 			local item_by = item_ay + self.item_height
-			local item_text_clip_by = math.min(
-				item_by + (index == #menu.items and content_padding_bottom or 0),
-				content_rect.by
-			)
 			local item_center_y = item_ay + (self.item_height / 2)
 			local item_clip = (item_ay < content_rect.ay or item_by > content_rect.by) and scroll_clip or nil
 			local content_ax, content_bx = content_rect.ax + self.item_padding,
 				content_rect.bx - self.item_padding
 			local is_selected = menu.selected_index == index
+			local can_cascade = item.items and not self.panel and not self:is_drill()
+			local bridge_right = can_cascade and (menu.dir or 1) > 0
+			local bridge_left = can_cascade and (menu.dir or 1) < 0
 			local item_rect_hitbox = {
-				ax = content_rect.ax,
+				ax = bridge_left and (bg_rect.ax - self.gap) or content_rect.ax,
 				ay = math.max(item_ay, bg_rect.ay),
-				bx = bg_rect.bx + (item.items and self.gap or -self.padding), -- to bridge the submenu gap with cursor
+				bx = bridge_right and (bg_rect.bx + self.gap) or content_rect.bx, -- to bridge the submenu gap with cursor
 				by = math.min(item_ay + self.scroll_step, bg_rect.by),
 			}
+			local pointer_hit = {rect = item_rect_hitbox, actions = {}}
+			if item.selectable ~= false then menu.pointer_items[index] = pointer_hit end
+
+			-- Select hovered item
+			if is_current and self.mouse_nav and not over_submenu
+				and (submenu_is_hovered or get_point_to_rectangle_proximity(cursor, item_rect_hitbox) <= 0) then
+				self.mouse_hovered_index = index
+				-- Do not select items if cursor is moving towards a submenu
+				if item.selectable ~= false and (not submenu_rect or not cursor:direction_to_rectangle_distance(submenu_rect)) then
+					menu.selected_index = index
+                    if not is_selected then
+                        self.preview_timer:kill()
+                        self.hover_pending = nil
+                        if can_cascade and options.menu_submenu_delay > 0 then
+                            self.hover_pending = item
+                            self.preview_timer.timeout = options.menu_submenu_delay
+                            self.preview_timer:resume()
+                        end
+						is_selected = true
+						request_render()
+					end
+				end
+			end
 
 			local has_background = is_selected or item.active
 			local next_item = menu.items[index + 1]
 			local next_is_active = next_item and next_item.active
 			local next_has_background = menu.selected_index == index + 1 or next_is_active
-			-- Active/current rows should remain the clearest item in lists.
-			-- `menu_title_text` is reserved for the pale title bar.
-			local font_color = menu_text
+			local font_color = item.active and fg or bgt
 			local actions = is_selected and (item.actions or menu.item_actions) -- not nil = actions are visible
+			-- 侧边卡片宽度有限，行内动作按钮会盖住标题与进度；键盘动作仍保持可用。
+			if preview_enabled then actions = nil end
 			local action = actions and actions[menu.action_index] -- not nil = action is selected
 
 			if action then selected_action = action end
 
-			-- Separator
-			if not item.hide_separator and item_by < content_rect.by and ((not has_background and not next_has_background) or item.separator) then
+			-- Separator: context menu (`type == 'menu'`) only draws explicit semantic zone dividers.
+			local is_context_menu = self.type == 'menu'
+			local draw_separator = item_by < content_rect.by and (
+				(is_context_menu and item.separator)
+				or (not is_context_menu and ((not has_background and not next_has_background) or item.separator))
+			)
+			if draw_separator then
 				local ay, by = item_by, item_by + self.separator_size
 				if has_background then
 					ay, by = ay + self.separator_size, by + self.separator_size
 				elseif next_has_background then
 					ay, by = ay - self.separator_size, by - self.separator_size
 				end
+				local sep_opacity = is_context_menu and 0.14 or (item.separator and 0.13 or 0.04)
 				ass:rect(
 					content_rect.ax + self.item_padding, ay, content_rect.bx - self.item_padding, by,
-					{color = menu_fg, opacity = menu_opacity * (item.separator and 0.16 or 0.055)}
+					{color = fg, opacity = menu_opacity * sep_opacity}
 				)
 			end
 
 			-- Background
-			local highlight_opacity = item.active and (is_selected and 0.62 or 0.52)
-				or (is_selected and 0.34 or 0)
+			local highlight_opacity = (item.active and .13 or 0) + (is_selected and .16 or 0)
 			if highlight_opacity > 0 then
 				ass:rect(content_rect.ax, item_ay, content_rect.bx, item_by, {
 					radius = state.radius,
-					color = item.active and menu_active or menu_selection,
+					color = fg,
 					opacity = highlight_opacity * menu_opacity,
 					clip = item_clip,
 				})
@@ -2201,10 +2155,12 @@ function Menu:render()
 
 						-- Re-use rect as a hitbox by growing it so it bridges gaps to prevent flickering
 						rect.ay, rect.by, rect.bx = item_ay, item_ay + self.scroll_step, rect.bx + margin
+						pointer_hit.actions[action_index] = rect
 
 						-- Select action on cursor hover
 						if self.mouse_nav and get_point_to_rectangle_proximity(cursor, rect) <= 0 then
-							bind_zone('primary_down', rect, self:create_action(function(shortcut)
+							cursor:zone('primary_click', rect, self:create_action(function(shortcut)
+								menu.selected_index, menu.action_index = index, action_index
 								self:activate_selected_item(shortcut, true)
 							end))
 							blur_action_index = false
@@ -2218,6 +2174,18 @@ function Menu:render()
 				end
 
 				title_clip_bx = actions_rect.ax - self.gap * 2
+				if self.single_line_tracks then title_clip_bx = math.min(content_bx, title_clip_bx) end
+			end
+
+			-- 侧边预览：缩略图占据行首，标题与时长/进度仍在右侧同一行内。
+			local preview_rect = nil
+			if preview_enabled and type(item.value) == 'number' then
+				preview_rect = PlaylistPreview:draw_thumbnail(self, ass, index, item, content_ax,
+					item_ay, self.item_height, menu_opacity, fg, bg, item_clip)
+				if preview_rect then
+					content_ax = preview_rect.bx + math.max(self.gap * 2, round(8 * state.scale))
+					title_clip_bx = math.min(title_clip_bx, content_rect.bx - self.item_padding)
+				end
 			end
 
 			-- Selected item indicator line
@@ -2229,6 +2197,22 @@ function Menu:render()
 					content_rect.ax - 1, item_by - v_padding,
 					{radius = 1 * state.scale, color = fg, opacity = menu_opacity, clip = item_clip}
 				)
+			end
+
+			-- Leading icon (left side, synced with context_menu_icon_style: color / mono / none)
+			local icon_style = VISION_ICON_STYLES[options.menu_icon_style] and options.menu_icon_style or 'color'
+			if icon_style ~= 'none' and menu.has_leading_icons then
+				local leading_gap = round(self.item_padding * 0.7)
+				if item.leading_icon then
+					local lead_color = font_color
+					if icon_style == 'color' and item.icon_color then
+						lead_color = item.icon_color == 'accent' and fg or serialize_rgba(item.icon_color).color
+					end
+					ass:icon(round(content_ax + (icon_size / 2)), round(item_center_y), icon_size * 1.15, item.leading_icon, {
+						color = lead_color, opacity = menu_opacity * (item.muted and 0.5 or 0.95), clip = item_clip,
+					})
+				end
+				content_ax = content_ax + icon_size + leading_gap
 			end
 
 			-- Icon
@@ -2247,52 +2231,47 @@ function Menu:render()
 						})
 					end
 				end
-				content_bx = content_bx - icon_size - self.item_padding
+			end
+			if item.icon or self.single_line_tracks then
+				-- Keep track numbers aligned when focus moves or a track is selected.
+				if not self.single_line_tracks or not actions_rect or actions_rect.is_outside then
+					content_bx = content_bx - icon_size - self.item_padding
+				end
 				title_clip_bx = math.min(content_bx, title_clip_bx)
 			end
 
 			local hint_clip_bx = title_clip_bx
-			if item.hint_width > 0 then
-				-- Keep the right-side metadata fully readable. Proportional font
-				-- metrics can render a few pixels wider than text_width reports,
-				-- so reserve an extra padding buffer and clip the title earlier.
+			local two_lines = self.track_panel and not self.single_line_tracks and item.hint_width > 0
+			if not preview_rect and self.single_line_tracks and item.hint_width > 0 then
+				local width = math.max(0, hint_clip_bx - content_ax - self.item_padding)
+				local hint_width = math.min(item.hint_width + self.gap, width * 0.55)
+				title_clip_bx = math.max(content_ax, hint_clip_bx - self.item_padding - hint_width)
+			elseif not preview_rect and item.hint_width > 0 and not two_lines then
+				-- controls title & hint clipping proportional to the ratio of their widths
+				-- both title and hint get at least 50% of the width, unless they are smaller then that
 				local width = content_bx - content_ax - self.item_padding
-				local hint_width = fixed_columns and menu.max_hint_width or item.hint_width
-				local hint_reserve = math.min(width * 0.58, hint_width + self.item_padding * 1.5)
-				local title_width = width - hint_reserve
+				local title_min = math.min(item.title_width, width * 0.5)
+				local hint_min = math.min(item.hint_width, width * 0.5)
+				local title_ratio = item.title_width / (item.title_width + item.hint_width)
 				title_clip_bx = math.min(
 					title_clip_bx,
-					round(content_ax + math.max(0, title_width))
+					round(content_ax + clamp(title_min, width * title_ratio, width - hint_min))
 				)
 			end
 
 			-- Hint
-			if item.hint then
+			if item.hint and not preview_rect then
 				item.ass_safe_hint = item.ass_safe_hint or ass_escape(item.hint)
-				local hint_font_size = uniform_title_size and item_title_font_size
-					or self.font_size_hint
-				local fitted_hint_size, fitted_hint = fit_text_to_width(
-					item.hint,
-					math.max(0, hint_clip_bx - title_clip_bx - round(2 * state.scale)),
-					hint_font_size,
-					uniform_title_size and hint_font_size
-						or math.max(round(8 * state.scale), round(self.font_size_hint * 0.82)),
-					{font = self.font}
-				)
-				local clip = '\\clip(' .. title_clip_bx .. ','
+				local clip = '\\clip(' .. (two_lines and content_ax or title_clip_bx + self.item_padding) .. ','
 					.. math.max(item_ay, content_rect.ay) .. ',' .. hint_clip_bx .. ','
-					.. item_text_clip_by .. ')'
-				local is_webdav_placeholder = menu.type == "webdav_shortcut"
-					and (item.hint == "127.0.0.1:5244" or item.hint == "未设置")
-				ass:txt(content_bx, item_center_y, 6, fitted_hint or item.ass_safe_hint, {
-					size = fitted_hint_size,
-					font = self.font,
-					scale_x = fitted_hint and 94 or nil,
+					.. math.min(item_by, content_rect.by) .. ')'
+				ass:txt(two_lines and content_ax or self.single_line_tracks and hint_clip_bx or content_bx,
+					item_center_y + (two_lines and self.font_size * .64 or 0),
+					two_lines and 4 or 6, item.ass_safe_hint, {font = self.font,
+					size = self.font_size_hint,
 					color = font_color,
 					wrap = 2,
-					opacity = (item.opacity or item.active and 0.8 or is_selected and 0.72 or 0.62)
-						* menu_opacity
-						* (is_webdav_placeholder and 0.68 or 1),
+					opacity = .66 * menu_opacity,
 					clip = clip,
 				})
 			end
@@ -2300,97 +2279,130 @@ function Menu:render()
 			-- Title
 			if item.title then
 				item.ass_safe_title = item.ass_safe_title or ass_escape(item.title)
-				local rendered_title = item.ass_safe_title
-				-- Fixed-column titles should already end well before this guard.
-				-- Keep it only as a final guarantee that metadata can never overlap.
-				local clip_bx = title_clip_bx
+				local title = self.single_line_tracks
+					and ass_escape(fit_track_title(item, title_clip_bx - content_ax, self.font_size))
+					or item.ass_safe_title
+				local title_y = item_center_y
+				local title_clip_by = item_by
+				if preview_rect then
+					title_y = item_ay + self.item_height * 0.34
+					title_clip_by = item_ay + self.item_height * 0.56
+				end
 				local clip = '\\clip(' .. content_rect.ax .. ',' .. math.max(item_ay, content_rect.ay) .. ','
-					.. clip_bx .. ',' .. item_text_clip_by .. ')'
+					.. title_clip_bx .. ',' .. math.min(title_clip_by, content_rect.by) .. ')'
 				local title_x, align = content_ax, 4
 				if item.align == 'right' then
 					title_x, align = title_clip_bx, 6
 				elseif item.align == 'center' then
 					title_x, align = content_ax + (title_clip_bx - content_ax) / 2, 5
 				end
-				local title_font_size, fitted_title = fit_text_to_width(
-					item.title,
-					math.max(0, title_clip_bx - content_ax - round(2 * state.scale)),
-					item_title_font_size,
-					uniform_title_size and item_title_font_size
-						or math.max(round(8 * state.scale), round(self.font_size * 0.82)),
-					{
-						font = self.font,
-						italic = item.italic,
-						bold = item.bold == true or item.active,
-					},
-					title_fit_policy
-				)
-				if fitted_title then rendered_title = fitted_title end
-				local title_style = {
-					size = title_font_size,
-					font = self.font,
-					scale_x = fitted_title and 94
-						or title_font_size < item_title_font_size and 97 or nil,
+				ass:txt(title_x, title_y - ((two_lines and not preview_rect) and self.font_size * .48 or 0), align, title, {font = self.font,
+					size = self.font_size,
 					color = font_color,
 					italic = item.italic,
-					bold = item.bold == true or item.active,
-					border = item.active and 0 or 0.28 * state.scale,
-					border_color = font_color,
+					bold = item.bold,
 					wrap = 2,
-					opacity = menu_opacity * (item.opacity or item.muted and 0.5
-						or item.active and 1 or is_selected and 0.94 or 0.82),
+					opacity = menu_opacity * (item.muted and 0.5 or 1),
 					clip = clip,
-				}
-				ass:txt(title_x, item_center_y, align, rendered_title, title_style)
-			end
-
-			-- Select hovered item
-			if (is_current or is_submenu) and self.mouse_nav and not hover_frozen and item.selectable ~= false then
-				if submenu_is_hovered then
-					-- A deeper descendant already owns the pointer. Keep this ancestor
-					-- selected, but do not overwrite the deepest clickable target.
-					blur_selected_index = false
-				elseif submenu_rect and cursor:direction_to_rectangle_distance(submenu_rect)
-					or actions_rect and actions_rect.is_outside and cursor:direction_to_rectangle_distance(actions_rect) then
-					blur_selected_index = false
-				else
-					if get_point_to_rectangle_proximity(cursor, item_rect_hitbox) <= 0 then
-						blur_selected_index = false
-						self.pointer_menu = menu
-						self.pointer_index = index
-						menu.selected_index = index
-						if not is_selected then
-							is_selected = true
-							-- 新悬停到有子菜单的项：记录展开时间戳并启动延迟定时器，
-							-- 满 delay 后才真正绘制子菜单，避免快速扫过时误弹出
-							if item.items then
-								menu.submenu_open_at = now
-								local submenu_delay = math.max(0, tonumber(options.menu_submenu_delay) or 0.5)
-								if submenu_delay > 0 then
-									self.submenu_open_timer.timeout = submenu_delay
-									self.submenu_open_timer:kill()
-									self.submenu_open_timer:resume()
-								end
-							end
-							request_render()
-						end
-						if is_current or is_submenu then
-							local target_menu, target_index = menu, index
-							bind_zone('primary_down', item_rect_hitbox, self:create_action(function(shortcut)
-								-- Capture the exact panel and row at render time. Depending on shared
-								-- hover state here lets an ancestor steal a deep submenu click.
-								self:activate_pointer_item(shortcut, target_menu, target_index)
-							end))
-						end
-					end
+				})
+				if preview_rect then
+					PlaylistPreview:draw_meta(self, ass, index, item, content_ax, title_clip_bx,
+						item_ay, item_by, self.item_height, menu_opacity, fg, bgt, item_clip)
 				end
 			end
+		end
+
+		-- 视界: quick buttons bar under the menu
+		local footer_h = self:footer_height(menu)
+		if footer_h > 0 then
+			local f_rect = {
+				ax = bg_rect.ax, ay = bg_rect.by + self.gap * 3,
+				bx = bg_rect.bx, by = bg_rect.by + footer_h,
+			}
+			ass:rect(f_rect.ax, f_rect.ay, f_rect.bx, f_rect.by, {
+				color = bg,
+				border = round(1 * state.scale),
+				border_color = fg,
+				opacity = {primary = menu_opacity * math.max(.94, config.opacity.menu), border = menu_opacity * 0.12},
+				radius = state.radius > 0 and math.min(state.radius + self.padding, state.radius * 3) or 0,
+			})
+			self.drawn_rects[#self.drawn_rects + 1] = f_rect
+			-- clicks between the buttons don't close the menu
+			cursor:zone('primary_down', f_rect, function() end)
+
+			local opts = {size = self.font_size_hint}
+			local icon_w, pad = round(self.font_size * 1.25), round(self.item_padding * 0.8)
+			local function button_width(b, with_label)
+				local w = pad * 2 + (b.icon and icon_w or 0)
+				if with_label and b.label then
+					w = w + text_width(b.label, opts) + (b.icon and round(pad / 2) or 0)
+				end
+				return w
+			end
+			local available = f_rect.bx - f_rect.ax - self.padding * 2
+			local total = 0
+			for _, b in ipairs(menu.footer) do total = total + button_width(b, true) + self.gap end
+			local with_labels = total <= available
+			local left_x, right_x = f_rect.ax + self.padding, f_rect.bx - self.padding
+			local ay, by = f_rect.ay + self.padding, f_rect.by - self.padding
+			local cy = round((ay + by) / 2)
+			local rights = {}
+			for _, b in ipairs(menu.footer) do
+				if b.align == 'right' then table.insert(rights, 1, b) end
+			end
+			local function draw_button(b, ax)
+				local w = button_width(b, with_labels)
+				local rect = {ax = ax, ay = ay, bx = ax + w, by = by}
+				local hovered = not b.muted and get_point_to_rectangle_proximity(cursor, rect) <= 0
+				if hovered or b.active then
+					ass:rect(rect.ax, rect.ay, rect.bx, rect.by, {
+						color = fg, radius = state.radius,
+						opacity = menu_opacity * ((hovered and 0.2 or 0) + (b.active and 0.12 or 0)),
+					})
+				end
+				local text_opacity = menu_opacity * (b.muted and 0.35 or 1)
+				local x = rect.ax + pad
+				if b.icon then
+					ass:icon(x + icon_w / 2, cy, icon_w, b.icon, {color = bgt, opacity = text_opacity})
+					x = x + icon_w + round(pad / 2)
+				end
+				if with_labels and b.label then
+					ass:txt(x, cy, 4, ass_escape(b.label), {size = opts.size, color = bgt, opacity = text_opacity})
+				end
+				if not b.muted then
+					cursor:zone('primary_click', rect, self:create_action(function()
+						self.callback({type = 'footer', value = b.value, menu_id = menu.id})
+					end))
+				end
+				-- Hovered label when only icons fit
+				if hovered and not with_labels and b.label then
+					ass:tooltip(rect, b.label, {size = opts.size, offset = self.gap * 2})
+				end
+				return w
+			end
+			for _, b in ipairs(menu.footer) do
+				if b.align ~= 'right' then left_x = left_x + draw_button(b, left_x) + self.gap end
+			end
+			for _, b in ipairs(rights) do
+				right_x = right_x - button_width(b, with_labels)
+				draw_button(b, right_x)
+				right_x = right_x - self.gap
+			end
+		end
+
+		-- 视界: description of the selected item, deferred until after submenu_ass so an open
+		-- submenu never covers the banner.
+		local desc_h = (is_current and menu.has_descriptions) and self:description_height(menu) or 0
+		local desc_text
+		if desc_h > 0 then
+			local sel = menu.selected_index and menu.items[menu.selected_index]
+			if sel and sel.description and sel.description ~= '' then desc_text = sel.description end
 		end
 
 		-- Footnote / Selected action label
 		if is_current and (menu.footnote or selected_action) then
 			local height_half = self.font_size
-			local icon_x, icon_y = content_rect.ax + self.font_size / 2, bg_rect.by + height_half
+			local icon_x, icon_y = content_rect.ax + self.font_size / 2, bg_rect.by + height_half + footer_h + desc_h
 			local is_icon_hovered = false
 			local icon_hitbox = {
 				ax = icon_x - height_half,
@@ -2407,7 +2419,6 @@ function Menu:render()
 			if text then
 				ass:txt(icon_x + self.font_size * 0.75, icon_y - self.font_size * 0.5, 7, ass_escape(text), {
 					size = self.font_size,
-					font = self.font,
 					color = fg,
 					border = state.scale,
 					border_color = bg,
@@ -2419,101 +2430,51 @@ function Menu:render()
 
 		-- Menu title
 		if draw_title then
-			local title_height = self.item_height + self.padding - round(3 * state.scale)
 			local requires_submit = menu.search_debounce == 'submit'
 			local rect = {
 				ax = content_rect.ax,
-				ay = content_rect.ay - self.scroll_step - round(5 * state.scale),
+				ay = content_rect.ay - self.scroll_step - self.separator_size - 1,
 				bx = content_rect.bx,
-				by = content_rect.ay - round(5 * state.scale),
+				by = content_rect.ay - self.separator_size - 1,
 			}
 			-- Centers
 			rect.cx, rect.cy = round(rect.ax + (rect.bx - rect.ax) / 2), round(rect.ay + (rect.by - rect.ay) / 2)
-			local search_action_rect
-			local search_content_bx = rect.bx
-			local search_inner_padding = menu.search and round(10 * state.scale) or 0
-			if menu.search and menu.search_action then
-				local action_margin = round(5 * state.scale)
-				local action_max_size = title_height - action_margin * 2
-				local action_size = math.min(
-					action_max_size,
-					math.max(round(24 * state.scale), round(28 * state.scale))
-				)
-				local action_center_y = rect.ay + (rect.by - rect.ay) / 2 + round(1.5 * state.scale)
-				search_action_rect = {
-					ax = rect.bx - action_margin - action_size,
-					ay = action_center_y - action_size / 2,
-					bx = rect.bx - action_margin,
-					by = action_center_y + action_size / 2,
-				}
-				search_content_bx = search_action_rect.ax - self.gap
-			end
 
 			if menu.title and not menu.ass_safe_title then
 				menu.ass_safe_title = ass_escape(menu.title)
 			end
 
-			-- Background
-			if menu.search then
-				local inset = round(3 * state.scale)
-				ass:rect(content_rect.ax + inset, rect.ay + inset, content_rect.bx - inset,
-					rect.ay + title_height - round(1 * state.scale), {
-					color = fg .. '\\1a&HFF', opacity = menu_opacity * 0.1,
-					radius = state.radius > 0 and state.radius + self.padding or 0,
-					border = 1, border_color = fg, border_opacity = menu_opacity * 0.8
-				})
-				ass:texture(content_rect.ax + inset, rect.ay + inset, content_rect.bx - inset,
-					rect.ay + title_height - round(1 * state.scale), 'n', {
-					size = 80, color = bg, opacity = menu_opacity * 0.1,
-					anchor_x = content_rect.ax + round(2 * state.scale),
-					anchor_y = rect.ay + round(2 * state.scale),
-				})
-			else
-				local inset = round(2 * state.scale)
-				ass:rect(content_rect.ax + inset, rect.ay + inset, content_rect.bx - inset,
-					rect.ay + title_height, {
-					color = menu_title, opacity = menu_opacity * 0.58,
-					radius = state.radius > 0 and state.radius + self.padding or 0,
-				})
-			end
+			-- Separator
+			ass:rect(
+				rect.ax, rect.by, rect.bx, rect.by + self.separator_size, {color = fg, opacity = menu_opacity * 0.2}
+			)
 
 			-- Blur selection (also activates search input) when user clicks title
 			if is_current then
-				local input_rect = {
-					ax = rect.ax, ay = rect.ay,
-					bx = search_content_bx, by = rect.by,
-				}
-				bind_zone('primary_down', input_rect, function()
-					self:search_cursor_blink_reset()
+				cursor:zone('primary_down', rect, function()
 					self:select_index(nil)
 				end)
 			end
 
 			-- Title
 			if menu.search then
-				local search_font_size = uniform_title_size and item_title_font_size
-					or self.font_size
-				local search_text_bx = search_content_bx - search_inner_padding
 				-- Icon
-				local icon_size, icon_opacity = search_font_size * 1.3,
-					menu_opacity * (requires_submit and 0.5 or 1)
-				local icon_offset = round((menu.search_icon_margin or 0) * state.scale)
-					+ search_inner_padding
+				local icon_size, icon_opacity = self.font_size * 1.3, menu_opacity * (requires_submit and 0.5 or 1)
 				local icon_rect = {
-					ax = rect.ax + icon_offset,
+					ax = rect.ax,
 					ay = rect.ay,
-					bx = content_rect.ax + icon_offset + icon_size + self.item_padding * 1.5,
+					bx = content_rect.ax + icon_size + self.item_padding * 1.5,
 					by = rect.by,
 				}
 
 				if is_current and requires_submit then
-					bind_zone('primary_down', icon_rect, function() self:search_submit() end)
+					cursor:zone('primary_down', icon_rect, function() self:search_submit() end)
 					if get_point_to_rectangle_proximity(cursor, icon_rect) <= 0 then
 						icon_opacity = menu_opacity
 					end
 				end
 
-				ass:icon(rect.ax + icon_offset + icon_size / 2, rect.cy, icon_size, 'search', {
+				ass:icon(rect.ax + icon_size / 2, rect.cy, icon_size, 'search', {
 					color = fg,
 					opacity = icon_opacity,
 					clip = '\\clip(' ..
@@ -2521,18 +2482,15 @@ function Menu:render()
 				})
 
 				-- Query/Placeholder
-				local cursor_height_half = round(search_font_size * 0.5)
-				local cursor_thickness = math.max(1, round(search_font_size / 14))
-				local cursor_ax = search_text_bx + 1
-				local placeholder_left = menu.search_placeholder_left_align
+				local cursor_height_half, cursor_thickness = round(self.font_size * 0.6), round(self.font_size / 12)
+				local cursor_ax = rect.bx + 1
 				if menu.search.query ~= '' then
 					local opts = {
-						size = search_font_size,
-						font = self.font,
+						size = self.font_size,
 						color = bgt,
 						wrap = 2,
 						opacity = menu_opacity,
-						clip = '\\clip(' .. icon_rect.bx .. ',' .. rect.ay .. ',' .. search_text_bx .. ',' .. rect.by .. ')',
+						clip = '\\clip(' .. icon_rect.bx .. ',' .. rect.ay .. ',' .. rect.bx .. ',' .. rect.by .. ')',
 					}
 					local query, cursor = menu.search.query, menu.search.cursor
 					-- Add a ZWNBSP suffix to prevent libass from trimming trailing spaces
@@ -2546,27 +2504,22 @@ function Menu:render()
 					local placeholder = (menu.search_style == 'palette' and menu.ass_safe_title)
 						and menu.ass_safe_title
 						or (requires_submit and t('type & ctrl+enter to search') or t('type to search'))
-					local p_align = placeholder_left and 4 or 6
-					local p_anchor = placeholder_left and icon_rect.bx or search_text_bx
-					local p_clip_left = placeholder_left and icon_rect.bx or rect.ax
-					ass:txt(p_anchor, rect.cy, p_align, placeholder, {
-						size = search_font_size,
-						font = self.font,
+					ass:txt(rect.bx, rect.cy, 6, placeholder, {
+						size = self.font_size,
 						italic = true,
 						color = bgt,
 						wrap = 2,
 						opacity = menu_opacity * 0.4,
-						clip = '\\clip(' .. p_clip_left .. ',' .. rect.ay .. ',' .. search_text_bx .. ',' .. rect.by .. ')',
+						clip = '\\clip(' .. rect.ax .. ',' .. rect.ay .. ',' .. rect.bx .. ',' .. rect.by .. ')',
 					})
 				end
 
 				-- Selected input indicator for submittable searches.
 				-- (input is selected when `selected_index` is `nil`)
-				if menu.search_debounce == 'submit' and not menu.selected_index
-					and menu.search_focus_indicator ~= false then
+				if menu.search_debounce == 'submit' and not menu.selected_index then
 					local size_half = round(1 * state.scale)
 					ass:rect(
-						content_rect.ax, rect.by - size_half, search_content_bx, rect.by + size_half,
+						content_rect.ax, rect.by - size_half, content_rect.bx, rect.by + size_half,
 						{color = fg, opacity = menu_opacity}
 					)
 				end
@@ -2574,159 +2527,214 @@ function Menu:render()
 
 				-- Cursor
 				local cursor_bx = cursor_ax + cursor_thickness
-				local cursor_is_visible = not menu.search_cursor_blink or self.search_cursor_visible
 				ass:rect(cursor_ax, rect.cy - cursor_height_half, cursor_bx, rect.cy + cursor_height_half, {
-					color = menu_text,
-					opacity = menu_opacity * (input_is_blurred and 0.34
-						or cursor_is_visible and 0.82 or 0.08),
-					radius = cursor_thickness / 2,
+					color = fg,
+					opacity = menu_opacity * (input_is_blurred and 0.5 or 1),
 					clip = '\\clip(' .. cursor_ax .. ',' .. rect.ay .. ',' .. cursor_bx .. ',' .. rect.by .. ')',
 				})
-
-				if search_action_rect then
-					local is_hovered = is_current
-						and get_point_to_rectangle_proximity(cursor, search_action_rect) <= 0
-					if is_hovered then
-						ass:rect(
-							search_action_rect.ax, search_action_rect.ay,
-							search_action_rect.bx, search_action_rect.by,
-							{
-								color = menu_selection,
-								opacity = menu_opacity * 0.22,
-								radius = state.radius,
-							}
-						)
+			elseif self:has_drill_back(menu) then
+				local back_label = self:drill_back_label()
+				local back_w = self:drill_back_width()
+				local back_rect = {ax = rect.ax, ay = rect.ay, bx = math.min(rect.bx, rect.ax + back_w), by = rect.by}
+				if is_current then
+					self.header_buttons['back'] = back_rect
+					local hovered = not cursor.hidden and get_point_to_rectangle_proximity(cursor, back_rect) <= 0
+					if hovered then
+						ass:rect(back_rect.ax, back_rect.ay + self.gap, back_rect.bx, back_rect.by - self.gap, {
+							color = fg, opacity = menu_opacity * 0.2, radius = state.radius,
+						})
 					end
-					ass:icon(
-						(search_action_rect.ax + search_action_rect.bx) / 2,
-						(search_action_rect.ay + search_action_rect.by) / 2,
-						(search_action_rect.by - search_action_rect.ay) * 0.58,
-						menu.search_action.icon,
-						{color = menu_text, opacity = menu_opacity * (is_hovered and 0.96 or 0.66)}
-					)
-					if is_current then
-						bind_zone('primary_down', search_action_rect, self:create_action(function(shortcut)
-							self:command_or_event(menu.on_search_action, {menu.search_action.name, menu.id}, {
-								type = 'search_action',
-								action = menu.search_action.name,
-								query = menu.search.query,
-								menu_id = menu.id,
-								is_pointer = true,
-							})
-						end))
-					end
+					local icon_sz = self.font_size * 1.15
+					local ix = back_rect.ax + self.item_padding * 0.5 + icon_sz / 2
+					ass:icon(ix, rect.cy, icon_sz, 'chevron_left', {
+						color = hovered and fg or bgt, opacity = menu_opacity * (hovered and 1 or 0.9),
+					})
+					ass:txt(ix + icon_sz / 2 + self.gap, rect.cy, 4, ass_escape(back_label), {
+						size = self.font_size_hint, bold = true,
+						color = hovered and fg or bgt, opacity = menu_opacity * (hovered and 1 or 0.9),
+						clip = '\\clip(' .. back_rect.ax .. ',' .. back_rect.ay .. ',' .. back_rect.bx .. ',' .. back_rect.by .. ')',
+					})
+					cursor:zone('primary_down', back_rect, function() end)
+					cursor:zone('primary_click', back_rect, self:create_action(function() self:back() end))
+				end
+				local title_ax = back_rect.bx + self.item_padding * 0.5
+				local title_bx = rect.bx - self.item_padding * 0.5
+				if menu.ass_safe_title and title_bx > title_ax then
+					ass:txt(title_ax, rect.cy, 4, menu.ass_safe_title, {
+						size = self.font_size,
+						bold = true,
+						color = bgt,
+						wrap = 2,
+						opacity = menu_opacity,
+						clip = '\\clip(' .. title_ax .. ',' .. rect.ay .. ',' .. title_bx .. ',' .. rect.by .. ')',
+					})
 				end
 			else
-				local title_available_width = math.max(
-					0,
-					rect.bx - rect.ax - self.item_padding * 2
-				)
-				if is_file_navigation_menu(menu) and not narrow_file_fit_policy then
-					-- Centered directory titles need more breathing room than
-					-- list rows because libass clips overflow at both edges.
-					title_available_width = title_available_width * 0.86
-				end
-				local title_font_size, fitted_title = fit_text_to_width(
-					menu.title,
-					title_available_width,
-					self.font_size,
-					math.max(round(10 * state.scale), round(self.font_size * 0.82)),
-					{font = self.font, bold = true},
-					narrow_file_fit_policy
-				)
-				ass:txt(rect.cx, rect.cy, 5, fitted_title or menu.ass_safe_title, {
-					size = title_font_size,
-					font = self.font,
-					scale_x = (fitted_title or title_font_size < self.font_size) and 94 or nil,
+				local button_width = self.font_size * 1.9
+				local title_x = self.panel and rect.ax + self.item_padding +
+					((menu.parent_menu or self.root.on_back) and button_width or 0) or rect.cx
+				ass:txt(title_x, rect.cy, self.panel and 4 or 5, menu.ass_safe_title, {
+					size = self.font_size,
 					bold = true,
-					color = menu_title_text,
+					color = bgt,
 					wrap = 2,
 					opacity = menu_opacity,
-					clip = '\\clip(' .. rect.ax .. ',' .. rect.ay .. ',' .. rect.bx .. ',' .. rect.by .. ')',
+					clip = '\\clip(' .. (self.panel and title_x or rect.ax) .. ',' .. rect.ay .. ',' ..
+						(self.panel and rect.bx - button_width or rect.bx) .. ',' .. rect.by .. ')',
 				})
+				if self.panel and is_current then
+					local function header_button(icon, ax, fn)
+						local r = {ax = ax, ay = rect.ay, bx = ax + button_width, by = rect.by}
+						self.header_buttons[icon] = r
+						local hovered = not cursor.hidden and get_point_to_rectangle_proximity(cursor, r) <= 0
+						ass:icon((r.ax + r.bx) / 2, rect.cy, self.font_size * 1.1, icon,
+							{color = hovered and fg or bgt, opacity = menu_opacity * (hovered and 1 or .7)})
+						cursor:zone('primary_down', r, function() end)
+						cursor:zone('primary_click', r, self:create_action(fn))
+					end
+					if menu.parent_menu or self.root.on_back then
+						header_button('arrow_back', rect.ax, function() self:back() end)
+					end
+					header_button('close', rect.bx - button_width, function() self:close() end)
+				end
 			end
 		end
 
-		-- We are in mouse nav and cursor isn't hovering any item
-		if blur_selected_index then
-			menu.selected_index = nil
-		end
 		if blur_action_index then
 			menu.action_index = nil
 			request_render()
 		end
 
-		-- 最后绘制滚动提示，避免被选中行的背景遮住。
-		draw_scrollbar()
-
-		-- 阶段2：本层全部内容绘制完成后，再递归绘制子菜单。
-		-- 递归内层同样后置绘制它的子菜单，因此最深层的子菜单最后写入 ASS，
-		-- 整条级联链 z-order 正确：子菜单永远覆盖父菜单内容，重叠时不会串扰。
-		-- 延迟展开：鼠标新悬停到有子菜单的项后，需停留满 menu_submenu_delay 秒才绘制子菜单；
-		-- 延迟期间阶段1 的测量 rect 已提供 hover 保护，鼠标不会误折叠菜单链
-		local submenu_delay = math.max(0, tonumber(options.menu_submenu_delay) or 0.5)
-		if submenu_draw and (submenu_delay <= 0 or (now - (menu.submenu_open_at or 0)) >= submenu_delay) then
-			-- 真实绘制前还原 resolve 计算出的压缩宽度与 clamp 后 top
-			submenu_draw.item.width = submenu_draw.compressed_width
-			submenu_draw.item.top = submenu_draw.submenu_top
-			submenu_rect = draw_menu(
-				submenu_draw.item --[[@as MenuStack]],
-				submenu_draw.x,
-				1,
-				submenu_draw.direction,
-				submenu_draw.force_opaque,
-				measure_only,
-				submenu_chain_ax,
-				submenu_chain_bx
-			)
-			submenu_draw.item.width = submenu_draw.original_width
-			submenu_draw.item.top = submenu_draw.original_top
+		-- 视界: the submenu last: drawn over this menu, and its clicks win (later zones win).
+		if submenu_ass then
+			if submenu_ass.text ~= '' then
+				ass.text = ass.text .. (ass.text ~= '' and '\n' or '') .. submenu_ass.text:gsub('^\n', '')
+			end
+			cursor:zone('primary_down', submenu_rect, self:create_action(function(shortcut)
+				self:activate_selected_item(shortcut, true)
+			end))
 		end
 
-		-- Return the bounds of this panel and its complete visible descendant
-		-- chain. Ancestors must treat the cursor as still inside their submenu
-		-- while it is over a grandchild panel, otherwise entering level three
-		-- clears level one's selection and instantly collapses the whole chain.
-		if submenu_rect then
-			return {
-				ax = math.min(bg_rect.ax, submenu_rect.ax),
-				ay = math.min(bg_rect.ay, submenu_rect.ay),
-				bx = math.max(bg_rect.bx, submenu_rect.bx),
-				by = math.max(bg_rect.by, submenu_rect.by),
-			}
+		-- 视界: render the selected item's description panel on top, shifting cleanly below
+		-- an open submenu when their columns overlap so neither hides the other.
+		if desc_text then
+			local size = self.font_size_hint
+			local icon_size = round(self.font_size * 1.1)
+			local h = round(self.item_height * 0.9)
+			local width = text_width(desc_text, {size = size}) + icon_size + self.item_padding * 3
+			local margin = self:screen_margin()
+			local ax = bg_rect.ax
+			local bx = math.max(bg_rect.bx, ax + width)
+			if bx > display.width - margin then
+				ax = math.max(margin, display.width - margin - (bx - ax))
+				bx = math.min(display.width - margin, ax + math.max(width, bg_rect.bx - bg_rect.ax))
+			end
+			local ay = bg_rect.by + footer_h + self.gap * 3
+			if submenu_rect and bx > submenu_rect.ax and ax < submenu_rect.bx then
+				local clear_ay = math.max(ay, submenu_rect.by + self.gap * 3)
+				if clear_ay + h <= display.height - margin then ay = clear_ay end
+			end
+			-- 提示条不能盖住已经展开的祖先栏。边缘空间不足时对齐本栏。
+            for _,r in ipairs(self.drawn_rects) do
+                if r.by>ay and r.ay<ay+h and r.ax<bx and r.bx>ax then
+                    if r.bx<=bg_rect.ax then ax=math.max(ax,r.bx+self.gap)
+                    elseif r.ax>=bg_rect.bx then bx=math.min(bx,r.ax-self.gap) end
+                end
+            end
+            -- 说明过长时按 UTF-8 字符换行，预留高度内同时保留两行。
+            local room = math.max(1, bx - ax - icon_size - self.item_padding * 3)
+            local first, second = desc_text, nil
+            if text_width(first, {size=size}) > room then
+                local available = h - 4 * state.scale
+                size = math.min(size, math.floor(available / 2.25))
+                local opts = {size = size}
+                if text_width(first, opts) > room then
+                    local cut = 0
+                    for i, ch in utf8_iter(first) do
+                        local last = i + #ch - 1
+                        if text_width(first:sub(1, last), opts) > room then break end
+                        cut = last
+                    end
+                    local tail = first:sub(cut + 1):gsub('^%s+', '')
+                    first = first:sub(1, cut)
+                    second = fit_track_title({title=tail, title_width=text_width(tail,opts)},room,size)
+                end
+            end
+            local d_rect = {ax = ax, ay = ay, bx = bx, by = ay + h}
+			ass:rect(d_rect.ax, d_rect.ay, d_rect.bx, d_rect.by, {
+				color = bg,
+				border = round(1 * state.scale),
+				border_color = fg,
+				opacity = {primary = menu_opacity * math.max(.94, config.opacity.menu), border = menu_opacity * 0.12},
+				radius = state.radius > 0 and math.min(state.radius + self.padding, state.radius * 3) or 0,
+			})
+			self.drawn_rects[#self.drawn_rects + 1] = d_rect
+			cursor:zone('primary_down', d_rect, function() end)
+			local cy = round((d_rect.ay + d_rect.by) / 2)
+			local ix = d_rect.ax + self.item_padding + icon_size / 2
+			ass:icon(ix, cy, icon_size, 'info', {color = bgt, opacity = menu_opacity * 0.6})
+			ass:txt(ix + icon_size / 2 + self.item_padding / 2, cy, 4, ass_escape(first) .. (second and '\\N' .. ass_escape(second) or ''), {
+				size = size, color = bgt, opacity = menu_opacity * 0.85,
+				clip = '\\clip(' .. d_rect.ax .. ',' .. d_rect.ay .. ',' .. (d_rect.bx - self.item_padding) .. ','
+					.. d_rect.by .. ')',
+			})
 		end
+
 		return bg_rect
 	end
 
-	local cascade_x
-	if self.anchor_x and self.current.is_root then
-		-- 根菜单跟随右键光标，只按根菜单自身宽度保证不超出屏幕；
-		-- 子菜单展开空间由展开期级联定位处理（见 draw_menu 内 resolve 逻辑）
-		local root_width = self.current.width + self.padding * 2
-		local min_x = self.padding
-		local max_x = math.max(min_x, display.width - self.padding - root_width)
-		cascade_x = clamp(min_x, self.anchor_x - round(10 * state.scale), max_x)
-	else
-		cascade_x = math.max(self.padding,
-			math.min(self.ax, display.width - self.padding - (self.current.width + self.padding * 2)))
-	end
-
-	-- Active menu
-	local root_bx = cascade_x + self.current.width + self.padding * 2
-	draw_menu(self.current, cascade_x, 0, 1, false, false, cascade_x, root_bx)
-
-	-- Parent menus
-	local parent_menu = self.current.parent_menu
-	local parent_offset_x, parent_horizontal_index = cascade_x, -1
-
+	-- 视界: parent menus first (root at the bottom), then the active menu and its
+	-- submenu on top, each at its cascade position. In single-column drill mode,
+	-- only the active level is drawn at the fixed edge.
+	local parents, parent_menu = {}, self.current.parent_menu
 	while parent_menu do
-		self:ensure_menu_width(parent_menu)
-		parent_offset_x = parent_offset_x - parent_menu.width - self.padding * 2 - self.gap
-		draw_menu(parent_menu, parent_offset_x, parent_horizontal_index, 1)
-		parent_horizontal_index = parent_horizontal_index - 1
+		table.insert(parents, 1, parent_menu)
 		parent_menu = parent_menu.parent_menu
 	end
+	if not self.panel and not self:is_drill() then
+		-- 只绘制能放下的连续祖先。被挤出的层级仍可用返回键访问。
+        local first = #parents + 1
+        local left, right = self.current.x, self.current.x + self:outer_width(self.current)
+        local preview = self.current.items[self.current.selected_index]
+        if self.preview_visible and preview and preview ~= self.hover_pending then
+            left = math.min(left, preview.x)
+            right = math.max(right, preview.x + self:outer_width(preview))
+        end
+        for i = #parents, 1, -1 do
+            local m = parents[i]
+            if m.x < right and m.x + self:outer_width(m) > left then break end
+            left, right, first = math.min(left, m.x), math.max(right, m.x + self:outer_width(m)), i
+        end
+        for i = first, #parents do draw_menu(parents[i], parents[i].x, i - #parents - 1) end
+	end
+	draw_menu(self.current, self.current.x + self.offset_x + PlaylistPreview:offset(self), 0)
+	PlaylistPreview:end_frame(self, self.opacity)
 
+	-- The deepest hovered parent wins (they are drawn root first).
+	if hover_menu_id and hover_menu_id ~= self.current.id then
+		local id = hover_menu_id
+		mp.add_timeout(0, function()
+			if self:is_alive() and self.mouse_nav and self.by_id[id] then self:activate_menu(id) end
+		end)
+	end
+
+	-- Bitmap artwork is a separate MPV plane. Publish the covered regions so
+	-- native pages can keep the visible parts of their pictures while menus open.
+	local rects = utils.format_json(self.drawn_rects)
+	if rects ~= self.published_rects then
+		self.published_rects = rects
+		mp.set_property_native('user-data/uosc/menu/rects', self.drawn_rects)
+	end
+	local selected=self.current.items[self.current.selected_index or 1] or {}
+    local context={type=self.type,path=self.current.id,index=self.current.selected_index or 1,on_back=self.root.on_back,
+        title=selected.title,hint=selected.hint,active=selected.active,icon=selected.icon,description=selected.description,
+		searching=self.current.search ~= nil, count=#self.current.items}
+	local json=utils.format_json(context)
+	if json~=self.published_context then
+		self.published_context=json
+
+		mp.set_property_native('user-data/uosc/menu/context',context)
+	end
 	return ass
 end
 

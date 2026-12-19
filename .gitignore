@@ -6,6 +6,8 @@
 # --- MPV 播放器二进制 ---
 /mpv.exe
 /mpv.com
+/mpv-core.dll
+/runtimes/
 /mpv-*.exe
 /mpv-cb1/
 /*.dll

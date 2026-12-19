@@ -19,3 +19,28 @@ README.MD text eol=lf
 docs/codex/STATUS.md text eol=lf
 version/工作进度.md text eol=lf
 version/版本迭代记录.md text eol=lf
+tools/patches/mpv/spatial-audio.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof
+# 上游源码、补丁上下文及模型需保持固定字节
+tools/core-build/overlays/**/vendor/** -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+tools/core-build/overlays/**/third_party/** -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+tools/core-build/overlays/**/*.patch -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+tools/patches/**/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+tools/core-build/overlays/**/fate/samples/** -text
+tools/core-build/overlays/**/fate/ref/** -text
+tools/**/*.264 binary
+tools/**/*.av3a binary
+tools/**/*.bin binary
+tools/**/*.iamf binary
+tools/**/*.mkv binary
+tools/**/*.mp4 binary
+tools/**/*.pcm binary
+tools/**/*.sofa binary
+tools/core-build/overlays/**/fate/samples/*.ts binary
+tools/**/*.vst3 binary
+tools/**/*.wav binary
+portable_config/shaders/CB1_NScale/*.glsl whitespace=-blank-at-eof
+tools/patches/cb1/mpv-cb1.patch -text !eol
+tools/patches/cb1/libplacebo-cb1.patch -text !eol
+tools/core-build/overlays/av3a/fate/ref/av3a-motion-*.csv whitespace=cr-at-eol
+portable_config/licenses/nvapi-License.txt -text whitespace=-blank-at-eol
+tools/core-build/vendor/vst3-pluginterfaces/vst/ivstcomponent.h whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

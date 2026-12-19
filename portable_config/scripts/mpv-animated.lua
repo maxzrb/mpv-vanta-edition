@@ -7,18 +7,17 @@
 -- Adapted from https://github.com/Scheliux/mpv-gif-generator
 -- Usage: "w" to set start frame, "W" to set end frame, "Ctrl+w" to create.
 
---  Note:
---     Requires FFmpeg in PATH environment variable or edit ffmpeg_path in the script options,
 --  Note: 
 --     A small circle at the top-right corner is a sign that creat is happenning now.
 
 require 'mp.options'
 local msg = require 'mp.msg'
 local utils = require "mp.utils"
+local script_dir = mp.get_script_directory() or utils.split_path(debug.getinfo(1, 'S').source:gsub('^@', ''))
+local runtime = dofile(utils.join_path(script_dir, '../script-modules/ffmpeg-runtime.lua'))
 
 local options = {
     type = "gif",   -- gif or webp
-    ffmpeg_path = "ffmpeg",
     dir = "~~desktop/",
     rez = 600,
     fps = 15,
@@ -104,6 +103,8 @@ function make_animated_internal(burn_subtitles)
         return
     end
 
+    local ffmpeg = runtime.tool('ffmpeg')
+    if not ffmpeg then return mp.osd_message('缺少 FFmpeg 运行库') end
     local trim_filters = filters
     local position = start_time_l
     local duration = end_time_l - start_time_l
@@ -201,20 +202,20 @@ function make_animated_internal(burn_subtitles)
         return
     end
 
-    local copyts = ""
-
-    if burn_subtitles then
-        copyts = "-copyts"
+    -- 文件名和滤镜分别传参，避免 shell 再次解析空格、引号和分号。
+    local args = {ffmpeg, '-y', '-hide_banner', '-loglevel', 'error', '-ss', tostring(position)}
+    if burn_subtitles then args[#args + 1] = '-copyts' end
+    local function append(...)
+        for _, value in ipairs({...}) do args[#args + 1] = tostring(value) end
     end
-
-    if options.type == "webp" then
-        arg = string.format("%s -y -hide_banner -loglevel error -ss %s %s -t %s -i '%s' -lavfi %s -lossless %s -q:v %s -compression_level %s -loop %s '%s'", options.ffmpeg_path, position, copyts, duration, pathname, trim_filters, options.lossless, options.quality, options.compression_level, options.loop, animated_name)
+    append('-t', duration, '-i', pathname, '-lavfi')
+    if options.type == 'webp' then
+        append(trim_filters, '-lossless', options.lossless, '-q:v', options.quality,
+            '-compression_level', options.compression_level)
     else
-        arg = string.format("%s -y -hide_banner -loglevel error -ss %s %s -t %s -i '%s' -lavfi %s,'split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse' -loop %s '%s'", options.ffmpeg_path, position, copyts, duration, pathname, trim_filters, options.loop, animated_name)
+        append(trim_filters .. ',split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse')
     end
-    local windows_args = { 'powershell', '-NoProfile', '-Command', arg }
-    local unix_args = { '/bin/bash', '-c', arg }
-    local args = is_windows and windows_args or unix_args
+    append('-loop', options.loop, animated_name)
     local screenx, screeny, aspect = mp.get_osd_size()
     mp.set_osd_ass(screenx, screeny, "{\\an9}● ")
     local res = mp.command_native({name = "subprocess", capture_stdout = true, playback_only = false, args = args})

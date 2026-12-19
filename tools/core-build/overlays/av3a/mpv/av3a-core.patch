@@ -1,0 +1,1333 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -60,9 +60,11 @@
+     'audio/chmap.c',
+     'audio/chmap_avchannel.c',
+     'audio/chmap_sel.c',
++    'audio/decode/ad_av3a.c',
+     'audio/decode/ad_dsd.c',
+     'audio/decode/ad_lavc.c',
+     'audio/decode/ad_orender.c',
++    'audio/decode/av3a_common.c',
+     'audio/out/ao_asio.c',
+     'audio/decode/ad_spdif.c',
+     'audio/filter/af_drop.c',
+@@ -99,6 +101,7 @@
+     'demux/cue.c',
+     'demux/cache.c',
+     'demux/demux.c',
++    'demux/demux_av3a.c',
+     'demux/demux_cue.c',
+     'demux/demux_disc.c',
+     'demux/demux_edl.c',
+diff --git a/options/options.h b/options/options.h
+--- a/options/options.h
++++ b/options/options.h
+@@ -401,6 +401,7 @@
+     struct vd_lavc_params *vd_lavc_params;
+     struct ad_lavc_params *ad_lavc_params;
+     struct ad_orender_params *ad_orender_params;
++    struct ad_av3a_params *ad_av3a_params;
+ 
+     struct hwdec_opts *hwdec_opts;
+ 
+diff --git a/options/options.c b/options/options.c
+--- a/options/options.c
++++ b/options/options.c
+@@ -76,6 +76,7 @@
+ extern const struct m_sub_options vd_lavc_conf;
+ extern const struct m_sub_options ad_lavc_conf;
+ extern const struct m_sub_options ad_orender_conf;
++extern const struct m_sub_options ad_av3a_conf;
+ extern const struct m_sub_options hwdec_conf;
+ extern const struct m_sub_options input_config;
+ extern const struct m_sub_options encode_config;
+@@ -714,6 +715,7 @@
+     {"", OPT_SUBSTRUCT(vd_lavc_params, vd_lavc_conf)},
+     {"ad-orender", OPT_SUBSTRUCT(ad_orender_params, ad_orender_conf)},
+     {"ad-lavc", OPT_SUBSTRUCT(ad_lavc_params, ad_lavc_conf)},
++    {"ad-av3a", OPT_SUBSTRUCT(ad_av3a_params, ad_av3a_conf)},
+ 
+     {"", OPT_SUBSTRUCT(hwdec_opts, hwdec_conf)},
+ 
+diff --git a/filters/f_decoder_wrapper.h b/filters/f_decoder_wrapper.h
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -94,6 +94,13 @@
+     // int*: extra hw surfaces retained
+     VDCTRL_SET_EXTRA_HW_FRAMES,
+     VDCTRL_CHECK_FORCED_EOF,
++    // struct mp_audio_av3a_info_request*
++    ADCTRL_GET_AUDIO_AV3A_INFO,
++};
++
++struct mp_audio_av3a_info_request {
++    char *buffer;
++    size_t buffer_size;
+ };
+ 
+ int mp_decoder_wrapper_control(struct mp_decoder_wrapper *d,
+@@ -125,6 +132,7 @@
+ extern const struct mp_decoder_fns vd_lavc;
+ extern const struct mp_decoder_fns ad_lavc;
+ extern const struct mp_decoder_fns ad_orender;
++extern const struct mp_decoder_fns ad_av3a;
+ extern const struct mp_decoder_fns ad_spdif;
+ extern const struct mp_decoder_fns ad_dsd;
+ 
+diff --git a/filters/f_decoder_wrapper.c b/filters/f_decoder_wrapper.c
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -423,6 +423,7 @@
+     struct mp_decoder_list *list = talloc_zero(NULL, struct mp_decoder_list);
+     ad_lavc.add_decoders(list);
+     ad_orender.add_decoders(list);
++    ad_av3a.add_decoders(list);
+     return list;
+ }
+ 
+@@ -479,6 +480,8 @@
+     if (!list) {
+         struct mp_decoder_list *full = talloc_zero(NULL, struct mp_decoder_list);
+         driver->add_decoders(full);
++        if (driver == &ad_lavc)
++            ad_av3a.add_decoders(full);
+         // 仅显式选择时加入候选，初始化失败后继续原有的 FFmpeg 解码。
+         if (driver == &ad_lavc && ((user_list && !strcmp(user_list, "orender")) ||
+             (p->codec->codec && !strcmp(p->codec->codec, "iamf"))))
+@@ -496,8 +499,11 @@
+         struct mp_decoder_entry *sel = &list->entries[n];
+         MP_VERBOSE(p, "Opening decoder %s\n", sel->decoder);
+ 
+-        const struct mp_decoder_fns *selected =
+-            driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0 ? &ad_orender : driver;
++        const struct mp_decoder_fns *selected = driver;
++        if (driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0)
++            selected = &ad_orender;
++        if (driver == &ad_lavc && strcmp(sel->decoder, "av3a") == 0)
++            selected = &ad_av3a;
+         p->decoder = selected->create(p->decf, p->codec, sel->decoder);
+         if (p->decoder) {
+             p->codec->decoder = talloc_strdup(p->codec, sel->decoder);
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -55,6 +55,7 @@
+ extern const demuxer_desc_t demuxer_desc_cue;
+ extern const demuxer_desc_t demuxer_desc_rawaudio;
+ extern const demuxer_desc_t demuxer_desc_rawvideo;
++extern const demuxer_desc_t demuxer_desc_av3a;
+ extern const demuxer_desc_t demuxer_desc_mf;
+ extern const demuxer_desc_t demuxer_desc_matroska;
+ extern const demuxer_desc_t demuxer_desc_lavf;
+@@ -76,6 +77,7 @@
+     &demuxer_desc_cue,
+     &demuxer_desc_rawaudio,
+     &demuxer_desc_rawvideo,
++    &demuxer_desc_av3a,
+     &demuxer_desc_matroska,
+ #if HAVE_LIBARCHIVE
+     &demuxer_desc_libarchive,
+diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -743,6 +743,14 @@
+     );
+ }
+ 
++static bool lavf_is_av3a(const AVCodecParameters *codec)
++{
++    if (!codec)
++        return false;
++    return codec->codec_tag == MKTAG('a', 'v', '3', 'a') ||
++           codec->codec_tag == 0xd5;
++}
++
+ static void handle_new_stream(demuxer_t *demuxer, int i)
+ {
+     lavf_priv_t *priv = demuxer->priv;
+@@ -751,8 +759,15 @@
+     struct sh_stream *sh = NULL;
+     AVCodecParameters *codec = st->codecpar;
+     int lavc_delay = codec->initial_padding;
+-
+-    switch (codec->codec_type) {
++    bool av3a_track = lavf_is_av3a(codec);
++
++    if (av3a_track) {
++        sh = demux_alloc_sh_stream(STREAM_AUDIO);
++        sh->codec->samplerate = codec->sample_rate;
++        sh->codec->bitrate = codec->bit_rate;
++        if (!mp_chmap_from_av_layout(&sh->codec->channels, &codec->ch_layout))
++            memset(&sh->codec->channels, 0, sizeof(sh->codec->channels));
++    } else switch (codec->codec_type) {
+     case AVMEDIA_TYPE_AUDIO: {
+         sh = demux_alloc_sh_stream(STREAM_AUDIO);
+         if (!mp_chmap_from_av_layout(&sh->codec->channels, &codec->ch_layout)) {
+@@ -887,6 +902,12 @@
+     if (sh) {
+         sh->ff_index = st->index;
+         mp_codec_info_from_avcodecpar(codec, sh->codec);
++        if (av3a_track) {
++            sh->codec->codec = talloc_strdup(sh->codec, "av3a");
++            sh->codec->codec_desc = talloc_strdup(sh->codec, "AV3A / Audio Vivid");
++            sh->codec->decoder = NULL;
++            sh->codec->decoder_desc = NULL;
++        }
+         sh->codec->codec_tag = codec->codec_tag;
+         AVCodecParameters **lavp = talloc_ptrtype(sh->codec, lavp);
+         talloc_set_destructor(lavp, avcodec_par_destructor);
+diff --git a/player/command.c b/player/command.c
+--- a/player/command.c
++++ b/player/command.c
+@@ -2163,6 +2163,25 @@
+     return r;
+ }
+ 
++static int mp_property_audio_av3a_info(void *ctx, struct m_property *prop,
++                                       int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    struct track *track = mpctx->current_track[0][STREAM_AUDIO];
++    struct mp_decoder_wrapper *dec = track ? track->dec : NULL;
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++
++    char info[16384];
++    struct mp_audio_av3a_info_request request = {
++        .buffer = info,
++        .buffer_size = sizeof(info),
++    };
++    if (mp_decoder_wrapper_control(dec, ADCTRL_GET_AUDIO_AV3A_INFO, &request) != CONTROL_OK)
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_strdup_ro(action, arg, info);
++}
++
+ static struct track* track_next(struct MPContext *mpctx, enum stream_type type,
+                                 int direction, struct track *track)
+ {
+@@ -4953,6 +4972,7 @@
+     M_PROPERTY_ALIAS("audio-codec", "current-tracks/audio/codec-desc"),
+     {"audio-params", mp_property_audio_params},
+     {"audio-out-params", mp_property_audio_out_params},
++    {"audio-av3a-content-info", mp_property_audio_av3a_info},
+     {"aid", mp_property_switch_track, .priv = (void *)(const int[]){0, STREAM_AUDIO}},
+     {"audio-device", mp_property_audio_device},
+     {"audio-device-list", mp_property_audio_devices},
+@@ -5126,7 +5146,8 @@
+     E(MPV_EVENT_AUDIO_RECONFIG, "audio-format", "audio-codec", "audio-bitrate",
+       "samplerate", "channels", "audio", "volume", "volume-gain", "mute",
+       "current-ao", "audio-codec-name", "audio-params", "track-list", "current-tracks",
+-      "audio-out-params", "volume-max", "volume-gain-min", "volume-gain-max", "mixer-active"),
++      "audio-out-params", "audio-av3a-content-info", "volume-max", "volume-gain-min",
++      "volume-gain-max", "mixer-active"),
+     E(MPV_EVENT_SEEK, "seeking", "core-idle", "eof-reached"),
+     E(MPV_EVENT_PLAYBACK_RESTART, "seeking", "core-idle", "eof-reached"),
+     E(MP_EVENT_METADATA_UPDATE, "metadata", "filtered-metadata", "media-title"),
+diff --git a/audio/decode/ad_av3a.c b/audio/decode/ad_av3a.c
+new file mode 100644
+--- /dev/null
++++ b/audio/decode/ad_av3a.c
+@@ -0,0 +1,437 @@
++// 独立 AV3A 解码器：动态加载运行库，不依赖共享 FFmpeg 的解码器补丁。
++#include <windows.h>
++
++#include <libavcodec/packet.h>
++#include <libavutil/intreadwrite.h>
++
++#include <limits.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "config.h"
++#include "osdep/io.h"
++
++#include "mpv_talloc.h"
++#include "audio/aframe.h"
++#include "audio/chmap.h"
++#include "audio/format.h"
++#include "common/codecs.h"
++#include "common/common.h"
++#include "common/msg.h"
++#include "demux/packet.h"
++#include "demux/stheader.h"
++#include "filters/f_decoder_wrapper.h"
++#include "filters/filter_internal.h"
++#include "options/m_config.h"
++
++#include "audio/decode/av3a_common.h"
++#include "audio/decode/av3a_runtime.h"
++
++#define AV3A_SAMPLE_CAPACITY (AV3A_MAX_CHANNELS * 2048)
++
++#define OPT_BASE_STRUCT struct ad_av3a_params
++struct ad_av3a_params {
++    int render;
++    char *content;
++};
++
++const struct m_sub_options ad_av3a_conf = {
++    .opts = (const m_option_t[]) {
++        {"render", OPT_CHOICE(render, {"native", 0}, {"binaural", 1}, {"speakers", 2})},
++        {"content", OPT_STRING(content)},
++        {0}
++    },
++    .change_flags = UPDATE_AD,
++    .size = sizeof(struct ad_av3a_params),
++    .defaults = &(const struct ad_av3a_params){
++        .render = AV3A_RENDER_NATIVE,
++        .content = "-1",
++    },
++};
++
++struct priv {
++    struct mp_decoder public;
++    struct mp_codec_params *codec;
++    HMODULE module;
++    Av3aRuntime *runtime;
++    int rate;
++    float *samples;
++    struct mp_chmap chmap;
++    bool have_format;
++    bool draining;
++    bool eof_sent;
++    bool reported;
++    double next_pts;
++    uint32_t skip_samples;
++    uint32_t trim_samples;
++
++    uint32_t (*abi_version)(void);
++    Av3aRuntime *(*create_runtime)(void);
++    void (*destroy_runtime)(Av3aRuntime *runtime);
++    int32_t (*set_policy)(Av3aRuntime *runtime, int32_t content_id, uint32_t render_mode);
++    int32_t (*feed)(Av3aRuntime *runtime, const uint8_t *data, size_t length,
++                    char *error_buffer, size_t error_buffer_size);
++    int32_t (*pop)(Av3aRuntime *runtime, float *output, size_t capacity_samples,
++                   uint32_t *out_channels, uint32_t *out_samples_per_channel,
++                   char *error_buffer, size_t error_buffer_size);
++    int32_t (*get_layout)(Av3aRuntime *runtime, Av3aRuntimeLayout *output);
++    int32_t (*reset_runtime)(Av3aRuntime *runtime, char *error_buffer, size_t error_buffer_size);
++    int32_t (*flush)(Av3aRuntime *runtime, char *error_buffer, size_t error_buffer_size);
++    int32_t (*content_info)(Av3aRuntime *runtime, char *buffer, size_t buffer_size);
++};
++
++static bool codec_is_av3a(const char *codec)
++{
++    return codec && (!strcmp(codec, "av3a") || !strcmp(codec, "avs3a") ||
++                     !strcmp(codec, "libarcdav3a"));
++}
++
++static void log_runtime_error(struct mp_filter *da, const char *prefix, const char *error)
++{
++    MP_ERR(da, "AV3A: %s: %s\n", prefix, error && error[0] ? error : "未知错误");
++}
++
++static bool load_runtime(struct mp_filter *da, struct priv *p,
++                         struct mp_codec_params *codec)
++{
++    wchar_t exe[32768];
++    DWORD length = GetModuleFileNameW(NULL, exe, MP_ARRAY_SIZE(exe));
++    if (!length || length >= MP_ARRAY_SIZE(exe))
++        return false;
++    wchar_t *tail = wcsrchr(exe, L'\\');
++    if (!tail)
++        return false;
++    *tail = 0;
++
++    char *root = talloc_asprintf(da, "%s/runtimes/av3a", mp_to_utf8(da, exe));
++    char *library = talloc_asprintf(da, "%s/av3a_decoder.dll", root);
++    if (!library || strchr(root, ';'))
++        goto fail;
++    if (GetFileAttributesW(mp_from_utf8(da, library)) == INVALID_FILE_ATTRIBUTES) {
++        MP_WARN(da, "AV3A: 缺少运行库 %s\n", library);
++        goto fail;
++    }
++    p->module = LoadLibraryExW(mp_from_utf8(da, library), NULL,
++                              LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
++                              LOAD_LIBRARY_SEARCH_SYSTEM32);
++    if (!p->module) {
++        MP_ERR(da, "AV3A: 无法加载 %s（Win32 错误 %lu）\n", library,
++               (unsigned long)GetLastError());
++        goto fail;
++    }
++
++#define LOAD_RUNTIME(target, symbol) do { \
++    target = (__typeof__(target))GetProcAddress(p->module, #symbol); \
++    if (!target) goto fail; \
++} while (0)
++    LOAD_RUNTIME(p->abi_version, av3a_runtime_abi_version);
++    LOAD_RUNTIME(p->create_runtime, av3a_runtime_create);
++    LOAD_RUNTIME(p->destroy_runtime, av3a_runtime_destroy);
++    LOAD_RUNTIME(p->set_policy, av3a_runtime_set_policy);
++    LOAD_RUNTIME(p->feed, av3a_runtime_feed);
++    LOAD_RUNTIME(p->pop, av3a_runtime_pop);
++    LOAD_RUNTIME(p->get_layout, av3a_runtime_get_layout);
++    LOAD_RUNTIME(p->reset_runtime, av3a_runtime_reset);
++    LOAD_RUNTIME(p->flush, av3a_runtime_flush);
++    LOAD_RUNTIME(p->content_info, av3a_runtime_content_info);
++#undef LOAD_RUNTIME
++    if (p->abi_version() != AV3A_RUNTIME_ABI_VERSION) {
++        MP_ERR(da, "AV3A: 运行库 ABI 不匹配：0x%08x\n", p->abi_version());
++        goto fail;
++    }
++
++    HMODULE pinned;
++    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
++                            GET_MODULE_HANDLE_EX_FLAG_PIN,
++                            (LPCWSTR)p->create_runtime, &pinned) ||
++        pinned != p->module)
++        goto fail;
++
++    p->runtime = p->create_runtime();
++    if (!p->runtime)
++        goto fail;
++
++    struct ad_av3a_params *opts =
++        mp_get_config_group(da, da->global, &ad_av3a_conf);
++    int32_t content = -1;
++    if (opts->content && opts->content[0]) {
++        char *end = NULL;
++        long value = strtol(opts->content, &end, 10);
++        if (end && !end[0] && value >= -1 && value <= 255)
++            content = (int32_t)value;
++        else
++            MP_WARN(da, "AV3A: 无效的内容预选 ID '%s'，使用默认全部对象\n",
++                    opts->content);
++    }
++    if (p->set_policy(p->runtime, content, (uint32_t)opts->render) != 0) {
++        MP_WARN(da, "AV3A: 当前运行库不接受所选模式，回退原生 PCM\n");
++        p->set_policy(p->runtime, content, AV3A_RENDER_NATIVE);
++    }
++
++    p->rate = codec->samplerate > 0 ? codec->samplerate : 48000;
++    if (mp_chmap_is_valid(&codec->channels)) {
++        p->chmap = codec->channels;
++    } else {
++        memset(&p->chmap, 0, sizeof(p->chmap));
++        p->chmap.num = MPCLAMP(codec->channels.num, 0, MP_NUM_CHANNELS);
++        for (int i = 0; i < p->chmap.num; i++)
++            p->chmap.speaker[i] = MP_SPEAKER_ID_NA;
++    }
++    p->samples = talloc_array(da, float, AV3A_SAMPLE_CAPACITY);
++    if (!p->samples)
++        goto fail;
++    return true;
++
++fail:
++    if (p->runtime && p->destroy_runtime)
++        p->destroy_runtime(p->runtime);
++    p->runtime = NULL;
++    if (p->module)
++        FreeLibrary(p->module);
++    p->module = NULL;
++    return false;
++}
++
++static void reset(struct mp_filter *da)
++{
++    struct priv *p = da->priv;
++    char error[512] = {0};
++    p->draining = p->eof_sent = p->reported = false;
++    p->next_pts = MP_NOPTS_VALUE;
++    p->skip_samples = p->trim_samples = 0;
++    if (p->runtime && p->reset_runtime &&
++        p->reset_runtime(p->runtime, error, sizeof(error)) != 0)
++        log_runtime_error(da, "复位失败", error);
++}
++
++static void destroy(struct mp_filter *da)
++{
++    struct priv *p = da->priv;
++    if (p->runtime && p->destroy_runtime)
++        p->destroy_runtime(p->runtime);
++    p->runtime = NULL;
++    if (p->module)
++        FreeLibrary(p->module);
++    p->module = NULL;
++}
++
++static bool ensure_output_format(struct priv *p, uint32_t channels)
++{
++    if (p->have_format)
++        return channels == p->chmap.num;
++
++    Av3aRuntimeLayout layout = {0};
++    int32_t result = p->get_layout(p->runtime, &layout);
++    if (result != 1 || !layout.channels || layout.channels > MP_NUM_CHANNELS ||
++        layout.channels != channels)
++        return false;
++    p->rate = layout.sample_rate ? (int)layout.sample_rate : p->rate;
++    av3a_make_chmap(&p->chmap, layout.channels, layout.bed_channels,
++                    layout.channel_config, layout.profile);
++    if (!mp_chmap_is_valid(&p->chmap))
++        return false;
++
++    p->codec->samplerate = p->rate;
++    p->codec->channels = p->chmap;
++    p->codec->bitrate = (int)layout.bitrate;
++    p->have_format = true;
++    return true;
++}
++
++static int emit_frame(struct mp_filter *da)
++{
++    struct priv *p = da->priv;
++    uint32_t channels = 0, samples_per_channel = 0;
++    char error[512] = {0};
++    int32_t result = p->pop(p->runtime, p->samples, AV3A_SAMPLE_CAPACITY,
++                            &channels, &samples_per_channel, error, sizeof(error));
++    if (result < 0) {
++        log_runtime_error(da, "解码失败", error);
++        return -1;
++    }
++    if (result == 0)
++        return 0;
++    if (!samples_per_channel || !channels || channels > MP_NUM_CHANNELS ||
++        (uint64_t)channels * samples_per_channel > AV3A_SAMPLE_CAPACITY) {
++        MP_ERR(da, "AV3A: 输出尺寸无效（%u 声道 × %u 样本）\n",
++               channels, samples_per_channel);
++        return -1;
++    }
++    if (!ensure_output_format(p, channels)) {
++        MP_ERR(da, "AV3A: 输出声道布局无效（%u 声道）\n", channels);
++        return -1;
++    }
++
++    struct mp_aframe *frame = mp_aframe_create();
++    mp_aframe_set_format(frame, AF_FORMAT_FLOAT);
++    mp_aframe_set_rate(frame, p->rate);
++    mp_aframe_set_chmap(frame, &p->chmap);
++    if (p->next_pts != MP_NOPTS_VALUE) {
++        mp_aframe_set_pts(frame, p->next_pts);
++        p->next_pts += (double)samples_per_channel / p->rate;
++    }
++    if (!mp_aframe_alloc_data(frame, samples_per_channel)) {
++        talloc_free(frame);
++        return -1;
++    }
++    memcpy(mp_aframe_get_data_rw(frame)[0], p->samples,
++           (size_t)channels * samples_per_channel * sizeof(float));
++
++    uint32_t skip = MPMIN(p->skip_samples, samples_per_channel);
++    if (skip) {
++        mp_aframe_skip_samples(frame, skip);
++        p->skip_samples -= skip;
++    }
++    uint32_t current_size = mp_aframe_get_size(frame);
++    uint32_t trim = MPMIN(p->trim_samples, current_size);
++    if (trim) {
++        mp_aframe_set_size(frame, current_size - trim);
++        p->trim_samples -= trim;
++    }
++    mp_aframe_sanitize_float(frame);
++    if (!mp_aframe_get_size(frame)) {
++        talloc_free(frame);
++        mp_filter_internal_mark_progress(da);
++        return 0;
++    }
++    if (!p->reported) {
++        MP_INFO(da, "AV3A: %u 声道，%d Hz，原生 PCM\n", channels, p->rate);
++        p->reported = true;
++    }
++    mp_pin_in_write(da->ppins[1], MAKE_FRAME(MP_FRAME_AUDIO, frame));
++    return 1;
++}
++
++static void process(struct mp_filter *da)
++{
++    struct priv *p = da->priv;
++    if (!mp_pin_in_needs_data(da->ppins[1]))
++        return;
++
++    for (;;) {
++        int emitted = emit_frame(da);
++        if (emitted < 0) {
++            mp_filter_internal_mark_failed(da);
++            return;
++        }
++        if (emitted > 0)
++            return;
++
++        if (p->draining) {
++            if (!p->eof_sent) {
++                mp_pin_in_write(da->ppins[1], MAKE_FRAME(MP_FRAME_EOF, NULL));
++                p->eof_sent = true;
++            }
++            return;
++        }
++
++        struct mp_frame input = mp_pin_out_read(da->ppins[0]);
++        if (!input.type)
++            return;
++        if (input.type == MP_FRAME_EOF) {
++            char error[512] = {0};
++            if (p->flush(p->runtime, error, sizeof(error)) != 0)
++                MP_WARN(da, "AV3A: 结尾不完整帧：%s\n", error);
++            p->draining = true;
++            mp_filter_internal_mark_progress(da);
++            continue;
++        }
++        if (input.type != MP_FRAME_PACKET) {
++            mp_frame_unref(&input);
++            mp_filter_internal_mark_failed(da);
++            return;
++        }
++
++        struct demux_packet *packet = input.data;
++        if (p->next_pts == MP_NOPTS_VALUE && packet->pts != MP_NOPTS_VALUE)
++            p->next_pts = packet->pts;
++        if (packet->avpacket) {
++            size_t side_size = 0;
++            const uint8_t *side = av_packet_get_side_data(packet->avpacket,
++                                                         AV_PKT_DATA_SKIP_SAMPLES,
++                                                         &side_size);
++            if (side && side_size >= 10) {
++                p->skip_samples += AV_RL32(side);
++                p->trim_samples += AV_RL32(side + 4);
++            }
++        }
++
++        char error[512] = {0};
++        int32_t result = p->feed(p->runtime, packet->buffer, packet->len,
++                                 error, sizeof(error));
++        mp_frame_unref(&input);
++        if (result != 0) {
++            log_runtime_error(da, "分帧失败", error);
++            mp_filter_internal_mark_failed(da);
++            return;
++        }
++        mp_filter_internal_mark_progress(da);
++    }
++}
++
++static int control(struct mp_filter *da, enum dec_ctrl cmd, void *arg)
++{
++    struct priv *p = da->priv;
++    if (cmd != ADCTRL_GET_AUDIO_AV3A_INFO || !p->runtime || !arg)
++        return CONTROL_UNKNOWN;
++    struct mp_audio_av3a_info_request *request = arg;
++    if (!request->buffer || !request->buffer_size)
++        return CONTROL_UNKNOWN;
++    int32_t required = p->content_info(p->runtime, request->buffer,
++                                       request->buffer_size);
++    if (required <= 0 || (size_t)required > request->buffer_size)
++        return CONTROL_UNKNOWN;
++    return CONTROL_OK;
++}
++
++static const struct mp_filter_info filter = {
++    .name = "ad_av3a",
++    .priv_size = sizeof(struct priv),
++    .process = process,
++    .reset = reset,
++    .destroy = destroy,
++};
++
++static struct mp_decoder *create(struct mp_filter *parent,
++                                 struct mp_codec_params *codec,
++                                 const char *decoder)
++{
++    (void)decoder;
++    if (!codec_is_av3a(codec->codec))
++        return NULL;
++    struct mp_filter *da = mp_filter_create(parent, &filter);
++    if (!da)
++        return NULL;
++    mp_filter_add_pin(da, MP_PIN_IN, "in");
++    mp_filter_add_pin(da, MP_PIN_OUT, "out");
++    da->log = mp_log_new(da, parent->log, NULL);
++
++    struct priv *p = da->priv;
++    p->public.f = da;
++    p->public.control = control;
++    p->codec = codec;
++    p->next_pts = MP_NOPTS_VALUE;
++
++    if (!load_runtime(da, p, codec)) {
++        talloc_free(da);
++        return NULL;
++    }
++    codec->codec_desc = talloc_strdup(codec, "AV3A / Audio Vivid");
++    return &p->public;
++}
++
++static void add_decoders(struct mp_decoder_list *list)
++{
++    mp_add_decoder(list, "av3a", "av3a", "AV3A / Audio Vivid via avs3a-rust");
++    mp_add_decoder(list, "avs3a", "av3a", "AV3A / Audio Vivid via avs3a-rust");
++    mp_add_decoder(list, "libarcdav3a", "av3a",
++                   "AV3A / Audio Vivid via avs3a-rust");
++}
++
++const struct mp_decoder_fns ad_av3a = {
++    .create = create,
++    .add_decoders = add_decoders,
++};
++
+diff --git a/audio/decode/av3a_common.c b/audio/decode/av3a_common.c
+new file mode 100644
+--- /dev/null
++++ b/audio/decode/av3a_common.c
+@@ -0,0 +1,314 @@
++#include <string.h>
++
++#include "av3a_common.h"
++#include "common/common.h"
++
++static const uint32_t sample_rates[9] = {
++    192000, 96000, 48000, 44100, 32000, 24000, 22050, 16000, 8000,
++};
++
++static const uint32_t bitrate_mono[] = {
++    16000, 32000, 44000, 56000, 64000, 72000, 80000, 96000, 128000, 144000,
++    164000, 192000,
++};
++static const uint32_t bitrate_stereo[] = {
++    24000, 32000, 48000, 64000, 80000, 96000, 128000, 144000, 192000, 256000,
++    320000,
++};
++static const uint32_t bitrate_5_1[] = {
++    192000, 256000, 320000, 384000, 448000, 512000, 640000, 720000, 144000,
++    96000, 128000, 160000,
++};
++static const uint32_t bitrate_7_1[] = {
++    192000, 480000, 256000, 384000, 576000, 640000, 128000, 160000,
++};
++static const uint32_t bitrate_4_0[] = {
++    48000, 96000, 128000, 192000, 256000,
++};
++static const uint32_t bitrate_5_1_2[] = {
++    152000, 320000, 480000, 576000,
++};
++static const uint32_t bitrate_5_1_4[] = {
++    176000, 384000, 576000, 704000, 256000, 448000,
++};
++static const uint32_t bitrate_7_1_2[] = {
++    216000, 480000, 576000, 384000, 768000,
++};
++static const uint32_t bitrate_7_1_4[] = {
++    240000, 608000, 384000, 512000, 832000,
++};
++static const uint32_t bitrate_foa[] = {
++    48000, 96000, 128000, 192000, 256000,
++};
++static const uint32_t bitrate_hoa2[] = {
++    192000, 256000, 320000, 384000, 480000, 512000, 640000,
++};
++static const uint32_t bitrate_hoa3[] = {
++    256000, 320000, 384000, 512000, 640000, 896000,
++};
++
++static const struct {
++    const uint32_t *values;
++    size_t count;
++} bitrate_tables[14] = {
++    [0] = { bitrate_mono, sizeof(bitrate_mono) / sizeof(bitrate_mono[0]) },
++    [1] = { bitrate_stereo, sizeof(bitrate_stereo) / sizeof(bitrate_stereo[0]) },
++    [2] = { bitrate_5_1, sizeof(bitrate_5_1) / sizeof(bitrate_5_1[0]) },
++    [3] = { bitrate_7_1, sizeof(bitrate_7_1) / sizeof(bitrate_7_1[0]) },
++    [6] = { bitrate_4_0, sizeof(bitrate_4_0) / sizeof(bitrate_4_0[0]) },
++    [7] = { bitrate_5_1_2, sizeof(bitrate_5_1_2) / sizeof(bitrate_5_1_2[0]) },
++    [8] = { bitrate_5_1_4, sizeof(bitrate_5_1_4) / sizeof(bitrate_5_1_4[0]) },
++    [9] = { bitrate_7_1_2, sizeof(bitrate_7_1_2) / sizeof(bitrate_7_1_2[0]) },
++    [10] = { bitrate_7_1_4, sizeof(bitrate_7_1_4) / sizeof(bitrate_7_1_4[0]) },
++    [11] = { bitrate_foa, sizeof(bitrate_foa) / sizeof(bitrate_foa[0]) },
++    [12] = { bitrate_hoa2, sizeof(bitrate_hoa2) / sizeof(bitrate_hoa2[0]) },
++    [13] = { bitrate_hoa3, sizeof(bitrate_hoa3) / sizeof(bitrate_hoa3[0]) },
++};
++
++static const uint8_t channel_counts[14] = {
++    1, 2, 6, 8, 12, 24, 4, 8, 10, 10, 12, 4, 9, 16,
++};
++
++typedef struct BitReader {
++    const uint8_t *data;
++    size_t size;
++    size_t bit;
++} BitReader;
++
++static uint32_t read_bits(BitReader *reader, unsigned count)
++{
++    uint32_t value = 0;
++    if (count > 32 || reader->bit + count > reader->size * 8)
++        return UINT32_MAX;
++    for (unsigned i = 0; i < count; i++) {
++        size_t position = reader->bit++;
++        value = (value << 1) | ((reader->data[position / 8] >> (7 - position % 8)) & 1u);
++    }
++    return value;
++}
++
++static bool read_within(BitReader *reader, unsigned count, uint32_t *value)
++{
++    uint32_t result = read_bits(reader, count);
++    if (result == UINT32_MAX)
++        return false;
++    *value = result;
++    return true;
++}
++
++static bool config_channels(uint32_t config, uint8_t *channels)
++{
++    if (config >= sizeof(channel_counts) || !channel_counts[config])
++        return false;
++    *channels = channel_counts[config];
++    return true;
++}
++
++static bool config_has_lfe(uint32_t config)
++{
++    return config == 2 || config == 3 || (config >= 7 && config <= 10);
++}
++
++static bool config_bitrate(uint32_t config, uint32_t index, uint32_t *bitrate)
++{
++    if (config >= 14 || !bitrate_tables[config].values || index >= bitrate_tables[config].count)
++        return false;
++    *bitrate = bitrate_tables[config].values[index];
++    return true;
++}
++
++bool av3a_parse_header(const uint8_t *data, size_t size, Av3aHeader *header)
++{
++    if (!data || !header || size < AV3A_HEADER_BYTES)
++        return false;
++
++    BitReader reader = { .data = data, .size = size };
++    Av3aHeader parsed = { .channel_config = AV3A_CHANNEL_CONFIG_INVALID };
++    uint32_t value, crc_high, crc_low;
++    uint32_t header_budget;
++    uint64_t total_bits, payload_bits;
++
++    if (!read_within(&reader, 12, &value) || value != 0x0fff)
++        return false;
++    if (!read_within(&reader, 4, &value) || value != 2)
++        return false;
++    if (!read_within(&reader, 1, &value) || value != 0)
++        return false;
++    if (!read_within(&reader, 3, &value) || value > 1)
++        return false;
++    if (!read_within(&reader, 3, &value) || value > AV3A_PROFILE_HOA)
++        return false;
++    parsed.profile = (uint8_t)value;
++    if (!read_within(&reader, 4, &value) || value >= sizeof(sample_rates) / sizeof(sample_rates[0]))
++        return false;
++    parsed.sample_rate = sample_rates[value];
++    if (!read_within(&reader, 8, &crc_high))
++        return false;
++
++    if (parsed.profile == AV3A_PROFILE_CHANNEL) {
++        uint32_t config, resolution, bitrate_index;
++        if (!read_within(&reader, 7, &config) || config >= 11 ||
++            config == 4 || config == 5 ||
++            !config_channels(config, &parsed.channels))
++            return false;
++        parsed.channel_config = config;
++        parsed.bed_channels = parsed.channels;
++        parsed.has_lfe = config_has_lfe(config);
++        if (parsed.channels > AV3A_MAX_CHANNELS)
++            return false;
++        if (!read_within(&reader, 2, &resolution) || resolution > 2)
++            return false;
++        if (!read_within(&reader, 4, &bitrate_index) ||
++            !config_bitrate(config, bitrate_index, &parsed.bitrate))
++            return false;
++        parsed.bed_bitrate = parsed.bitrate;
++        header_budget = 56;
++    } else if (parsed.profile == AV3A_PROFILE_MIXED) {
++        uint32_t bed_type;
++        if (!read_within(&reader, 2, &bed_type) || bed_type > AV3A_BED_CHANNEL)
++            return false;
++        parsed.sound_bed_type = bed_type;
++        if (bed_type == AV3A_BED_OBJECTS_ONLY) {
++            uint32_t encoded_objects, bitrate_index;
++            if (!read_within(&reader, 7, &encoded_objects) || encoded_objects >= AV3A_MAX_CHANNELS)
++                return false;
++            parsed.objects = encoded_objects + 1;
++            if (!read_within(&reader, 4, &bitrate_index) ||
++                !config_bitrate(AV3A_CHANNEL_CONFIG_MONO, bitrate_index, &parsed.object_bitrate))
++                return false;
++            parsed.channels = parsed.objects;
++            parsed.bitrate = parsed.object_bitrate * parsed.objects;
++            header_budget = 64;
++        } else {
++            uint32_t config, bed_index, encoded_objects, object_index;
++            if (!read_within(&reader, 7, &config) || config == 0 || config >= 11 ||
++                config == 4 || config == 5 ||
++                !config_channels(config, &parsed.bed_channels))
++                return false;
++            parsed.channel_config = config;
++            if (!read_within(&reader, 4, &bed_index) ||
++                !config_bitrate(config, bed_index, &parsed.bed_bitrate))
++                return false;
++            if (!read_within(&reader, 7, &encoded_objects) || encoded_objects >= AV3A_MAX_CHANNELS)
++                return false;
++            parsed.objects = encoded_objects + 1;
++            if (!read_within(&reader, 4, &object_index) ||
++                !config_bitrate(AV3A_CHANNEL_CONFIG_MONO, object_index, &parsed.object_bitrate))
++                return false;
++            if (parsed.bed_channels + parsed.objects > AV3A_MAX_CHANNELS)
++                return false;
++            parsed.channels = parsed.bed_channels + parsed.objects;
++            parsed.bitrate = parsed.bed_bitrate + parsed.object_bitrate * parsed.objects;
++            parsed.has_lfe = config_has_lfe(config);
++            header_budget = 72;
++        }
++        uint32_t resolution;
++        if (!read_within(&reader, 2, &resolution) || resolution > 2)
++            return false;
++    } else {
++        uint32_t encoded_order, config, resolution, bitrate_index;
++        if (!read_within(&reader, 4, &encoded_order) || encoded_order > 2)
++            return false;
++        parsed.hoa_order = encoded_order + 1;
++        config = AV3A_CHANNEL_CONFIG_HOA1 + encoded_order;
++        parsed.channel_config = config;
++        config_channels(config, &parsed.bed_channels);
++        parsed.channels = parsed.bed_channels;
++        if (!read_within(&reader, 2, &resolution) || resolution > 2)
++            return false;
++        if (!read_within(&reader, 4, &bitrate_index) ||
++            !config_bitrate(config, bitrate_index, &parsed.bitrate))
++            return false;
++        header_budget = 56;
++    }
++
++    if (!read_within(&reader, 8, &crc_low) || reader.bit > AV3A_HEADER_BYTES * 8)
++        return false;
++    if (!parsed.channels || parsed.channels > AV3A_MAX_CHANNELS || !parsed.sample_rate)
++        return false;
++    parsed.crc = (uint16_t)((crc_high << 8) | crc_low);
++    parsed.header_len = (uint32_t)((reader.bit + 7) / 8);
++    total_bits = ((uint64_t)parsed.bitrate * AV3A_FRAME_SAMPLES) / parsed.sample_rate;
++    if (total_bits <= header_budget)
++        return false;
++    payload_bits = total_bits - header_budget;
++    parsed.payload_len = (uint32_t)((payload_bits + 7) / 8);
++    if (parsed.payload_len > AV3A_MAX_PAYLOAD_BYTES)
++        return false;
++    parsed.frame_len = parsed.header_len + parsed.payload_len;
++    if (parsed.frame_len < parsed.header_len || parsed.frame_len > AV3A_MAX_FRAME_BYTES)
++        return false;
++    *header = parsed;
++    return true;
++}
++
++void av3a_make_chmap(struct mp_chmap *map, uint32_t channels,
++                     uint32_t bed_channels, uint32_t channel_config,
++                     uint32_t profile)
++{
++    static const uint8_t mono[] = { MP_SPEAKER_ID_FC };
++    static const uint8_t stereo[] = { MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR };
++    static const uint8_t config_4_0[] = {
++        MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR, MP_SPEAKER_ID_FC, MP_SPEAKER_ID_BC,
++    };
++    static const uint8_t config_5_1[] = {
++        MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR, MP_SPEAKER_ID_FC,
++        MP_SPEAKER_ID_LFE, MP_SPEAKER_ID_BL, MP_SPEAKER_ID_BR,
++    };
++    static const uint8_t config_7_1[] = {
++        MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR, MP_SPEAKER_ID_FC,
++        MP_SPEAKER_ID_LFE, MP_SPEAKER_ID_BL, MP_SPEAKER_ID_BR,
++        MP_SPEAKER_ID_SL, MP_SPEAKER_ID_SR,
++    };
++    static const uint8_t config_5_1_2[] = {
++        MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR, MP_SPEAKER_ID_FC,
++        MP_SPEAKER_ID_LFE, MP_SPEAKER_ID_BL, MP_SPEAKER_ID_BR,
++        MP_SPEAKER_ID_TSL, MP_SPEAKER_ID_TSR,
++    };
++    static const uint8_t config_5_1_4[] = {
++        MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR, MP_SPEAKER_ID_FC,
++        MP_SPEAKER_ID_LFE, MP_SPEAKER_ID_BL, MP_SPEAKER_ID_BR,
++        MP_SPEAKER_ID_TFL, MP_SPEAKER_ID_TFR, MP_SPEAKER_ID_TBL, MP_SPEAKER_ID_TBR,
++    };
++    static const uint8_t config_7_1_2[] = {
++        MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR, MP_SPEAKER_ID_FC,
++        MP_SPEAKER_ID_LFE, MP_SPEAKER_ID_BL, MP_SPEAKER_ID_BR,
++        MP_SPEAKER_ID_SL, MP_SPEAKER_ID_SR, MP_SPEAKER_ID_TSL, MP_SPEAKER_ID_TSR,
++    };
++    static const uint8_t config_7_1_4[] = {
++        MP_SPEAKER_ID_FL, MP_SPEAKER_ID_FR, MP_SPEAKER_ID_FC,
++        MP_SPEAKER_ID_LFE, MP_SPEAKER_ID_BL, MP_SPEAKER_ID_BR,
++        MP_SPEAKER_ID_SL, MP_SPEAKER_ID_SR,
++        MP_SPEAKER_ID_TFL, MP_SPEAKER_ID_TFR, MP_SPEAKER_ID_TBL, MP_SPEAKER_ID_TBR,
++    };
++
++    const uint8_t *layout = NULL;
++    size_t layout_count = 0;
++    switch (channel_config) {
++    case AV3A_CHANNEL_CONFIG_MONO: layout = mono; layout_count = sizeof(mono); break;
++    case AV3A_CHANNEL_CONFIG_STEREO: layout = stereo; layout_count = sizeof(stereo); break;
++    case AV3A_CHANNEL_CONFIG_4_0: layout = config_4_0; layout_count = sizeof(config_4_0); break;
++    case AV3A_CHANNEL_CONFIG_5_1: layout = config_5_1; layout_count = sizeof(config_5_1); break;
++    case AV3A_CHANNEL_CONFIG_7_1: layout = config_7_1; layout_count = sizeof(config_7_1); break;
++    case AV3A_CHANNEL_CONFIG_5_1_2: layout = config_5_1_2; layout_count = sizeof(config_5_1_2); break;
++    case AV3A_CHANNEL_CONFIG_5_1_4: layout = config_5_1_4; layout_count = sizeof(config_5_1_4); break;
++    case AV3A_CHANNEL_CONFIG_7_1_2: layout = config_7_1_2; layout_count = sizeof(config_7_1_2); break;
++    case AV3A_CHANNEL_CONFIG_7_1_4: layout = config_7_1_4; layout_count = sizeof(config_7_1_4); break;
++    default: break;
++    }
++
++    memset(map, 0, sizeof(*map));
++    map->num = (uint8_t)MPMIN(channels, MP_NUM_CHANNELS);
++    for (int i = 0; i < map->num; i++)
++        map->speaker[i] = MP_SPEAKER_ID_NA;
++
++    if (!layout || profile == AV3A_PROFILE_HOA)
++        return;
++
++    size_t named = layout_count;
++    if (profile == AV3A_PROFILE_MIXED)
++        named = MPMIN(named, bed_channels);
++    named = MPMIN(named, map->num);
++    memcpy(map->speaker, layout, named);
++}
++
+diff --git a/audio/decode/av3a_common.h b/audio/decode/av3a_common.h
+new file mode 100644
+--- /dev/null
++++ b/audio/decode/av3a_common.h
+@@ -0,0 +1,68 @@
++#ifndef MPV_AV3A_COMMON_H
++#define MPV_AV3A_COMMON_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#include "audio/chmap.h"
++
++#define AV3A_HEADER_BYTES 9
++#define AV3A_MAX_PAYLOAD_BYTES 12300
++#define AV3A_MAX_FRAME_BYTES 65536
++#define AV3A_MAX_CHANNELS 16
++#define AV3A_FRAME_SAMPLES 1024
++
++enum {
++    AV3A_PROFILE_CHANNEL = 0,
++    AV3A_PROFILE_MIXED = 1,
++    AV3A_PROFILE_HOA = 2,
++};
++
++enum {
++    AV3A_BED_OBJECTS_ONLY = 0,
++    AV3A_BED_CHANNEL = 1,
++};
++
++enum {
++    AV3A_CHANNEL_CONFIG_MONO = 0,
++    AV3A_CHANNEL_CONFIG_STEREO = 1,
++    AV3A_CHANNEL_CONFIG_5_1 = 2,
++    AV3A_CHANNEL_CONFIG_7_1 = 3,
++    AV3A_CHANNEL_CONFIG_4_0 = 6,
++    AV3A_CHANNEL_CONFIG_5_1_2 = 7,
++    AV3A_CHANNEL_CONFIG_5_1_4 = 8,
++    AV3A_CHANNEL_CONFIG_7_1_2 = 9,
++    AV3A_CHANNEL_CONFIG_7_1_4 = 10,
++    AV3A_CHANNEL_CONFIG_HOA1 = 11,
++    AV3A_CHANNEL_CONFIG_HOA2 = 12,
++    AV3A_CHANNEL_CONFIG_HOA3 = 13,
++    AV3A_CHANNEL_CONFIG_INVALID = 0xff,
++};
++
++typedef struct Av3aHeader {
++    uint32_t sample_rate;
++    uint32_t bitrate;
++    uint32_t bed_bitrate;
++    uint32_t object_bitrate;
++    uint32_t frame_len;
++    uint32_t header_len;
++    uint32_t payload_len;
++    uint16_t crc;
++    uint8_t profile;
++    uint8_t sound_bed_type;
++    uint8_t channel_config;
++    uint8_t bed_channels;
++    uint8_t objects;
++    uint8_t channels;
++    uint8_t has_lfe;
++    uint8_t hoa_order;
++} Av3aHeader;
++
++bool av3a_parse_header(const uint8_t *data, size_t size, Av3aHeader *header);
++void av3a_make_chmap(struct mp_chmap *map, uint32_t channels,
++                     uint32_t bed_channels, uint32_t channel_config,
++                     uint32_t profile);
++
++#endif
++
+diff --git a/audio/decode/av3a_runtime.h b/audio/decode/av3a_runtime.h
+new file mode 100644
+--- /dev/null
++++ b/audio/decode/av3a_runtime.h
+@@ -0,0 +1,49 @@
++#ifndef MPV_AV3A_RUNTIME_H
++#define MPV_AV3A_RUNTIME_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define AV3A_RUNTIME_ABI_VERSION 0x00010000u
++
++#define AV3A_RENDER_NATIVE   0u
++#define AV3A_RENDER_BINAURAL 1u
++#define AV3A_RENDER_SPEAKERS 2u
++
++typedef struct Av3aRuntime Av3aRuntime;
++
++typedef struct Av3aRuntimeLayout {
++    uint32_t channels;
++    uint32_t bed_channels;
++    uint32_t sample_rate;
++    uint32_t bitrate;
++    uint32_t profile;
++    uint32_t channel_config;
++    uint32_t objects;
++    uint32_t has_lfe;
++} Av3aRuntimeLayout;
++
++uint32_t av3a_runtime_abi_version(void);
++Av3aRuntime *av3a_runtime_create(void);
++void av3a_runtime_destroy(Av3aRuntime *runtime);
++int32_t av3a_runtime_set_policy(Av3aRuntime *runtime, int32_t content_id, uint32_t render_mode);
++int32_t av3a_runtime_feed(Av3aRuntime *runtime, const uint8_t *data, size_t length,
++                          char *error_buffer, size_t error_buffer_size);
++int32_t av3a_runtime_pop(Av3aRuntime *runtime, float *output, size_t capacity_samples,
++                         uint32_t *out_channels, uint32_t *out_samples_per_channel,
++                         char *error_buffer, size_t error_buffer_size);
++int32_t av3a_runtime_get_layout(Av3aRuntime *runtime, Av3aRuntimeLayout *output);
++int32_t av3a_runtime_reset(Av3aRuntime *runtime, char *error_buffer, size_t error_buffer_size);
++int32_t av3a_runtime_flush(Av3aRuntime *runtime, char *error_buffer, size_t error_buffer_size);
++int32_t av3a_runtime_content_info(Av3aRuntime *runtime, char *buffer, size_t buffer_size);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
++
+diff --git a/demux/demux_av3a.c b/demux/demux_av3a.c
+new file mode 100644
+--- /dev/null
++++ b/demux/demux_av3a.c
+@@ -0,0 +1,213 @@
++// 裸 AV3A（Audio Vivid）解复用器，避免修改共享 FFmpeg 的解复用注册表。
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++#include "common/common.h"
++#include "common/msg.h"
++#include "demux/demux.h"
++#include "demux/packet.h"
++#include "demux/stheader.h"
++#include "mpv_talloc.h"
++#include "stream/stream.h"
++
++#include "audio/decode/av3a_common.h"
++
++struct priv {
++    struct sh_stream *stream_header;
++    uint32_t sample_rate;
++    uint32_t samples_per_channel;
++    uint32_t initial_frame_len;
++    uint64_t frame_number;
++    bool seekable;
++    int64_t *offsets;
++    size_t num_offsets;
++    size_t capacity_offsets;
++};
++
++static double frame_pts(const struct priv *priv, uint64_t frame)
++{
++    return (double)frame * priv->samples_per_channel / priv->sample_rate;
++}
++
++static bool extension_is_av3a(const char *url)
++{
++    if (!url)
++        return false;
++    const char *end = strpbrk(url, "?#");
++    size_t length = end ? (size_t)(end - url) : strlen(url);
++    if (length < 5)
++        return false;
++    return !_strnicmp(url + length - 5, ".av3a", 5);
++}
++
++static bool probe_header(stream_t *stream, Av3aHeader *header)
++{
++    uint8_t bytes[AV3A_HEADER_BYTES];
++    int got = stream_read_peek(stream, bytes, sizeof(bytes));
++    if (got < AV3A_HEADER_BYTES)
++        return false;
++    return av3a_parse_header(bytes, got, header);
++}
++
++static bool has_second_frame(stream_t *stream, const Av3aHeader *header)
++{
++    if (header->frame_len > 16384)
++        return false;
++    int need = (int)header->frame_len + AV3A_HEADER_BYTES;
++    if (stream_peek(stream, need) < need)
++        return false;
++    uint8_t second[AV3A_HEADER_BYTES];
++    if (stream_seek(stream, header->frame_len)) {
++        int got = stream_read_peek(stream, second, sizeof(second));
++        stream_seek(stream, 0);
++        Av3aHeader parsed;
++        return got >= AV3A_HEADER_BYTES && av3a_parse_header(second, got, &parsed);
++    }
++    return false;
++}
++
++static int demux_av3a_open(demuxer_t *demuxer, enum demux_check check)
++{
++    struct stream *stream = demuxer->stream;
++    Av3aHeader header;
++    if (!probe_header(stream, &header))
++        return -1;
++    if (check != DEMUX_CHECK_FORCE && check != DEMUX_CHECK_REQUEST &&
++        !extension_is_av3a(stream->url) && !has_second_frame(stream, &header))
++        return -1;
++
++    struct sh_stream *sh = demux_alloc_sh_stream(STREAM_AUDIO);
++    struct mp_codec_params *codec = sh->codec;
++    codec->codec = talloc_strdup(codec, "av3a");
++    codec->codec_desc = talloc_strdup(codec, "AV3A / Audio Vivid");
++    codec->samplerate = (int)header.sample_rate;
++    codec->bitrate = (int)header.bitrate;
++    av3a_make_chmap(&codec->channels, header.channels, header.bed_channels,
++                    header.channel_config, header.profile);
++    codec->native_tb_num = 1;
++    codec->native_tb_den = (int)header.sample_rate;
++    demux_add_sh_stream(demuxer, sh);
++
++    struct priv *p = talloc_zero(demuxer, struct priv);
++    p->stream_header = sh;
++    p->sample_rate = header.sample_rate;
++    p->samples_per_channel = AV3A_FRAME_SAMPLES;
++    p->initial_frame_len = header.frame_len;
++    p->seekable = stream_seek(stream, 0);
++    demuxer->priv = p;
++
++    int64_t size = stream_get_size(stream);
++    if (size > 0 && header.frame_len)
++        demuxer->duration = ((double)size / header.frame_len) *
++                            AV3A_FRAME_SAMPLES / header.sample_rate;
++    return 0;
++}
++
++static bool read_packet(demuxer_t *demuxer, struct demux_packet **out_packet)
++{
++    struct priv *p = demuxer->priv;
++    struct stream *stream = demuxer->stream;
++    for (;;) {
++        if (stream->eof)
++            return false;
++        uint8_t header_bytes[AV3A_HEADER_BYTES];
++        int peeked = stream_read_peek(stream, header_bytes, sizeof(header_bytes));
++        if (peeked < AV3A_HEADER_BYTES)
++            return false;
++        Av3aHeader header;
++        if (!av3a_parse_header(header_bytes, sizeof(header_bytes), &header)) {
++            stream_read_char(stream);
++            continue;
++        }
++
++        // 帧头实际长度随配置变化，peek 后必须从当前位置完整读取整帧，
++        // 不能把固定的最大探测长度当作已经消费的字节数。
++        int64_t position = stream_tell(stream);
++        struct demux_packet *packet =
++            new_demux_packet(demuxer->packet_pool, header.frame_len);
++        if (!packet)
++            return true;
++        if (stream_read(stream, packet->buffer, header.frame_len) !=
++            (int)header.frame_len) {
++            talloc_free(packet);
++            return false;
++        }
++        packet->keyframe = true;
++        packet->pos = position;
++        packet->pts = frame_pts(p, p->frame_number);
++        packet->stream = p->stream_header->index;
++        p->frame_number++;
++        *out_packet = packet;
++        return true;
++    }
++}
++
++static void build_index(demuxer_t *demuxer)
++{
++    struct priv *p = demuxer->priv;
++    struct stream *stream = demuxer->stream;
++    if (!p->seekable || p->offsets || !stream_seek(stream, 0))
++        return;
++    uint8_t header_bytes[AV3A_HEADER_BYTES];
++    while (!stream->eof && p->num_offsets < 1u << 24) {
++        int peeked = stream_read_peek(stream, header_bytes, sizeof(header_bytes));
++        Av3aHeader header;
++        if (peeked < AV3A_HEADER_BYTES ||
++            !av3a_parse_header(header_bytes, sizeof(header_bytes), &header))
++            break;
++        if (p->num_offsets == p->capacity_offsets) {
++            size_t capacity = p->capacity_offsets ? p->capacity_offsets * 2 : 1024;
++            p->offsets = talloc_realloc(demuxer, p->offsets, int64_t, capacity);
++            p->capacity_offsets = capacity;
++        }
++        p->offsets[p->num_offsets++] = stream_tell(stream);
++        if (!stream_seek(stream, stream_tell(stream) + header.frame_len))
++            break;
++    }
++}
++
++static void seek(demuxer_t *demuxer, double seek_pts, int flags)
++{
++    struct priv *p = demuxer->priv;
++    struct stream *stream = demuxer->stream;
++    if (!p->seekable)
++        return;
++    int64_t size = stream_get_size(stream);
++    if (flags & SEEK_FACTOR) {
++        int64_t position = size > 0 ? (int64_t)(seek_pts * size) : 0;
++        stream_seek(stream, MPCLAMP(position, 0, size > 0 ? size : INT64_MAX));
++        p->frame_number = size > 0 && p->initial_frame_len ?
++            (uint64_t)(position / p->initial_frame_len) : 0;
++        return;
++    }
++    if (seek_pts < 0)
++        seek_pts = 0;
++
++    build_index(demuxer);
++    if (!p->offsets || !p->num_offsets)
++        return;
++    uint64_t target = (uint64_t)(seek_pts * p->sample_rate /
++                                 p->samples_per_channel);
++    size_t low = 0, high = p->num_offsets;
++    while (low < high) {
++        size_t middle = low + (high - low) / 2;
++        if ((uint64_t)middle < target)
++            low = middle + 1;
++        else
++            high = middle;
++    }
++    if (low >= p->num_offsets)
++        low = p->num_offsets - 1;
++    p->frame_number = low;
++    stream_seek(stream, p->offsets[low]);
++}
++
++const demuxer_desc_t demuxer_desc_av3a = {
++    .name = "av3a",
++    .desc = "Raw AV3A (Audio Vivid)",
++    .open = demux_av3a_open,
++    .read_packet = read_packet,
++    .seek = seek,
++};
++

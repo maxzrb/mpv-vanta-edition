@@ -1,0 +1,30 @@
+case 714-12
+[ao/null] Physical speaker slots: fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr
+AO: [null] 48000Hz fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr 12ch s16
+case 714-16
+[ao/null] Physical speaker slots: fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na
+AO: [null] 48000Hz fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na (fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr) 16ch s16
+case 714-24
+[ao/null] Physical speaker slots: fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na-na-na-na-na-na-na-na-na
+AO: [null] 48000Hz fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na-na-na-na-na-na-na-na-na (fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr) 24ch s16
+case 916-wave
+[ao/null] Physical speaker slots: fl-fr-fc-lfe-bl-br-flc-frc-sl-sr-tfl-tfr-tbl-tbr-tsl-tsr
+AO: [null] 48000Hz fl-fr-fc-lfe-bl-br-flc-frc-sl-sr-tfl-tfr-tbl-tbr-tsl-tsr 16ch s16
+case 916-host
+[ao/null] Physical speaker slots: fl-fr-fc-lfe-bl-br-sl-sr-flc-frc-tfl-tfr-tsl-tsr-tbl-tbr
+AO: [null] 48000Hz fl-fr-fc-lfe-bl-br-sl-sr-flc-frc-tfl-tfr-tsl-tsr-tbl-tbr 16ch s16
+case 222-wave
+[ao/null] Physical speaker slots: 22.2
+AO: [null] 48000Hz 22.2 24ch s16
+case custom-reorder-padding
+[ao/null] Physical speaker slots: na-fl-fr-na
+AO: [null] 48000Hz na-fl-fr-na (stereo) 4ch s16
+case coverage-fallback
+[ao/null] Physical speaker profile does not cover this stream (fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr); using automatic negotiation.
+AO: [null] 48000Hz fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr 12ch s16
+case device-mismatch
+[ao/null] Physical speaker profile belongs to another device; using auto.
+AO: [null] 48000Hz fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr 12ch s16
+case invalid-map
+[ao/null] Invalid audio-device-channel-map: fl-fr-bogus
+status=failed

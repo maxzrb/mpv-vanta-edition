@@ -18,12 +18,12 @@ def main():
                       for y in range(256) for x in range(0,256,2))
     path=OUT/'full422-12.yuv';path.write_bytes(down*48)
     media=OUT/'full422-12.mkv'
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
         '-f','rawvideo','-pixel_format','yuv422p12le','-video_size','256x256','-framerate','24',
         '-color_range','pc','-colorspace','bt709','-color_primaries','bt709','-color_trc','iec61966-2-1',
         '-i',str(path),'-c:v','ffv1','-threads','1','-level','3','-pix_fmt','yuv422p12le',
         '-color_range','pc','-colorspace','bt709','-color_primaries','bt709','-color_trc','iec61966-2-1',str(media)],check=True,timeout=60)
-    decoded=subprocess.check_output([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
+    decoded=subprocess.check_output([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
         '-i',str(media),'-frames:v','1','-pix_fmt','yuv422p12le','-f','rawvideo','-'],timeout=20)
     assert decoded==down,'422 夹具必须无损编码'
     expected=[[t['output']['sdr_linear'](v) for v in rgb] for rgb in encoded]

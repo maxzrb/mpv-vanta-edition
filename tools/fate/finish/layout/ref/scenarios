@@ -1,0 +1,5 @@
+480x270 cols=1 inside=yes nav=5 close=clean space=resumes
+360x700 cols=1 inside=yes nav=3 close=clean space=resumes
+1000x260 cols=2 inside=yes nav=5 close=clean space=resumes
+800x450 cols=2>2>2>2>2 depth=3>2>3>2>1>0 bounds=yes overlap=no focus=player
+960x540 cols=2>1>2 search=hits cancel=keeps-menu focus=row esc=closes space=resumes

@@ -18,9 +18,7 @@ if (-not (Test-Path -LiteralPath $SevenZip)) {
     throw "找不到 7z.exe"
 }
 
-if (Test-Path -LiteralPath $Stage) {
-    Remove-Item -LiteralPath $Stage -Recurse -Force
-}
+if (Test-Path -LiteralPath $Stage) { $Stage += '-' + [guid]::NewGuid().ToString('N') }
 $null = New-Item -ItemType Directory -Force -Path $Stage
 $null = New-Item -ItemType Directory -Force -Path $OutputRoot
 

@@ -1,0 +1,845 @@
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -55,6 +55,7 @@
+ extern const demuxer_desc_t demuxer_desc_cue;
+ extern const demuxer_desc_t demuxer_desc_rawaudio;
+ extern const demuxer_desc_t demuxer_desc_rawvideo;
++extern const demuxer_desc_t demuxer_desc_av3a;
+ extern const demuxer_desc_t demuxer_desc_mf;
+ extern const demuxer_desc_t demuxer_desc_matroska;
+ extern const demuxer_desc_t demuxer_desc_lavf;
+@@ -76,6 +77,7 @@
+     &demuxer_desc_cue,
+     &demuxer_desc_rawaudio,
+     &demuxer_desc_rawvideo,
++    &demuxer_desc_av3a,
+     &demuxer_desc_matroska,
+ #if HAVE_LIBARCHIVE
+     &demuxer_desc_libarchive,
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -274,6 +274,18 @@
+     struct ia_mix *ia;
+     struct demux_packet *pending_pkt;
+ 
++    // 打开阶段暂存的探测包，按原顺序回放，避免自动识别改变输入内容。
++    AVPacket **probe_packets;
++    int num_probe_packets;
++    int probe_pos;
++    bool *mvc_hints;
++    int mvc_hint_count;
++    bool mvc_pair;
++    int mvc_base, mvc_dep;
++    AVPacket *mvc_pending[32];
++    int mvc_count;
++    int64_t mvc_bytes;
++
+     AVDictionary *av_opts;
+ 
+     // Proxying nested streams.
+@@ -657,6 +669,10 @@
+             if (el && demux_stream_is_selected(el))
+                 selected = true;
+         }
++        if (priv->mvc_pair && n == priv->mvc_dep && priv->mvc_base < priv->num_streams) {
++            struct sh_stream *base = priv->streams[priv->mvc_base]->sh;
++            selected = base && demux_stream_should_read(base);
++        }
+         selected |= ia_wanted(priv->ia, n);
+         st->discard = selected ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+     }
+@@ -743,6 +759,171 @@
+     );
+ }
+ 
++// 检查 H.264 单包是否同时带有 MVC 的 subset SPS 和依赖视图 NAL。
++// MVC 的关键帧通常在同一访问单元内依次出现 15 号 subset SPS、14 号前缀 NAL
++// 和 20 号扩展分片；AVCC 与 Annex-B 两种封装都按实际长度安全遍历。
++static bool lavf_h264_packet_is_mvc(const uint8_t *data, size_t size, int nal_len)
++{
++    if (!data || size < 5)
++        return false;
++
++    bool subset_sps = false;
++    bool dependent_nal = false;
++
++    bool annexb = data[0] == 0 && data[1] == 0 &&
++        (data[2] == 1 || (size > 3 && data[2] == 0 && data[3] == 1));
++    if (annexb) {
++        size_t pos = 0;
++        while (pos + 3 <= size) {
++            size_t payload = size;
++            for (size_t i = pos; i + 3 <= size; i++) {
++                if (data[i] != 0 || data[i + 1] != 0)
++                    continue;
++                if (data[i + 2] == 1) {
++                    payload = i + 3;
++                    break;
++                }
++                if (i + 4 <= size && data[i + 2] == 0 && data[i + 3] == 1) {
++                    payload = i + 4;
++                    break;
++                }
++            }
++            if (payload >= size)
++                break;
++            unsigned type = data[payload] & 0x1f;
++            subset_sps |= type == 15;
++            dependent_nal |= type == 14 || type == 20;
++            if (subset_sps && dependent_nal)
++                return true;
++            // RBSP 禁止出现未转义的 00 00 01，因此从负载后继续扫描不会误判。
++            pos = payload + 1;
++        }
++        return false;
++    }
++
++    if (nal_len < 1 || nal_len > 4)
++        return false;
++    size_t pos = 0;
++    while (pos + (size_t)nal_len <= size) {
++        size_t len = 0;
++        for (int i = 0; i < nal_len; i++)
++            len = (len << 8) | data[pos + i];
++        pos += nal_len;
++        if (!len)
++            continue;
++        if (len > size - pos)
++            return false;
++        unsigned type = data[pos] & 0x1f;
++        subset_sps |= type == 15;
++        dependent_nal |= type == 14 || type == 20;
++        if (subset_sps && dependent_nal)
++            return true;
++        pos += len;
++    }
++    return false;
++}
++
++static void lavf_drop_probe_packets(lavf_priv_t *priv)
++{
++    while (priv && priv->mvc_count)
++        av_packet_free(&priv->mvc_pending[--priv->mvc_count]);
++    if (priv)
++        priv->mvc_bytes = 0;
++    if (!priv || !priv->probe_packets)
++        return;
++    for (int i = priv->probe_pos; i < priv->num_probe_packets; i++)
++        av_packet_free(&priv->probe_packets[i]);
++    priv->num_probe_packets = 0;
++    priv->probe_pos = 0;
++}
++
++static void lavf_probe_mvc(demuxer_t *demuxer)
++{
++    lavf_priv_t *priv = demuxer->priv;
++    AVFormatContext *avfc = priv->avfc;
++    if (!avfc || avfc->nb_streams <= 0)
++        return;
++
++    int nb_streams = avfc->nb_streams;
++    priv->mvc_hint_count = nb_streams;
++    priv->mvc_hints = talloc_zero_array(priv, bool, nb_streams);
++
++    int h264_count = 0;
++    bool *have_packet = talloc_zero_array(NULL, bool, nb_streams);
++    int *old_discard = talloc_array(NULL, int, nb_streams);
++    for (int i = 0; i < nb_streams; i++) {
++        AVStream *st = avfc->streams[i];
++        old_discard[i] = st->discard;
++        if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
++            st->codecpar->codec_id == AV_CODEC_ID_H264) {
++            h264_count++;
++            // 探测阶段需要看到全部 H.264 轨的首包，之后再恢复原丢弃策略。
++            st->discard = AVDISCARD_DEFAULT;
++        }
++    }
++
++    if (!h264_count)
++        goto done;
++
++    const int max_packets = 32;
++    const int64_t max_bytes = 16 * 1024 * 1024;
++    priv->probe_packets = talloc_zero_array(priv, AVPacket *, max_packets);
++    int seen_streams = 0;
++    int64_t bytes = 0;
++
++    while (seen_streams < h264_count &&
++           priv->num_probe_packets < max_packets && bytes < max_bytes)
++    {
++        AVPacket *pkt = av_packet_alloc();
++        if (!pkt)
++            break;
++        int r = av_read_frame(avfc, pkt);
++        if (r < 0) {
++            av_packet_free(&pkt);
++            break;
++        }
++
++        bytes += pkt->size;
++        priv->probe_packets[priv->num_probe_packets++] = pkt;
++
++        int idx = pkt->stream_index;
++        if (idx < 0 || idx >= nb_streams || have_packet[idx])
++            continue;
++        AVCodecParameters *par = avfc->streams[idx]->codecpar;
++        if (par->codec_type != AVMEDIA_TYPE_VIDEO ||
++            par->codec_id != AV_CODEC_ID_H264)
++            continue;
++
++        int nal_len = 0;
++        if (par->extradata && par->extradata_size >= 7 &&
++            par->extradata[0] == 1)
++            nal_len = (par->extradata[4] & 3) + 1;
++
++        if (lavf_h264_packet_is_mvc(pkt->data, pkt->size, nal_len)) {
++            priv->mvc_hints[idx] = true;
++            MP_VERBOSE(demuxer,
++                       "自动识别到 H.264 MVC 双视图流，AVStream %d。\n", idx);
++        }
++        have_packet[idx] = true;
++        seen_streams++;
++    }
++
++done:
++    for (int i = 0; i < nb_streams; i++)
++        avfc->streams[i]->discard = old_discard[i];
++    talloc_free(have_packet);
++    talloc_free(old_discard);
++}
++
++static bool lavf_is_av3a(const AVCodecParameters *codec)
++{
++    if (!codec)
++        return false;
++    return codec->codec_tag == MKTAG('a', 'v', '3', 'a') ||
++           ((codec->codec_type == AVMEDIA_TYPE_AUDIO || codec->codec_type == AVMEDIA_TYPE_UNKNOWN ||
++             codec->codec_type == AVMEDIA_TYPE_DATA) && codec->codec_tag == 0xd5);
++}
++
+ static void handle_new_stream(demuxer_t *demuxer, int i)
+ {
+     lavf_priv_t *priv = demuxer->priv;
+@@ -751,8 +932,17 @@
+     struct sh_stream *sh = NULL;
+     AVCodecParameters *codec = st->codecpar;
+     int lavc_delay = codec->initial_padding;
+-
+-    switch (codec->codec_type) {
++    bool av3a_track = lavf_is_av3a(codec);
++
++    if (priv->mvc_pair && i == priv->mvc_dep) {
++        // 扩展视图只和基础视图一起送入解码器。
++    } else if (av3a_track) {
++        sh = demux_alloc_sh_stream(STREAM_AUDIO);
++        sh->codec->samplerate = codec->sample_rate;
++        sh->codec->bitrate = codec->bit_rate;
++        if (!mp_chmap_from_av_layout(&sh->codec->channels, &codec->ch_layout))
++            memset(&sh->codec->channels, 0, sizeof(sh->codec->channels));
++    } else switch (codec->codec_type) {
+     case AVMEDIA_TYPE_AUDIO: {
+         sh = demux_alloc_sh_stream(STREAM_AUDIO);
+         if (!mp_chmap_from_av_layout(&sh->codec->channels, &codec->ch_layout)) {
+@@ -887,6 +1077,12 @@
+     if (sh) {
+         sh->ff_index = st->index;
+         mp_codec_info_from_avcodecpar(codec, sh->codec);
++        if (av3a_track) {
++            sh->codec->codec = talloc_strdup(sh->codec, "av3a");
++            sh->codec->codec_desc = talloc_strdup(sh->codec, "AV3A / Audio Vivid");
++            sh->codec->decoder = NULL;
++            sh->codec->decoder_desc = NULL;
++        }
+         sh->codec->codec_tag = codec->codec_tag;
+         AVCodecParameters **lavp = talloc_ptrtype(sh->codec, lavp);
+         talloc_set_destructor(lavp, avcodec_par_destructor);
+@@ -931,6 +1127,8 @@
+             MP_TARRAY_APPEND(sh, sh->program_ids, sh->num_program_ids, prog->id);
+         sh->missing_timestamps = !!(priv->avif_flags & AVFMT_NOTIMESTAMPS);
+         mp_tags_move_from_av_dictionary(sh->tags, &st->metadata);
++        if (i >= 0 && i < priv->mvc_hint_count && priv->mvc_hints[i])
++            sh->codec->mvc_3d = true;
+         demux_add_sh_stream(demuxer, sh);
+ 
+         // DVD routes the menu's button-graphics through an SPU
+@@ -1625,6 +1823,32 @@
+ 
+     priv->avfc = avfc;
+ 
++    // 仅处理同一节目中唯一的 AVC / MVC 轨对。普通 H.264 解析器会把
++    // 仅有扩展切片的多个 PES 合并为一帧，所以提前按数据轨保留其时间戳。
++    if (!strcmp(avfc->iformat->name, "mpegts")) {
++        for (unsigned j = 0; j < avfc->nb_programs; j++) {
++            AVProgram *program = avfc->programs[j];
++            int base = -1, dep = -1, count = 0;
++            for (unsigned k = 0; k < program->nb_stream_indexes; k++) {
++                int idx = program->stream_index[k];
++                AVCodecParameters *par = avfc->streams[idx]->codecpar;
++                if (par->codec_id != AV_CODEC_ID_H264)
++                    continue;
++                if (par->codec_tag == 0x1b) { base = idx; count++; }
++                if (par->codec_tag == 0x20) { dep = idx; count++; }
++            }
++            if (count == 2 && base >= 0 && dep >= 0) {
++                priv->mvc_pair = true;
++                priv->mvc_base = base;
++                priv->mvc_dep = dep;
++                AVCodecParameters *par = avfc->streams[dep]->codecpar;
++                par->codec_type = AVMEDIA_TYPE_DATA;
++                par->codec_id = AV_CODEC_ID_BIN_DATA;
++                MP_VERBOSE(demuxer, "MVC PID pair %d/%d\n", base, dep);
++                break;
++            }
++        }
++    }
+     bool probeinfo = lavfdopts->probeinfo != 0;
+     switch (lavfdopts->probeinfo) {
+     case -2: probeinfo = priv->avfc->nb_streams == 0; break;
+@@ -1667,6 +1891,10 @@
+         mp_tags_move_from_av_dictionary(demuxer->chapters[index].metadata, &c->metadata);
+     }
+ 
++    // 先探测首包再发布流头，保证自动选择解码器前 mvc_3d 已经可见。
++    lavf_probe_mvc(demuxer);
++    if (priv->mvc_pair)
++        priv->mvc_hints[priv->mvc_base] = true;
+     add_new_streams(demuxer);
+     build_editions(demuxer);
+ #if LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(60, 19, 100)
+@@ -1758,6 +1986,52 @@
+     return -1;
+ }
+ 
++// 按基础轨的解码顺序出队，保留 B 帧的显示时间。缺失副视图时输出基础帧。
++static AVPacket *mvc_remove(lavf_priv_t *p, int index)
++{
++    AVPacket *pkt = p->mvc_pending[index];
++    p->mvc_bytes -= pkt->size;
++    MP_TARRAY_REMOVE_AT(p->mvc_pending, p->mvc_count, index);
++    return pkt;
++}
++
++static AVPacket *mvc_next(lavf_priv_t *p, bool drain)
++{
++    while (p->mvc_count) {
++        int base = -1;
++        bool full = drain || p->mvc_count >= 32 || p->mvc_bytes >= 32 * 1024 * 1024;
++        for (int i = 0; i < p->mvc_count; i++) {
++            if (p->mvc_pending[i]->stream_index == p->mvc_base) {
++                base = i;
++                break;
++            }
++        }
++        if (base >= 0) {
++            AVPacket *b = p->mvc_pending[base];
++            for (int i = 0; i < p->mvc_count; i++) {
++                AVPacket *d = p->mvc_pending[i];
++                if (d->stream_index != p->mvc_dep || d->pts != b->pts)
++                    continue;
++                int pos = b->size;
++                if (av_grow_packet(b, d->size) >= 0) {
++                    memcpy(b->data + pos, d->data, d->size);
++                    p->mvc_bytes += d->size;
++                }
++                mvc_remove(p, i);
++                av_packet_free(&d);
++                return mvc_remove(p, base - (i < base));
++            }
++        }
++        if (!full)
++            break;
++        AVPacket *old = mvc_remove(p, 0);
++        if (old->stream_index == p->mvc_base)
++            return old;
++        av_packet_free(&old);
++    }
++    return NULL;
++}
++
+ static bool demux_lavf_read_packet(struct demuxer *demux,
+                                    struct demux_packet **mp_pkt)
+ {
+@@ -1770,10 +2044,31 @@
+         return true;
+     }
+ 
+-    AVPacket *pkt = av_packet_alloc();
+-    MP_HANDLE_OOM(pkt);
+-    int r = av_read_frame(priv->avfc, pkt);
++    AVPacket *pkt = NULL;
++    int r;
++    if (priv->probe_pos < priv->num_probe_packets) {
++        pkt = priv->probe_packets[priv->probe_pos];
++        priv->probe_packets[priv->probe_pos++] = NULL;
++        r = 0;
++    } else {
++        pkt = av_packet_alloc();
++        MP_HANDLE_OOM(pkt);
++        r = av_read_frame(priv->avfc, pkt);
++    }
+     update_read_stats(demux);
++    if (priv->mvc_pair && r == AVERROR_EOF) {
++        av_packet_free(&pkt);
++        pkt = mvc_next(priv, true);
++        if (pkt)
++            r = 0;
++    } else if (priv->mvc_pair && r >= 0 &&
++               (pkt->stream_index == priv->mvc_base || pkt->stream_index == priv->mvc_dep)) {
++        priv->mvc_pending[priv->mvc_count++] = pkt;
++        priv->mvc_bytes += pkt->size;
++        pkt = mvc_next(priv, false);
++        if (!pkt)
++            return true;
++    }
+     if (r < 0) {
+         av_packet_free(&pkt);
+         if (r == AVERROR_EOF)
+@@ -1996,6 +2291,7 @@
+         }
+     }
+ 
++    lavf_drop_probe_packets(priv);
+     int r = av_seek_frame(priv->avfc, seek_stream, seek_pts_av, avsflags);
+     if (r < 0 && (avsflags & AVSEEK_FLAG_BACKWARD)) {
+         // When seeking before the beginning of the file, and seeking fails,
+@@ -2031,6 +2327,7 @@
+             priv->ia = m->next;
+             ia_free(m);
+         }
++        lavf_drop_probe_packets(priv);
+         avformat_close_input(&priv->avfc);
+         // The ffmpeg garbage breaks its own API yet again: hls.c will call
+         // io_open on the main playlist, but never calls io_close. This happens
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -114,6 +114,7 @@
+     double v_frate;
+     uint32_t colorspace;
+     int stereo_mode;
++    bool mvc_3d;
+     struct pl_color_repr repr;
+     struct pl_color_space color;
+     enum pl_chroma_location chroma_location;
+@@ -289,6 +290,7 @@
+ static void probe_last_timestamp(struct demuxer *demuxer, int64_t start_pos);
+ static void probe_first_timestamp(struct demuxer *demuxer);
+ static int read_next_block_into_queue(demuxer_t *demuxer);
++static void probe_mvc_tracks(demuxer_t *demuxer);
+ static void free_block(struct block_info *block);
+ 
+ static void add_packet(struct demuxer *demuxer, struct sh_stream *stream,
+@@ -870,7 +872,8 @@
+             }
+         break;
+         case MKBETAG('m','v','c','C'):
+-            MP_WARN(demuxer, "MVC configuration is not supported.\n");
++            // 标准 Matroska MVC 通过 mvcC 映射声明依赖视图配置。
++            track->mvc_3d = true;
+         break;
+         default:
+             MP_WARN(demuxer, "Unsupported block addition type: %" PRIx64 "\n",
+@@ -1784,6 +1787,7 @@
+     sh_v->par_h = p.p_h;
+ 
+     sh_v->stereo_mode = track->stereo_mode;
++    sh_v->mvc_3d = track->mvc_3d;
+     sh_v->repr = track->repr;
+     sh_v->color = track->color;
+     sh_v->chroma_location = track->chroma_location;
+@@ -2629,6 +2633,7 @@
+     process_tags(demuxer);
+ 
+     probe_first_timestamp(demuxer);
++    probe_mvc_tracks(demuxer);
+     if (mkv_d->opts->probe_duration)
+         probe_last_timestamp(demuxer, start_pos);
+     probe_x264_garbage(demuxer);
+@@ -3771,6 +3776,123 @@
+     mkv_d->cluster_start = mkv_d->cluster_end = 0;
+ }
+ 
++// 按 Annex-B 或 MP4 长度前缀遍历 H.264 NAL，识别 MVC 双视图访问单元。
++static bool mkv_h264_packet_is_mvc(const uint8_t *data, size_t size, int nal_len)
++{
++    if (!data || size < 5)
++        return false;
++
++    bool subset_sps = false;
++    bool dependent_nal = false;
++    bool annexb = data[0] == 0 && data[1] == 0 &&
++        (data[2] == 1 || (size > 3 && data[2] == 0 && data[3] == 1));
++    if (annexb) {
++        size_t pos = 0;
++        while (pos + 3 <= size) {
++            size_t payload = size;
++            for (size_t i = pos; i + 3 <= size; i++) {
++                if (data[i] != 0 || data[i + 1] != 0)
++                    continue;
++                if (data[i + 2] == 1) {
++                    payload = i + 3;
++                    break;
++                }
++                if (i + 4 <= size && data[i + 2] == 0 && data[i + 3] == 1) {
++                    payload = i + 4;
++                    break;
++                }
++            }
++            if (payload >= size)
++                break;
++            unsigned type = data[payload] & 0x1f;
++            subset_sps |= type == 15;
++            dependent_nal |= type == 14 || type == 20;
++            if (subset_sps && dependent_nal)
++                return true;
++            pos = payload + 1;
++        }
++        return false;
++    }
++
++    if (nal_len < 1 || nal_len > 4)
++        return false;
++    size_t pos = 0;
++    while (pos + (size_t)nal_len <= size) {
++        size_t len = 0;
++        for (int i = 0; i < nal_len; i++)
++            len = (len << 8) | data[pos + i];
++        pos += nal_len;
++        if (!len)
++            continue;
++        if (len > size - pos)
++            return false;
++        unsigned type = data[pos] & 0x1f;
++        subset_sps |= type == 15;
++        dependent_nal |= type == 14 || type == 20;
++        if (subset_sps && dependent_nal)
++            return true;
++        pos += len;
++    }
++    return false;
++}
++
++static void probe_mvc_tracks(demuxer_t *demuxer)
++{
++    mkv_demuxer_t *mkv_d = demuxer->priv;
++    bool have_h264 = false;
++    for (int i = 0; i < mkv_d->num_tracks; i++) {
++        mkv_track_t *track = mkv_d->tracks[i];
++        if (track->type == MATROSKA_TRACK_VIDEO && track->stream &&
++            track->stream->codec->codec &&
++            strcmp(track->stream->codec->codec, "h264") == 0)
++        {
++            have_h264 = true;
++            break;
++        }
++    }
++    if (!have_h264)
++        return;
++
++    // 未启用首时间戳探测时，自行读取一个簇以取得待播放的首批块。
++    if (!mkv_d->num_blocks)
++        read_next_block_into_queue(demuxer);
++
++    for (int i = 0; i < mkv_d->num_blocks; i++) {
++        struct block_info *block = &mkv_d->blocks[i];
++        mkv_track_t *track = block->track;
++        if (!track || !track->stream || track->mvc_3d ||
++            track->type != MATROSKA_TRACK_VIDEO ||
++            !track->stream->codec->codec ||
++            strcmp(track->stream->codec->codec, "h264") != 0)
++            continue;
++
++        int nal_len = 0;
++        if (track->private_data && track->private_size >= 7 &&
++            track->private_data[0] == 1)
++            nal_len = (track->private_data[4] & 3) + 1;
++
++        for (int n = 0; n < block->num_laces; n++) {
++            AVBufferRef *lace = block->laces[n];
++            if (!lace)
++                continue;
++            bstr raw = {lace->data, lace->size};
++            bstr data = demux_mkv_decode(demuxer->log, track, raw, 1);
++            bool is_mvc = mkv_h264_packet_is_mvc(data.start, data.len, nal_len);
++            talloc_free_children(track->parser_tmp);
++            if (is_mvc) {
++                track->mvc_3d = true;
++                track->stream->codec->mvc_3d = true;
++                MP_VERBOSE(demuxer,
++                           "自动识别到 H.264 MVC 双视图流，轨迹 %d。\n",
++                           track->tnum);
++                break;
++            }
++        }
++        if (track->mvc_3d)
++            break;
++    }
++}
++
+ static void probe_first_timestamp(struct demuxer *demuxer)
+ {
+     mkv_demuxer_t *mkv_d = demuxer->priv;
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -170,6 +170,7 @@
+     int disp_w, disp_h;   // display size
+     int rotate;           // intended display rotation, in degrees, [0, 359]
+     int stereo_mode;      // mp_stereo3d_mode (0 if none/unknown)
++    bool mvc_3d;          // H.264 MVC 双视图输入
+     struct pl_color_space color; // colorspace info where available
+     struct pl_color_repr repr;   // color representation info where available
+     enum pl_chroma_location chroma_location; // chroma location
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -22,6 +22,8 @@
+ #include <math.h>
+ #include <assert.h>
+ #include <stdatomic.h>
++
++#include "config.h"
+ 
+ #include <libavutil/buffer.h>
+ #include <libavutil/common.h>
+@@ -415,6 +417,9 @@
+ {
+     struct mp_decoder_list *list = talloc_zero(NULL, struct mp_decoder_list);
+     vd_lavc.add_decoders(list);
++#if HAVE_EDGE264MVC
++    vd_edge264mvc.add_decoders(list);
++#endif
+     return list;
+ }
+ 
+@@ -423,6 +428,7 @@
+     struct mp_decoder_list *list = talloc_zero(NULL, struct mp_decoder_list);
+     ad_lavc.add_decoders(list);
+     ad_orender.add_decoders(list);
++    ad_av3a.add_decoders(list);
+     return list;
+ }
+ 
+@@ -439,6 +445,7 @@
+     struct mp_decoder_list *list = NULL;
+     char *user_list = NULL;
+     char *fallback = NULL;
++    const char *selection = NULL;
+ 
+     if (p->codec->type == STREAM_VIDEO) {
+         driver = &vd_lavc;
+@@ -479,6 +486,16 @@
+     if (!list) {
+         struct mp_decoder_list *full = talloc_zero(NULL, struct mp_decoder_list);
+         driver->add_decoders(full);
++#if HAVE_EDGE264MVC
++        if (driver == &vd_lavc) {
++            vd_edge264mvc.add_decoders(full);
++            if (p->codec->mvc_3d &&
++                (!user_list || !user_list[0] || !strcmp(user_list, "auto")))
++                selection = "edge264mvc,h264";
++        }
++#endif
++        if (driver == &ad_lavc)
++            ad_av3a.add_decoders(full);
+         // 仅显式选择时加入候选，初始化失败后继续原有的 FFmpeg 解码。
+         if (driver == &ad_lavc && ((user_list && !strcmp(user_list, "orender")) ||
+             (p->codec->codec && !strcmp(p->codec->codec, "iamf"))))
+@@ -486,7 +503,8 @@
+         const char *codec = p->codec->codec;
+         if (codec && strcmp(codec, "null") == 0)
+             codec = fallback;
+-        list = mp_select_decoders(p->log, full, codec, user_list);
++        list = mp_select_decoders(p->log, full, codec,
++                                  selection ? selection : user_list);
+         talloc_free(full);
+     }
+ 
+@@ -496,8 +514,15 @@
+         struct mp_decoder_entry *sel = &list->entries[n];
+         MP_VERBOSE(p, "Opening decoder %s\n", sel->decoder);
+ 
+-        const struct mp_decoder_fns *selected =
+-            driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0 ? &ad_orender : driver;
++        const struct mp_decoder_fns *selected = driver;
++        if (driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0)
++            selected = &ad_orender;
++        if (driver == &ad_lavc && strcmp(sel->decoder, "av3a") == 0)
++            selected = &ad_av3a;
++#if HAVE_EDGE264MVC
++        if (driver == &vd_lavc && strcmp(sel->decoder, "edge264mvc") == 0)
++            selected = &vd_edge264mvc;
++#endif
+         p->decoder = selected->create(p->decf, p->codec, sel->decoder);
+         if (p->decoder) {
+             p->codec->decoder = talloc_strdup(p->codec, sel->decoder);
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -94,6 +94,13 @@
+     // int*: extra hw surfaces retained
+     VDCTRL_SET_EXTRA_HW_FRAMES,
+     VDCTRL_CHECK_FORCED_EOF,
++    // struct mp_audio_av3a_info_request*
++    ADCTRL_GET_AUDIO_AV3A_INFO,
++};
++
++struct mp_audio_av3a_info_request {
++    char *buffer;
++    size_t buffer_size;
+ };
+ 
+ int mp_decoder_wrapper_control(struct mp_decoder_wrapper *d,
+@@ -123,8 +130,10 @@
+ };
+ 
+ extern const struct mp_decoder_fns vd_lavc;
++extern const struct mp_decoder_fns vd_edge264mvc;
+ extern const struct mp_decoder_fns ad_lavc;
+ extern const struct mp_decoder_fns ad_orender;
++extern const struct mp_decoder_fns ad_av3a;
+ extern const struct mp_decoder_fns ad_spdif;
+ extern const struct mp_decoder_fns ad_dsd;
+ 
+--- a/meson.build
++++ b/meson.build
+@@ -60,9 +60,11 @@
+     'audio/chmap.c',
+     'audio/chmap_avchannel.c',
+     'audio/chmap_sel.c',
++    'audio/decode/ad_av3a.c',
+     'audio/decode/ad_dsd.c',
+     'audio/decode/ad_lavc.c',
+     'audio/decode/ad_orender.c',
++    'audio/decode/av3a_common.c',
+     'audio/out/ao_asio.c',
+     'audio/decode/ad_spdif.c',
+     'audio/filter/af_drop.c',
+@@ -99,6 +101,7 @@
+     'demux/cue.c',
+     'demux/cache.c',
+     'demux/demux.c',
++    'demux/demux_av3a.c',
+     'demux/demux_cue.c',
+     'demux/demux_disc.c',
+     'demux/demux_edl.c',
+@@ -374,6 +377,12 @@
+ 
+ features += {'disable-packet-pool': get_option('disable-packet-pool')}
+ 
++edge264mvc_opt = get_option('edge264mvc')
++features += {'edge264mvc': edge264mvc_opt.enabled()}
++if edge264mvc_opt.enabled()
++    sources += files('video/decode/vd_edge264mvc.c')
++endif
++
+ libdl = dependency('dl', required: false)
+ features += {'libdl': libdl.found()}
+ if features['libdl']
+@@ -1852,7 +1861,16 @@
+ minor = client_h_define.split('|')[1].strip('() ')
+ client_api_version = major + '.' + minor + '.0'
+ 
+-libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
++edge264mvc_objects = []
++if edge264mvc_opt.enabled()
++    edge264mvc_lib = static_library('edge264mvc_bundled',
++        files('third_party/edge264mvc/src/edge264mvc.c'),
++        c_args: ['-std=gnu11', '-fwrapv', '-flax-vector-conversions',
++                 '-Wno-override-init'],
++        pic: true)
++    edge264mvc_objects = edge264mvc_lib.extract_all_objects()
++endif
++libmpv = library('mpv', sources, objects: edge264mvc_objects, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
+                  include_directories: incdir_public,
+                  link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']),
+                  version: client_api_version, install: get_option('libmpv'),
+--- a/meson.options
++++ b/meson.options
+@@ -13,6 +13,7 @@
+ option('dvbin', type: 'feature', value: 'auto', description: 'DVB input module')
+ option('dvda', type: 'feature', value: 'auto', description: 'DVD-Audio support (libdvdread)')
+ option('dvdnav', type: 'feature', value: 'auto', description: 'dvdnav support')
++option('edge264mvc', type: 'feature', value: 'enabled', description: 'edge264-mvc H.264 MVC software decoder')
+ option('iconv', type: 'feature', value: 'auto', description: 'iconv')
+ option('javascript', type: 'feature', value: 'auto', description: 'Javascript (MuJS backend)')
+ option('jpeg', type: 'feature', value: 'auto', description: 'libjpeg image writer')
+--- a/options/options.c
++++ b/options/options.c
+@@ -74,8 +74,10 @@
+ extern const struct m_sub_options demux_sbr_conf;
+ #endif
+ extern const struct m_sub_options vd_lavc_conf;
++extern const struct m_sub_options vd_edge264mvc_conf;
+ extern const struct m_sub_options ad_lavc_conf;
+ extern const struct m_sub_options ad_orender_conf;
++extern const struct m_sub_options ad_av3a_conf;
+ extern const struct m_sub_options hwdec_conf;
+ extern const struct m_sub_options input_config;
+ extern const struct m_sub_options encode_config;
+@@ -712,8 +714,10 @@
+ 
+     {"", OPT_SUBSTRUCT(dec_wrapper, dec_wrapper_conf)},
+     {"", OPT_SUBSTRUCT(vd_lavc_params, vd_lavc_conf)},
++    {"", OPT_SUBSTRUCT(vd_edge264mvc_params, vd_edge264mvc_conf)},
+     {"ad-orender", OPT_SUBSTRUCT(ad_orender_params, ad_orender_conf)},
+     {"ad-lavc", OPT_SUBSTRUCT(ad_lavc_params, ad_lavc_conf)},
++    {"ad-av3a", OPT_SUBSTRUCT(ad_av3a_params, ad_av3a_conf)},
+ 
+     {"", OPT_SUBSTRUCT(hwdec_opts, hwdec_conf)},
+ 
+--- a/options/options.h
++++ b/options/options.h
+@@ -399,8 +399,10 @@
+     struct stream_opts *stream_opts;
+ 
+     struct vd_lavc_params *vd_lavc_params;
++    struct vd_edge264mvc_params *vd_edge264mvc_params;
+     struct ad_lavc_params *ad_lavc_params;
+     struct ad_orender_params *ad_orender_params;
++    struct ad_av3a_params *ad_av3a_params;
+ 
+     struct hwdec_opts *hwdec_opts;
+ 
+--- a/player/command.c
++++ b/player/command.c
+@@ -2161,6 +2161,25 @@
+     int r = property_audiofmt(frame, action, arg);
+     talloc_free(frame);
+     return r;
++}
++
++static int mp_property_audio_av3a_info(void *ctx, struct m_property *prop,
++                                       int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    struct track *track = mpctx->current_track[0][STREAM_AUDIO];
++    struct mp_decoder_wrapper *dec = track ? track->dec : NULL;
++    if (!dec)
++        return M_PROPERTY_UNAVAILABLE;
++
++    char info[16384];
++    struct mp_audio_av3a_info_request request = {
++        .buffer = info,
++        .buffer_size = sizeof(info),
++    };
++    if (mp_decoder_wrapper_control(dec, ADCTRL_GET_AUDIO_AV3A_INFO, &request) != CONTROL_OK)
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_strdup_ro(action, arg, info);
+ }
+ 
+ static struct track* track_next(struct MPContext *mpctx, enum stream_type type,
+@@ -4953,6 +4972,7 @@
+     M_PROPERTY_ALIAS("audio-codec", "current-tracks/audio/codec-desc"),
+     {"audio-params", mp_property_audio_params},
+     {"audio-out-params", mp_property_audio_out_params},
++    {"audio-av3a-content-info", mp_property_audio_av3a_info},
+     {"aid", mp_property_switch_track, .priv = (void *)(const int[]){0, STREAM_AUDIO}},
+     {"audio-device", mp_property_audio_device},
+     {"audio-device-list", mp_property_audio_devices},
+@@ -5126,7 +5146,8 @@
+     E(MPV_EVENT_AUDIO_RECONFIG, "audio-format", "audio-codec", "audio-bitrate",
+       "samplerate", "channels", "audio", "volume", "volume-gain", "mute",
+       "current-ao", "audio-codec-name", "audio-params", "track-list", "current-tracks",
+-      "audio-out-params", "volume-max", "volume-gain-min", "volume-gain-max", "mixer-active"),
++      "audio-out-params", "audio-av3a-content-info", "volume-max", "volume-gain-min",
++      "volume-gain-max", "mixer-active"),
+     E(MPV_EVENT_SEEK, "seeking", "core-idle", "eof-reached"),
+     E(MPV_EVENT_PLAYBACK_RESTART, "seeking", "core-idle", "eof-reached"),
+     E(MP_EVENT_METADATA_UPDATE, "metadata", "filtered-metadata", "media-title"),

@@ -1,0 +1,8 @@
+bookmark_entries=1
+bookmark_paths=["书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv"]
+resume_path=书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv
+resume_position=14s
+bookmark_entries_after_resave=2
+bookmark_paths_after_resave=["书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv", "书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv"]
+latest_path=书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv
+latest_position=4s

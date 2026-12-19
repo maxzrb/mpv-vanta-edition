@@ -44,7 +44,7 @@ def fixture(transfer='iec61966-2-1',matrix=9,frames=48):
             row=b''.join(struct.pack('<H',codes[line*COLS+column][plane])*TILE for column in range(COLS))
             raw+=row*TILE
     raw_path.write_bytes(raw)
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
         '-stream_loop','-1','-f','rawvideo','-pixel_format','yuv444p16le','-video_size',f'{w}x{h}',
         '-framerate','24','-color_range','pc','-colorspace','bt2020nc' if matrix==9 else 'bt709',
         '-color_primaries','bt2020' if matrix==9 else 'bt709','-color_trc',transfer,'-i',str(raw_path),
@@ -52,7 +52,7 @@ def fixture(transfer='iec61966-2-1',matrix=9,frames=48):
         '-pix_fmt','yuv444p16le','-color_range','pc','-colorspace','bt2020nc' if matrix==9 else 'bt709',
         '-color_primaries','bt2020' if matrix==9 else 'bt709','-color_trc',transfer,
         str(path)],check=True,timeout=90)
-    verify=subprocess.check_output([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-threads','1',
+    verify=subprocess.check_output([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-threads','1',
         '-i',str(path),'-frames:v','1','-pix_fmt','yuv444p16le','-f','rawvideo','-'],timeout=20)
     assert verify==raw
     return dict(path=path,raw=raw,width=w,height=h,decoded=decoded[:len(samples)],samples=samples,

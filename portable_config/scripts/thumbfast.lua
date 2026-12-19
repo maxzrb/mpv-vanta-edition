@@ -315,6 +315,18 @@ end
 
 local mpv_path = options.mpv_path
 
+-- Windows 便携版默认复用当前核心，防止从工作目录或 PATH 启动旧版。
+if os_name == 'windows' and mpv_path == 'mpv' and mp.get_property('current-vo') ~= 'libmpv'
+        and not mp.get_property_native('user-data/frontend/name') then
+    local candidate = mp.command_native({'expand-path', '~~exe_dir/mpv.exe'})
+    local file = candidate and mp.utils.file_info(candidate)
+    if not file or not file.is_file then
+        mp.msg.error('无法定位便携版 mpv.exe，缩略图已停用')
+        return
+    end
+    mpv_path = candidate
+end
+
 if mpv_path == "mpv" then
     local frontend_name = mp.get_property_native("user-data/frontend/name")
     if frontend_name == "mpv.net" then

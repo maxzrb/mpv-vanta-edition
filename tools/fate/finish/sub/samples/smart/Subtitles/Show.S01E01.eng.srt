@@ -1,0 +1,7 @@
+1
+00:00:00,500 --> 00:00:04,500
+First episode subtitle, not for episode two
+
+2
+00:00:18,000 --> 00:00:23,500
+First episode subtitle, not for episode two

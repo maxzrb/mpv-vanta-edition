@@ -22,12 +22,12 @@ def fixture(bits,kind):
     name=f'range-dense-{bits}-{kind}'
     path=OUT/(name+'.yuv');path.write_bytes(raw*24)
     media=OUT/(name+'.mkv')
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
         '-f','rawvideo','-pixel_format',f'yuv444p{bits}le','-video_size',f'{W}x{H}','-framerate','24',
         '-color_range','pc','-colorspace','bt709','-color_primaries','bt709','-color_trc','iec61966-2-1',
         '-i',str(path),'-c:v','ffv1','-threads','1','-pix_fmt',f'yuv444p{bits}le',
         '-color_range','pc','-colorspace','bt709','-color_primaries','bt709','-color_trc','iec61966-2-1',str(media)],check=True,timeout=20)
-    decoded=subprocess.check_output([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
+    decoded=subprocess.check_output([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
         '-i',str(media),'-frames:v','1','-pix_fmt',f'yuv444p{bits}le','-color_range','pc','-f','rawvideo','-'],timeout=20)
     assert decoded==raw, '夹具编码或元数据改变了原码值'
     return media,raw

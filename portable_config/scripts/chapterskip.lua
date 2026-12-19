@@ -817,6 +817,7 @@ local function add_active_skip(s)
 end
 
 local function chapterskip(_, current)
+    if mp.get_property_native('user-data/episode-preferences/control/chapterskip') then return end
     if o.mode == "none" then return end
     for category in string.gmatch(o.categories, "([^;]+)") do
         local name, patterns = string.match(category, " *([^+>]*[^+> ]) *[+>](.*)")
@@ -891,6 +892,7 @@ local function chapterskip(_, current)
 end
 
 local function check_skip()
+    if mp.get_property_native('user-data/episode-preferences/control/chapterskip') then return end
     local path = mp.get_property("path")
     if not path then return end
 
@@ -1162,7 +1164,8 @@ mp.add_hook('on_unload', 10, function()
         skip_timer:kill()
         skip_timer = nil
     end
-    if chapter_skip and next(chapter_skip) ~= nil then
+    if not mp.get_property_native('user-data/episode-preferences/control/chapterskip')
+        and chapter_skip and next(chapter_skip) ~= nil then
         write_history(mp.get_property("path"))
     end
     state = {}

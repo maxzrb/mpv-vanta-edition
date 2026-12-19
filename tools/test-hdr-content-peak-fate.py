@@ -43,14 +43,14 @@ def fixture():
         params = ('lossless=1:repeat-headers=1:pools=1:frame-threads=1:log-level=error:'
             'master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,10):'
             f'max-cll={peak},{55 if peak else 0}')
-        subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+        subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
             '-f', 'rawvideo', '-pixel_format', 'yuv444p10le', '-video_size', f'{size}x{size}',
             '-framerate', str(SAMPLE['fps']), '-color_range', 'tv', '-colorspace', 'bt2020nc',
             '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-i', str(source),
             '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', params,
             '-color_range', 'tv', '-colorspace', 'bt2020nc', '-color_primaries', 'bt2020',
             '-color_trc', 'smpte2084', str(target)], check=True, timeout=30)
-        decoded = subprocess.check_output([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel',
+        decoded = subprocess.check_output([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel',
             'error', '-i', str(target), '-frames:v', '1', '-pix_fmt', 'yuv444p10le', '-f', 'rawvideo', '-'], timeout=15)
         assert decoded == raw, 'HEVC 无损回读改变了固定样本'
         media[peak] = target

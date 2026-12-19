@@ -34,6 +34,7 @@ addons.setup_addons()
 
 --these need to be below the addon setup in case any parsers add custom entries
 setup.extensions_list()
+if package.config:sub(1,1)==string.char(92) then require 'modules.file-actions' end
 keybinds.setup_keybinds()
 
 -- property observers

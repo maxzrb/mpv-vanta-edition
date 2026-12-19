@@ -1,4 +1,5 @@
 local mp = require 'mp'
+local options = require 'modules.options'
 local msg = require 'mp.msg'
 local utils = require 'mp.utils'
 
@@ -171,6 +172,7 @@ local function update_list(moving_adjacent, parse_properties)
     if moving_adjacent then cursor.select_prev_directory()
     else cursor.select_playing_item() end
     g.state.prev_directory = g.state.directory
+    if options.set_user_data then mp.set_property_number('user-data/file_browser/count', #list) end
 end
 
 ---rescans the folder and updates the list.
@@ -188,6 +190,7 @@ function scanning.rescan(nav_type, cb, parse_properties)
 
     g.state.empty_text = "~"
     g.state.list = {}
+    if options.set_user_data then mp.set_property_native('user-data/file_browser/count', nil) end
     cursor.disable_select_mode()
     ass.update_ass()
 

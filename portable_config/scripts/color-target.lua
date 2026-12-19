@@ -2,6 +2,8 @@
 -- License: MIT
 local mp = require 'mp'
 local msg = require 'mp.msg'
+local has_store, safe_file = pcall(dofile, mp.find_config_file('script-modules/safe-file.lua')
+    or mp.command_native({'expand-path','~~/script-modules/safe-file.lua'}))
 local utils = require 'mp.utils'
 local options = require 'mp.options'
 local o = {verify_timeout=3, hdr_backend='scrgb', hdr_peak=0, hdr_contrast='auto', pipeline='standard', native_3fp_sdr=true}
@@ -16,8 +18,16 @@ local has_3fp_sdr=mp.get_property_native('hq-3fp-sdr-peak')~=nil
 if has_3fp_sdr then keys[#keys+1]='hq-3fp-sdr-peak' end
 local has_3fp_color=mp.get_property_native('hq-3fp-color')~=nil
 if has_3fp_color then keys[#keys+1]='hq-3fp-color' end
+local has_tunnel=mp.get_property_native('dovi-tunnel')~=nil
+if has_tunnel then keys[#keys+1]='dovi-tunnel';keys[#keys+1]='dovi-tunnel-gui-peak' end
 local has_cb1=mp.get_property_native('cb1-hdr10')~=nil and mp.get_property_native('cb1-sdr')~=nil
 if has_cb1 then keys[#keys+1]='cb1-hdr10';keys[#keys+1]='cb1-sdr' end
+local presets=dofile(mp.find_config_file('script-modules/vision-monitor-presets.lua') or
+    utils.join_path(utils.split_path(debug.getinfo(1,'S').source:gsub('^@','')),'../script-modules/vision-monitor-presets.lua'))
+local custom, source_kind, tuning_mode = {}, 'sdr', 'sdr'
+local global_keys={'tone-mapping','gamut-mapping-mode','image-lut','target-lut','brightness','contrast','gamma','saturation','hue','dither-depth'}
+for _,key in ipairs(global_keys) do keys[#keys+1]=key end
+keys[#keys+1]='hdr-peak-percentile'
 local baseline, owned, drift, observed = {},{},{},{}
 local dynamic_hdr_tracks = {}
 local playback_retry
@@ -38,6 +48,19 @@ local pipeline_names={standard='标准',cb1='CB1 杜比视界',hq='HQ 高色准'
 local pipeline=pipeline_names[o.pipeline] and o.pipeline or 'standard'
 local stability=true
 local cb1_target
+local cb1 = {output='auto', white=100, peak=0, black=-1}
+local function valid_cb1(key, value)
+    if key == 'output' then return value == 'auto' or value == 'sdr' or value == 'hdr' end
+    if type(value) ~= 'number' then return false end
+    if key == 'white' then return value == 100 or value == 200 end
+    if key == 'peak' then return value == 0 or value >= 100 and value <= 10000 and value % 1 == 0 end
+    if key == 'black' then return value == -1 or value == 0 or value >= .001 and value <= 1 end
+end
+local function cb1_contrast(peak, automatic)
+    if cb1.black == -1 then return automatic end
+    if cb1.black == 0 then return 'inf' end
+    return tostring(math.floor(peak / cb1.black + .5))
+end
 -- 启动时显式指定的表尺寸属于用户覆盖；保留诊断／高级命令行的可重复性。
 local hq_sizes={}
 local sdr_contrast=mp.get_property('target-contrast','auto')
@@ -49,6 +72,12 @@ if pipeline_file then
     if type(saved)=='table' then
         if pipeline_names[saved.pipeline] then pipeline=saved.pipeline
         else msg.error('色彩模式偏好格式错误，使用配置默认模式') end
+        if type(saved.custom)=='table' and next(saved.custom) then custom=saved.custom end
+        if type(saved.cb1) == 'table' then
+            for key, value in pairs(saved.cb1) do
+                if valid_cb1(key, value) then cb1[key] = value end
+            end
+        end
         if type(saved.stability)=='boolean' then stability=saved.stability end
     else msg.error('色彩模式偏好格式错误，使用配置默认模式') end
 end
@@ -61,15 +90,14 @@ local function ApplyStability()
 end
 ApplyStability()
 local function SavePipeline()
-    local file,err=io.open(pipeline_path,'w')
-    if not file then return false,'保存色彩模式失败：'..tostring(err) end
-    local ok,write_err=file:write(utils.format_json({pipeline=pipeline,stability=stability}));file:close()
-    return ok~=nil,write_err
+    if not has_store then return false,tostring(safe_file) end
+    return safe_file.write(pipeline_path,utils.format_json({
+        pipeline=pipeline,stability=stability,cb1=cb1,custom=custom}))
 end
 local f=io.open(preference_path,'r')
 if f then
     local saved=utils.parse_json(f:read('*a'));f:close()
-    if type(saved)=='table' then preferences=saved else msg.error('显示器偏好文件格式错误，使用当前会话基线') end
+    if type(saved)=='table' and next(saved) then preferences=saved elseif type(saved)=='table' then preferences={} else msg.error('显示器偏好文件格式错误，使用当前会话基线') end
 end
 local function Display()
     local d=mp.get_property_native('user-data/display-info',{}) or {}
@@ -138,11 +166,17 @@ local function SavePreference(key,value)
     for k,v in pairs(Preference()) do updated[k]=v end
     updated[key]=value;preferences[id]=updated
     if key=='icc' then updated.icc_context=value and IccContext() or nil end
-    local file,err=io.open(preference_path,'w')
-    if not file then preferences[id]=previous;return false,'保存显示器偏好失败：'..tostring(err) end
-    local ok,write_err=file:write(utils.format_json(preferences)); file:close()
+    local ok,err=safe_file.write(preference_path,utils.format_json(preferences))
     if not ok then preferences[id]=previous end
-    return ok~=nil,write_err
+    return ok,err
+end
+-- 预设按屏幕，原有 ICC 与手动峰值仍按屏幕和系统模式分别保存。
+local function Monitor()
+    local d=Display()
+    local id=SystemColor().identity or d.uid
+    local key=id and id~='' and 'monitor|'..id or nil
+    local entry=preferences[key] or {}
+    return entry,key,presets.resolve(entry,{max=tonumber(d['max-luminance']),fall=tonumber(d['max-full-frame-luminance'])})
 end
 local function Peak()
     local d=Display(); local p=Preference()
@@ -150,6 +184,8 @@ local function Peak()
     local id=DisplayKey()
     if not legacy_peak_display and id and tonumber(o.hdr_peak)>0 then legacy_peak_display=id end
     if id and id==legacy_peak_display and tonumber(o.hdr_peak)>0 then return tonumber(o.hdr_peak),'配置指定（仅绑定首次识别的显示器及模式）' end
+    local _,_,profile=Monitor()
+    if tonumber(profile.peak) then return tonumber(profile.peak),'显示器预设' end
     return tonumber(d['max-luminance']),'驱动／系统'
 end
 local function Cancel()
@@ -215,7 +251,44 @@ local function RestorePlayback(snapshot)
     if not ok then errors[#errors+1]='恢复暂停：'..tostring(err) end
     return #errors==0,table.concat(errors,'\n')
 end
+local calibrate=dofile(utils.join_path(utils.split_path(debug.getinfo(1,'S').source:gsub('^@','')),'../script-modules/output-calibration.lua'))
+local function Customize(v)
+    local entry,_,profile=Monitor()
+    if has_tunnel then v['dovi-tunnel-gui-peak']=custom['dovi-tunnel-gui-peak'] end
+    if has_tunnel and custom.dv then
+        v['dovi-tunnel']=custom.dv=='tv-led' and source_kind=='dv' and requested=='auto'
+        if v['dovi-tunnel'] and mp.get_property('gpu-api')=='d3d11' then
+            v['d3d11-output-format'],v['d3d11-output-csp']='rgba8','srgb'
+            v['target-colorspace-hint']=false
+        end
+    end
+    local desktop=SystemColor().mode=='hdr' or select(2,Display())
+    local hdr=v['target-trc']=='pq' or (v['target-trc']=='scrgb' and not v['hq-3fp-sdr-peak'])
+    tuning_mode=hdr and (source_kind=='dv' and 'dv' or 'hdr') or (desktop and 'sdr_hdr' or 'sdr')
+    if not hdr and source_kind~='sdr' and profile.percentile then
+        v['hdr-peak-percentile'],v['hdr-contrast-recovery']=profile.percentile,profile.recovery
+    end
+    if hdr and profile.black=='0' and not v['cb1-hdr10'] then v['target-contrast']='inf' end
+    if desktop and source_kind=='sdr' and not hdr and v['target-trc']~='scrgb' and not v['icc-profile-auto'] and v['icc-profile']=='' then
+        -- Windows 在 HDR 桌面按 sRGB 解读 SDR 窗口。启用时明确编码为 sRGB，关闭时保留片源码值。
+        v['target-trc']='srgb';v['target-prim']='bt.709';v['target-colorspace-hint']=false
+        v['treat-srgb-as-power22']='no';v['hq-3fp-color']=nil
+        v['sdr-adjust-gamma']=custom.desktop=='no' and 'no' or 'yes'
+        if custom.desktop~='no' then v['target-contrast']=profile.contrast end
+    end
+    for _,key in ipairs(global_keys) do if custom[key]~=nil then v[key]=custom[key] end end
+    for _,key in ipairs({'hdr-compute-peak','target-colorspace-hint-mode'}) do
+        if custom[key] then v[key]=custom[key] end
+    end
+    if hdr and source_kind=='sdr' and custom.sdr=='hdr' then v['inverse-tone-mapping']=true end
+    if hdr and source_kind=='hdr' and custom.hdr=='source' then
+        v['target-colorspace-hint-mode']='source';v['tone-mapping']='clip';v['gamut-mapping-mode']='clip'
+        v['hdr-compute-peak']='no';v['target-peak']='auto'
+    end
+    return presets.values(entry,tuning_mode)
+end
 local function Update(values)
+    local tune=values and Customize(values)
     if playback_retry then
         local resumed,resume_err=RestorePlayback(playback_retry)
         if not resumed then return false,resume_err end
@@ -351,6 +424,7 @@ local function Update(values)
             end
         end
     end
+    if #errors==0 then calibrate(tune,values and values['target-trc'],tuning_mode) end
     return #errors==0,table.concat(errors,'\n')
 end
 local last_published
@@ -367,14 +441,17 @@ Publish=function(status)
     end
     if playback_retry then pending[#pending+1]='视频轨／播放位置／暂停' end
     local target=mp.get_property_native('video-target-params',{}) or {}
-    local cb1_mapping=pipeline=='cb1' and cb1_target and target['cb1-mapping']==cb1_target
+    local cb1_mapping=cb1_target and target['cb1-mapping']==cb1_target
         and actual['cb1-'..cb1_target]==true and cb1_target or nil
     local stability_state
     if has_stability then stability_state=stability end
-    local payload={
+    local entry,key,profile=Monitor()
+    local tunnel=actual['dovi-tunnel'] and (target['cb1-mapping']=='tv-led' and '直出中' or source_kind=='dv' and '播放器映射' or '待机') or '关闭'
+    local payload={tunnel=tunnel,custom=custom,preset=profile.preset,monitor_key=key,signal=source_kind,tuning_mode=tuning_mode,
+        tune=presets.values(entry,tuning_mode),icc=Preference().icc,
         pipeline=pipeline,pipeline_name=pipeline_names[pipeline],
         cb1_available=has_cb1,cb1_target=cb1_target,cb1_mapping=cb1_mapping,
-        cb1_stability=stability_state,
+        cb1_stability=stability_state,cb1_options={output=cb1.output,white=cb1.white,peak=cb1.peak,black=cb1.black},
         mode=mode,requested=requested,status=status_text,reason=reason,manual=manual,
         display=d.name or '未知',display_id=d.uid or '未知',hdr_active=active,hdr_supported=supported,
         hdr_status=d['hdr-status'] or '未知',reported_bits=d['bit-depth'] or '未知',
@@ -384,7 +461,7 @@ Publish=function(status)
         display_color_owner=mode=='standard' and '继承的自动输出' or SystemColor().mode=='wcg' and 'Windows ACM' or '播放器目标／显式 ICC',
         actual_settings=actual,external_overrides=drift,restore_pending=pending,
         actual_target=target,
-        swapchain=mp.get_property_native('display-swapchain') or '未知',
+        swapchain=target.pixelformat or '未知',
         intermediate='gpu-next 自动选择；实际纹理格式见日志',
     }
     -- user-data 写入会通知父节点观察者；相同状态不再次广播，避免反馈循环。
@@ -614,7 +691,7 @@ local function TrustedICC()
 end
 local function Cb1Sdr(failure)
     local v=SdrValues(false)
-    v['target-trc'],v['target-peak'],v['target-contrast']='gamma2.4',100,sdr_contrast
+    v['target-trc'],v['target-peak'],v['target-contrast']=cb1.white == 200 and 'gamma2.2' or 'gamma2.4',cb1.white,cb1_contrast(cb1.white,sdr_contrast)
     v['cb1-hdr10'],v['cb1-sdr']=false,true
     if SystemColor().mode~='hdr' then v['d3d11-output-csp']='auto' end
     local ok,err=Update(v)
@@ -650,6 +727,7 @@ local function Verify(backend,peak,contrast)
     timer=mp.add_timeout(.2,Check)
 end
 local function SelectCb1(choice)
+    if choice=='auto' then choice=cb1.output end
     local eligible=mp.get_property('vo')=='gpu-next' and mp.get_property('gpu-api')=='d3d11'
     if not eligible or not (DolbyProfile() or VideoColor().colormatrix=='dolbyvision') then
         local ok,err=Update(StandardValues())
@@ -665,7 +743,7 @@ local function SelectCb1(choice)
     if choice=='sdr' or not active or not supported then
         return Cb1Sdr(choice=='hdr' and 'Windows HDR 未启用或显示能力未知，使用 SDR 输出' or nil)
     end
-    local peak=Peak()
+    local peak=cb1.peak>0 and cb1.peak or Peak()
     if not peak or not (peak>=80 and peak<=10000) then
         peak=1000
         reason='显示器峰值未知，CB1 HDR10 使用 1000 nit 参考目标'
@@ -674,6 +752,7 @@ local function SelectCb1(choice)
     local minimum=tonumber(d['min-luminance'])
     local ratio=minimum and minimum>0 and peak/minimum
     if contrast=='auto' then contrast=tostring(ratio and ratio>=10 and ratio<=1000000 and ratio or peak/.005) end
+    contrast=cb1_contrast(peak,contrast)
     local v=HdrValues('pq',peak,contrast)
     v['cb1-hdr10'],v['cb1-sdr']=true,false
     local ok,err=Update(v)
@@ -694,9 +773,22 @@ Select=function(choice,origin)
         if ok then mode='原目标';drift={};cb1_target=nil else reason=err;msg.error(err) end
         Publish(ok and '可用' or '失败');return ok
     end
-    if pipeline=='cb1' then return SelectCb1(choice) end
+    local video=VideoColor()
+    source_kind=(DolbyProfile() or video.colormatrix=='dolbyvision') and 'dv' or HdrTransfer(video) and 'hdr' or 'sdr'
+    local route=choice=='auto' and custom[source_kind] or 'auto'
+    local tunnel=route=='tv-led' and has_tunnel
+    if tunnel then route='sdr' end
+    if route~='auto' then choice=route=='source' and 'hdr' or route end
+    local engine=source_kind=='dv' and custom.dvmap or 'auto'
+    local use_cb1=engine=='cb1' or (engine=='auto' and pipeline=='cb1')
+    if tunnel then
+        if use_cb1 then return Cb1Sdr('') end
+        cb1_target=nil
+        return Sdr('')
+    end
+    if use_cb1 and (source_kind=='dv' or route=='auto') then return SelectCb1(choice) end
     cb1_target=nil
-    if pipeline=='standard' then
+    if pipeline=='standard' and route=='auto' and engine=='auto' and not Monitor().preset and not (source_kind=='sdr' and select(2,Display())) then
         local ok,err=Update(StandardValues())
         if ok then mode='standard';Publish('可用')
         else reason=err;Publish('失败');msg.error(err) end
@@ -706,9 +798,10 @@ Select=function(choice,origin)
     local native=Native3fpColor()
     local display_depth=tonumber(d['bit-depth']) or tonumber(SystemColor().bits)
     if native and (not display_depth or display_depth<10) then supported=false end
-    local wanted_hdr=not native or o.hdr_backend=='pq' or WantsScRgb(VideoColor())
+    local wanted_hdr=route=='hdr' or not native or o.hdr_backend=='pq' or WantsScRgb(VideoColor())
     if choice=='auto' then
-        if active and supported and wanted_hdr then choice='hdr'
+        if source_kind=='sdr' and active then choice='sdr'
+        elseif active and supported and wanted_hdr then choice='hdr'
         else
             choice='sdr'
             if not d.uid or d['hdr-status']==nil or d['hdr-supported']==nil then reason='显示器身份／HDR 能力或状态未知，使用 SDR sRGB 基线' end
@@ -727,7 +820,7 @@ Select=function(choice,origin)
                 or '当前 HDR 输出路线需要 D3D11'
             return SdrManaged(why..'，使用 SDR 基线')
         end
-        local backend=o.hdr_backend=='pq' and 'pq' or 'scrgb'
+        local backend=(route=='source' or o.hdr_backend=='pq') and 'pq' or 'scrgb'
         local contrast=o.hdr_contrast;local minimum=tonumber(d['min-luminance'])
         if contrast=='auto' and backend=='scrgb' then
             -- scRGB 是交给系统的工作空间；保留绝对亮度，不按未实测面板黑位抬黑。
@@ -757,7 +850,7 @@ end
 local function SetPipeline(value)
     if not pipeline_names[value] then return end
     if value=='cb1' and not has_cb1 then
-        mp.osd_message('此核心不支持 CB1，请使用已合并 CB1 的 Vanta 主程序',4)
+        mp.osd_message('CB1 不可用',4)
         return false
     end
     local previous,previous_manual,previous_requested,previous_drift,previous_cb1=
@@ -773,6 +866,13 @@ local function SetPipeline(value)
     else mp.osd_message('色彩模式：'..pipeline_names[pipeline],3) end
     return true
 end
+mp.register_script_message('cb1-option',function(key,raw)
+    local value = key == 'output' and raw or tonumber(raw)
+    if not has_cb1 or not valid_cb1(key, value) then return end
+    local previous = cb1[key]
+    cb1[key] = value
+    if not SetPipeline('cb1') then cb1[key] = previous; Publish() end
+end)
 local function SetStability(value)
     if not has_stability then
         mp.osd_message('此核心不支持 CB1 防跳变开关',3)
@@ -795,7 +895,7 @@ mp.register_script_message('toggle-cb1',function()
 end)
 mp.register_script_message('cb1-stability',SetStability)
 mp.register_script_message('toggle-cb1-stability',function() SetStability('toggle') end)
-mp.register_script_message('color-pipeline',SetPipeline)
+mp.register_script_message('color-pipeline',function(value) SetPipeline(value) end)
 mp.register_script_message('cycle-color-pipeline',function()
     local next_pipeline={standard=has_cb1 and 'cb1' or 'hq',cb1='hq',hq='standard'}
     SetPipeline(next_pipeline[pipeline])
@@ -810,6 +910,99 @@ mp.register_script_message('color-select',function(choice,origin)
     Select(choice,origin)
 end)
 mp.register_script_message('color-status',function() Publish();mp.commandv('script-message','show-color-status') end)
+local choices={dv={'auto','sdr','hdr','tv-led'},hdr={'auto','sdr','hdr','source'},sdr={'auto','sdr','hdr'},
+    dvmap={'auto','mpv','cb1'},desktop={'auto','no'}}
+local adjust_labels={brightness='明度',contrast='对比度',gamma='伽马',saturation='饱和度',hue='色相'}
+mp.register_script_message('color-custom',function(key,value,feedback)
+    if adjust_labels[key] or key=='reset-adjust' then
+        local values={}
+        if key=='reset-adjust' then
+            for name in pairs(adjust_labels) do values[name]=0 end
+        else
+            if value=='inc' or value=='dec' then
+                value=math.max(-100,math.min(100,mp.get_property_number(key,0)+(value=='inc' and 1 or -1)))
+            end
+            local n=tonumber(value)
+            if not n or n~=math.floor(n) or math.abs(n)>100 then return end
+            values[key]=n
+        end
+        -- 不直接修改已发布的偏好表。多项还原和单项调色共用同一回滚路径。
+        local previous, candidate, applied = custom, {}, {}
+        for name, n in pairs(previous) do candidate[name] = n end
+        local function rollback(err)
+            custom = previous
+            for name, n in pairs(applied) do
+                local restored, why = mp.set_property_number(name, n)
+                if not restored then msg.error('恢复调色失败：' .. tostring(why)) end
+            end
+            Publish()
+            msg.error(tostring(err))
+            mp.osd_message('调色保存失败', 3)
+        end
+        for name, n in pairs(values) do
+            local before = mp.get_property_number(name)
+            if before == nil then return rollback('无法读取调色参数：' .. name) end
+            local ok, err = mp.set_property_number(name, n)
+            if not ok then return rollback(err) end
+            applied[name], candidate[name] = before, n
+        end
+        custom = candidate
+        local ok, err = SavePipeline()
+        if not ok then return rollback(err) end
+        Publish()
+        if feedback=='osd' then mp.osd_message(adjust_labels[key]..' '..values[key])
+        elseif key=='reset-adjust' then mp.osd_message('调色已还原') end
+        return
+    end
+    if value=='tv-led' and not has_tunnel then return end
+    local previous=custom[key]
+    if choices[key] then
+        local found=false
+        for _,id in ipairs(choices[key]) do if id==value then found=true end end
+        if not found then return end
+    elseif key=='image-lut' or key=='target-lut' then
+        if value~='' and (not value:lower():match('%.cube$') or not utils.file_info(value)) then return end
+    elseif key=='dovi-tunnel-gui-peak' then
+        value=tonumber(value);if not value or value<10 or value>10000 then return end
+    elseif key=='dither-depth' then
+        value=tostring(value)
+        if not ({auto=true,no=true,['8']=true,['10']=true,['12']=true})[value] then return end
+    elseif key~='tone-mapping' and key~='gamut-mapping-mode' and key~='hdr-compute-peak' and key~='target-colorspace-hint-mode' then return end
+    custom[key]=value
+    if not Select('auto') then custom[key]=previous;Select('auto');return end
+    local ok,err=SavePipeline()
+    if not ok then msg.error(err);mp.osd_message(err,3) end
+end)
+mp.register_script_message('monitor-set',function(key,value)
+    local entry,id=Monitor()
+    if not id then mp.osd_message('未识别显示器',3);return end
+    local updated=next(entry) and utils.parse_json(utils.format_json(entry)) or {}
+    if key=='preset' then
+        if presets.find(value).id~=value then return end
+        updated.preset=value
+        if value=='auto' then updated.preset=nil end
+    elseif key=='reset' then presets.reset(updated,tuning_mode)
+    else
+        local n=tonumber(value);local valid=false
+        for _,field in ipairs(presets.fields) do
+            if key==field.id then
+                -- 点击时读取当前显示器的实际值，连续操作不依赖菜单刷新时机。
+                if value=='neutral' then n=field.neutral
+                elseif value=='inc' or value=='dec' then
+                    local current=presets.values(entry,tuning_mode)[key]
+                    n=tonumber(string.format('%.3f',current+(value=='inc' and .01 or -.01)))
+                end
+                valid=n and n>=field.low and n<=field.high
+                break
+            end
+        end
+        if not valid or not presets.set(updated,tuning_mode,key,n) then return end
+    end
+    preferences[id]=updated
+    local ok,err=safe_file.write(preference_path,utils.format_json(preferences))
+    if not ok then preferences[id]=entry;msg.error(err);return end
+    Select(requested);Publish()
+end)
 mp.register_script_message('color-peak',function(value)
     local peak=tonumber(value)
     if not peak or peak<0 or peak>10000 then mp.osd_message('输入显示器峰值（1～10000 nit），输入 0 使用系统值',4);return end
@@ -819,11 +1012,13 @@ mp.register_script_message('color-peak',function(value)
     Select(requested=='auto' and 'auto' or 'hdr');Publish()
 end)
 mp.register_script_message('color-icc',function(path)
-    if not path or path=='' then return end
-    local ok,err=SavePreference('icc',mp.command_native({'expand-path',path}))
+    if not path then return end
+    local file
+    if path=='auto' then file=true elseif path~='' then file=mp.command_native({'expand-path',path}) end
+    local ok,err=SavePreference('icc',file)
     if not ok then msg.error(err);mp.osd_message(err,4);return end
     if pipeline~='hq' and not SetPipeline('hq') then return end
-    Select('icc')
+    Select(file and 'icc' or 'auto')
 end)
 for _,key in ipairs(keys) do
     mp.observe_property(key,'native',function()
@@ -902,6 +1097,7 @@ mp.register_event('start-file',function()
 end)
 mp.register_event('file-loaded',function()
     if not manual and requested=='auto' then Select('auto','internal')
+    elseif manual and not next(drift) then Select(requested,'display')
     elseif pipeline=='cb1' and requested=='hdr' then Select('hdr','display')
     elseif requested=='hdr' and mode=='准备 HDR 输出' then
         local peak=Peak();if peak then Verify(o.hdr_backend=='pq' and 'pq' or 'scrgb',peak,o.hdr_contrast) end

@@ -29,6 +29,8 @@ function TopBar:init()
 	local min = {icon = 'minimize', command = function() mp.command('cycle window-minimized') end}
 	self.buttons = options.top_bar_controls == 'left' and {close, max, min} or {min, max, close}
 
+	-- 顶栏存在时由 uosc 独占窗口按钮，卸载顶栏后交还独立控件。
+	self:register_disposer(function() mp.set_property_native('user-data/uosc/window-buttons', nil) end)
 	self:register_observers()
 	self:decide_enabled()
 	self:update_dimensions()
@@ -92,6 +94,7 @@ function TopBar:decide_enabled()
 		self.enabled = options.top_bar == 'always'
 	end
 	self.enabled = self.enabled and (options.top_bar_controls or options.top_bar_title ~= 'no' or state.has_playlist)
+	mp.set_property_bool('user-data/uosc/window-buttons', not not (self.enabled and options.top_bar_controls))
 end
 
 -- Set titles. Both have to be passed at the same time so that they can be normalized & deduplicated.

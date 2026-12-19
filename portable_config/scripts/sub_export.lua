@@ -6,9 +6,6 @@
 -- key   script-message-to sub_export export-selected-subtitles
 --
 --  Note:
---     Requires FFmpeg in PATH environment variable or edit ffmpeg_path in the script options,
---     for example, by replacing "ffmpeg" with "C:\Programs\ffmpeg\bin\ffmpeg.exe"
---  Note:
 --     The script support subtitles in srt, ass, and sup formats.
 --  Note:
 --     A small circle at the top-right corner is a sign that export is happenning now.
@@ -19,11 +16,12 @@
 
 local msg = require 'mp.msg'
 local utils = require 'mp.utils'
+local script_dir = mp.get_script_directory() or utils.split_path(debug.getinfo(1, 'S').source:gsub('^@', ''))
+local runtime = dofile(utils.join_path(script_dir, '../script-modules/ffmpeg-runtime.lua'))
 local options = require "mp.options"
 
 ---- Script Options ----
 local o = {
-    ffmpeg_path = "ffmpeg",
     -- eng=English, chs=Chinese
     language = "eng",
 }
@@ -60,6 +58,8 @@ local function export_selected_subtitles()
     for _, part in ipairs({track.title or '', track.lang or ''}) do
         if part ~= '' then stem = stem .. '.' .. part:gsub('[<>:"/\\|?*%c]', '_') end
     end
+    local ffmpeg = runtime.tool('ffmpeg')
+    if not ffmpeg then return message('缺少 FFmpeg 运行库', 'Missing FFmpeg runtime') end
     local function stage_in(folder)
         local name = utils.join_path(folder, stem)
         local prefix = name .. '.vanta-' .. mp.get_property('pid') .. '-' .. sequence
@@ -75,7 +75,7 @@ local function export_selected_subtitles()
     active = task
     message('正在导出字幕', 'Exporting subtitles')
     task.request = mp.command_native_async({name='subprocess', playback_only=true,
-        args={o.ffmpeg_path,'-nostdin','-y','-loglevel','error','-i',media,'-map','0:' .. track['ff-index'],'-c:s','copy',tmp}},
+        args={ffmpeg,'-nostdin','-y','-loglevel','error','-i',media,'-map','0:' .. track['ff-index'],'-c:s','copy',tmp}},
         function(ok, result)
             if active ~= task then os.remove(tmp);return end
             active = nil

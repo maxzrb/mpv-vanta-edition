@@ -1,0 +1,47 @@
+{
+  "small-window-root": {
+    "size": [480, 270],
+    "media": "finish/health/samples/video.mkv",
+    "description": "480x270 小窗口打开根菜单，检查限高、键盘导航、关闭与播放焦点恢复",
+    "expected_columns": 1,
+    "navigation_steps": 4
+  },
+  "portrait-root": {
+    "size": [360, 700],
+    "media": "finish/health/samples/video.mkv",
+    "description": "360x700 竖屏宽高比打开根菜单，检查单栏边界、导航与焦点恢复",
+    "expected_columns": 1,
+    "navigation_steps": 2
+  },
+  "wide-short-root": {
+    "size": [1000, 260],
+    "media": "finish/health/samples/video.mkv",
+    "description": "1000x260 超宽矮窗打开根菜单，检查纵向约束、滚动导航与关闭清理",
+    "expected_columns": 2,
+    "navigation_steps": 4
+  },
+  "landscape-submenu-back": {
+    "size": [800, 450],
+    "media": "finish/health/samples/video.mkv",
+    "description": "800x450 打开三级级联菜单，检查遮挡、逐级返回、重入与焦点恢复",
+    "child": "画面 > 窗口",
+    "parent": "画面",
+    "expected_columns": 2,
+    "expected_paths": ["画面 > 窗口", "画面", "画面 > 窗口", "画面", "{root}"],
+    "expected_depths": [3, 2, 3, 2, 1, 0]
+  },
+  "landscape-search-return": {
+    "size": [960, 540],
+    "media": "finish/health/samples/video.mkv",
+    "description": "960x540 在根菜单中搜索并取消，检查筛选结果、原行焦点恢复与菜单关闭",
+    "navigation_steps": 3,
+    "query": "窗口",
+    "expected_saved_index": 4,
+    "expected_saved_title": "画面",
+    "expected_columns": {
+      "root": 2,
+      "results": 1,
+      "restored": 2
+    }
+  }
+}

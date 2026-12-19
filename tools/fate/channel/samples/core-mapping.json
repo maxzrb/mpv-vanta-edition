@@ -1,0 +1,57 @@
+{
+  "oracle": "参考用优秀mpv/Yaoplayer-1.1.8-2-内测版/runtime/core-builds/current/Yaoplayer.com",
+  "cases": [
+    {
+      "name": "714-12",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr"
+    },
+    {
+      "name": "714-16",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na"
+    },
+    {
+      "name": "714-24",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na-na-na-na-na-na-na-na-na"
+    },
+    {
+      "name": "916-wave",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br-flc-frc-sl-sr-tfl-tfr-tbl-tbr-tsl-tsr"
+    },
+    {
+      "name": "916-host",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br-sl-sr-flc-frc-tfl-tfr-tsl-tsr-tbl-tbr"
+    },
+    {
+      "name": "222-wave",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br-flc-frc-bc-sl-sr-tc-tfl-tfc-tfr-tbl-tbc-tbr-lfe2-tsl-tsr-bfc-bfl-bfr"
+    },
+    {
+      "name": "custom-reorder-padding",
+      "input": "input-stereo.wav",
+      "map": "na-fl-fr-na"
+    },
+    {
+      "name": "coverage-fallback",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br"
+    },
+    {
+      "name": "device-mismatch",
+      "input": "input-714.wav",
+      "map": "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na",
+      "map_device": "null/other"
+    },
+    {
+      "name": "invalid-map",
+      "input": "input-714.wav",
+      "map": "fl-fr-bogus",
+      "expect_fail": true
+    }
+  ]
+}

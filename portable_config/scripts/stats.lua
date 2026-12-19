@@ -16,6 +16,19 @@ local msg = require 'mp.msg'
 local utils = require 'mp.utils'
 local input = require 'mp.input'
 
+-- 兼容活动配置及 --no-config 单独加载脚本。
+local function load_module(name)
+    local path = mp.find_config_file('script-modules/' .. name)
+    if not path then
+        local directory = mp.get_script_directory() or
+            utils.split_path(debug.getinfo(1, 'S').source:gsub('^@', ''))
+        path = utils.join_path(directory, '../script-modules/' .. name)
+    end
+    return pcall(dofile, path)
+end
+local precision_ok, precision = load_module('render-precision.lua')
+if not precision_ok then msg.error('加载精度说明模块失败：' .. tostring(precision)) end
+
 -- Options
 local o = {
     -- Default key bindings
@@ -1017,24 +1030,19 @@ local function add_video(s)
     local track_type = (track and track.image) and "Image:" or "Video:"
     append(s, "", {prefix=track_type, nl=o.nl .. o.nl, indent=""})
     if track then
+        -- 以当前轨道的实际解码器和硬解后端为准，不能从编码格式或渲染接口推断。
+        local hwdec = mp.get_property_native("hwdec-current")
+        local decoder = track.decoder
         if append(s, track["codec-desc"], {prefix_sep="", nl="", indent=""}) then
             append(s, track["codec-profile"], {prefix="[", nl="", indent=" ", prefix_sep="",
                    no_prefix_markup=true, suffix="]"})
-            if track["codec"] ~= track["decoder"] then
-                append(s, track["decoder"], {prefix="[", nl="", indent=" ", prefix_sep="",
+            if hwdec ~= "no" and track.codec ~= decoder then
+                append(s, decoder, {prefix="[", nl="", indent=" ", prefix_sep="",
                        no_prefix_markup=true, suffix="]"})
             end
         end
 
-        -- hwdec-current 才是当前实际使用的解码路径；gpu-api/current-gpu-context 只代表渲染接口。
-        -- 上游将 no（软解）与空值过滤，导致软解时解码方式整行消失；这里改为始终显示。
-        local hwdec = mp.get_property_native("hwdec-current")
-        local decode_mode = "未知（解码器尚未初始化）"
-        if hwdec == "no" then
-            decode_mode = "软件解码"
-        elseif hwdec and hwdec ~= "" then
-            decode_mode = "硬件解码（" .. hwdec .. "）"
-        end
+        local decode_mode = precision_ok and precision.decode_mode(hwdec, decoder) or "未知"
         append(s, decode_mode, {prefix="解码方式:", nl="",
                indent=o.prefix_sep .. o.prefix_sep})
     end
@@ -1622,6 +1630,8 @@ local function print_page(page, after_scroll)
         mp.osd_message((o.use_ass and ass_start or "") .. ass_content,
                        display_timer.oneshot and o.duration or o.redraw_delay + 1)
     end
+    -- 页面提交后发布实际页码，布局相同的页面也能区分。
+    mp.set_property_number('user-data/stats/page', pages[page].idx)
 end
 
 update_scale = function ()
@@ -1888,6 +1898,8 @@ process_key_binding = function(oneshot)
         display_timer.oneshot = oneshot
         display_timer.timeout = oneshot and o.duration or o.redraw_delay
         add_page_bindings()
+        -- 数字键同时用于调色，首帧显示前先交给统计页。
+        mp.flush_keybindings()
         print_page(curr_page)
         display_timer:resume()
     end
@@ -2281,11 +2293,7 @@ end
 -- ============================================================
 
 -- 按可见会话管理系统采样，异步结果只属于发起查询的文件。
-local metrics_directory = mp.get_script_directory() or
-    utils.split_path(debug.getinfo(1, 'S').source:gsub('^@', ''))
-local metrics_path = mp.find_config_file('script-modules/system_metrics.lua') or
-    utils.join_path(metrics_directory, '../script-modules/system_metrics.lua')
-local metrics_ok, metrics = pcall(dofile, metrics_path)
+local metrics_ok, metrics = load_module('system_metrics.lua')
 mp.set_property('user-data/stats/native-error', metrics_ok and '' or tostring(metrics))
 if not metrics_ok then metrics = nil end
 local gpu_catalog = metrics
@@ -2426,6 +2434,8 @@ end
 local base_remove = remove_page_bindings
 remove_page_bindings = function()
     base_remove()
+    mp.flush_keybindings()
+    mp.set_property_native('user-data/stats/page', nil)
     cancel_samples()
     mp.set_property_bool('user-data/stats/toggled', false)
 end

@@ -13,7 +13,7 @@ FRAMES=96
 
 
 def trial(path,bits,enabled,number):
-    args=[str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','info','-benchmark',
+    args=[str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','info','-benchmark',
           '-stream_loop','-1','-f','rawvideo','-pixel_format',f'yuv444p{bits}le','-video_size',f'{W}x{H}',
           '-framerate','48','-color_range','pc','-colorspace','bt709','-color_primaries','bt709',
           '-threads','1','-filter_threads','1','-i',str(path),'-an','-frames:v',str(FRAMES),

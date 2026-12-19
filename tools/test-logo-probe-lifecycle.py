@@ -29,7 +29,7 @@ def main():
             probe_line=next(line for line in log.splitlines() if '[startup_format_logos] Starting subprocess:' in line)
             executable=probe_line.split('Starting subprocess: [',1)[1].split(', -hide_banner',1)[0]
             executable=executable.replace('\\','/').replace('//','/')
-            assert Path(executable).resolve()==(ROOT/'ffmpeg/ffmpeg.exe').resolve(), '必须选随包ffmpeg'
+            assert Path(executable).resolve()==(ROOT/'runtimes/ffmpeg/ffmpeg.exe').resolve(), '必须选随包ffmpeg'
             offset=p.log.stat().st_size
             if action=='stop':
                 assert p.command('stop')['error']=='success'

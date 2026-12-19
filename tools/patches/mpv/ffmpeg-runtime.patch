@@ -1,0 +1,73 @@
+diff --git a/meson.build b/meson.build
+index 1ede159..ec73eb4 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1836,7 +1836,7 @@ if win32
+     resources = ['etc/mpv-icon.ico',
+                  'osdep/mpv.exe.manifest']
+ 
+-    sources += windows.compile_resources('osdep/mpv.rc', args: res_flags, depend_files: resources,
++    mpv_resources = windows.compile_resources('osdep/mpv.rc', args: res_flags, depend_files: resources,
+                                          depends: version_h, include_directories: res_includes)
+ endif
+ 
+@@ -1901,8 +1901,15 @@ if get_option('cplayer')
+     install_data('etc/mpv-symbolic.svg', install_tag: 'xdg',
+                  install_dir: join_paths(hicolor_dir, 'symbolic', 'apps'))
+ 
+-    mpv = executable('mpv', main_fn_source, objects: libmpv.extract_all_objects(recursive: true), dependencies: dependencies,
+-                     win_subsystem: get_option('win32-subsystem'), install: true)
++    if win32
++        shared_library('mpv-core', main_fn_source, name_prefix: '', install: true,
++                       objects: libmpv.extract_all_objects(recursive: true), dependencies: dependencies)
++        mpv = executable('mpv', 'osdep/runtime-win.c', mpv_resources,
++                         win_subsystem: get_option('win32-subsystem'), install: true)
++    else
++        mpv = executable('mpv', main_fn_source, objects: libmpv.extract_all_objects(recursive: true),
++                         dependencies: dependencies, install: true)
++    endif
+ 
+     if win32
+         if get_option('win32-subsystem') != 'console'
+diff --git a/options/path.c b/options/path.c
+index 8be6303..5629201 100644
+--- a/options/path.c
++++ b/options/path.c
+@@ -209,7 +209,14 @@ char *mp_get_user_path(void *talloc_ctx, struct mpv_global *global,
+                 void *tmp = talloc_new(NULL);
+                 char type[80];
+                 snprintf(type, sizeof(type), "%.*s", BSTR_P(prefix));
++                // 只为显式路径展开提供程序目录，不改变 --no-config 的配置搜索范围。
++#if defined(_WIN32) && !defined(__CYGWIN__)
++                const char *p = !strcmp(type, "exe_dir")
++                    ? mp_get_platform_path_win(tmp, type)
++                    : mp_get_platform_path(tmp, global, type);
++#else
+                 const char *p = mp_get_platform_path(tmp, global, type);
++#endif
+                 res = mp_path_join_bstr(talloc_ctx, bstr0(p), rest);
+                 talloc_free(tmp);
+             }
+diff --git a/osdep/main-fn-win.c b/osdep/main-fn-win.c
+index 8a086dc..36828a8 100644
+--- a/osdep/main-fn-win.c
++++ b/osdep/main-fn-win.c
+@@ -53,7 +53,8 @@ static void microsoft_nonsense(void)
+                       BASE_SEARCH_PATH_PERMANENT);
+ }
+ 
+-int main(void)
++__declspec(dllexport) int vanta_main(void);
++__declspec(dllexport) int vanta_main(void)
+ {
+     microsoft_nonsense();
+ 
+@@ -88,8 +89,3 @@ int main(void)
+     talloc_free(argv_u8);
+     return ret;
+ }
+-
+-int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE hInstPrev, LPSTR cmdline, int cmdshow)
+-{
+-    return main();
+-}

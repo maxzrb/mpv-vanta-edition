@@ -23,7 +23,7 @@ def fixture():
     if target.exists():return target
     raw=ROOT/'tmp/modernization/pipeline-validation-20261011/range-time-4k-12.yuv'
     print('生成 4K 12bit 全范围 FFV1 夹具，编码线程固定1',flush=True)
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','-1',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','-1',
         '-f','rawvideo','-pixel_format','yuv444p12le','-video_size','3840x2160','-framerate','24',
         '-color_range','pc','-colorspace','bt709','-color_primaries','bt709','-color_trc','iec61966-2-1',
         '-i',str(raw),'-frames:v','144','-c:v','ffv1','-level','3','-slices','16','-slicecrc','0','-threads','1',

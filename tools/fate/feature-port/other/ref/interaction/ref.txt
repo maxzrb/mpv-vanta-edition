@@ -1,0 +1,4 @@
+subtitle-lines=subtitle_lines
+diagnostics=av_diagnostics
+diagnostic-gpu-row=1
+diagnostic-audio-row=1

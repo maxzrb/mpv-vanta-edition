@@ -1,0 +1,168 @@
+diff --git a/meson.options b/meson.options
+--- a/meson.options
++++ b/meson.options
+@@ -13,6 +13,7 @@
+ option('dvbin', type: 'feature', value: 'auto', description: 'DVB input module')
+ option('dvda', type: 'feature', value: 'auto', description: 'DVD-Audio support (libdvdread)')
+ option('dvdnav', type: 'feature', value: 'auto', description: 'dvdnav support')
++option('edge264mvc', type: 'feature', value: 'disabled', description: 'edge264-mvc H.264 MVC software decoder')
+ option('iconv', type: 'feature', value: 'auto', description: 'iconv')
+ option('javascript', type: 'feature', value: 'auto', description: 'Javascript (MuJS backend)')
+ option('jpeg', type: 'feature', value: 'auto', description: 'libjpeg image writer')
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -374,6 +374,12 @@
+ 
+ features += {'disable-packet-pool': get_option('disable-packet-pool')}
+ 
++edge264mvc_opt = get_option('edge264mvc')
++features += {'edge264mvc': edge264mvc_opt.enabled()}
++if edge264mvc_opt.enabled()
++    sources += files('video/decode/vd_edge264mvc.c')
++endif
++
+ libdl = dependency('dl', required: false)
+ features += {'libdl': libdl.found()}
+ if features['libdl']
+@@ -1852,7 +1858,16 @@
+ minor = client_h_define.split('|')[1].strip('() ')
+ client_api_version = major + '.' + minor + '.0'
+ 
+-libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
++edge264mvc_objects = []
++if edge264mvc_opt.enabled()
++    edge264mvc_lib = static_library('edge264mvc_bundled',
++        files('third_party/edge264mvc/src/edge264mvc.c'),
++        c_args: ['-std=gnu11', '-fwrapv', '-flax-vector-conversions',
++                 '-Wno-override-init'],
++        pic: true)
++    edge264mvc_objects = edge264mvc_lib.extract_all_objects()
++endif
++libmpv = library('mpv', sources, objects: edge264mvc_objects, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
+                  include_directories: incdir_public,
+                  link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']),
+                  version: client_api_version, install: get_option('libmpv'),
+diff --git a/demux/stheader.h b/demux/stheader.h
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -170,6 +170,7 @@
+     int disp_w, disp_h;   // display size
+     int rotate;           // intended display rotation, in degrees, [0, 359]
+     int stereo_mode;      // mp_stereo3d_mode (0 if none/unknown)
++    bool mvc_3d;          // H.264 MVC 双视图输入
+     struct pl_color_space color; // colorspace info where available
+     struct pl_color_repr repr;   // color representation info where available
+     enum pl_chroma_location chroma_location; // chroma location
+diff --git a/filters/f_decoder_wrapper.c b/filters/f_decoder_wrapper.c
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -22,6 +22,8 @@
+ #include <math.h>
+ #include <assert.h>
+ #include <stdatomic.h>
++
++#include "config.h"
+ 
+ #include <libavutil/buffer.h>
+ #include <libavutil/common.h>
+@@ -415,6 +417,9 @@
+ {
+     struct mp_decoder_list *list = talloc_zero(NULL, struct mp_decoder_list);
+     vd_lavc.add_decoders(list);
++#if HAVE_EDGE264MVC
++    vd_edge264mvc.add_decoders(list);
++#endif
+     return list;
+ }
+ 
+@@ -439,6 +444,7 @@
+     struct mp_decoder_list *list = NULL;
+     char *user_list = NULL;
+     char *fallback = NULL;
++    const char *selection = NULL;
+ 
+     if (p->codec->type == STREAM_VIDEO) {
+         driver = &vd_lavc;
+@@ -479,6 +485,14 @@
+     if (!list) {
+         struct mp_decoder_list *full = talloc_zero(NULL, struct mp_decoder_list);
+         driver->add_decoders(full);
++#if HAVE_EDGE264MVC
++        if (driver == &vd_lavc) {
++            vd_edge264mvc.add_decoders(full);
++            if (p->codec->mvc_3d &&
++                (!user_list || !user_list[0] || !strcmp(user_list, "auto")))
++                selection = "edge264mvc,h264";
++        }
++#endif
+         // 仅显式选择时加入候选，初始化失败后继续原有的 FFmpeg 解码。
+         if (driver == &ad_lavc && ((user_list && !strcmp(user_list, "orender")) ||
+             (p->codec->codec && !strcmp(p->codec->codec, "iamf"))))
+@@ -486,7 +500,8 @@
+         const char *codec = p->codec->codec;
+         if (codec && strcmp(codec, "null") == 0)
+             codec = fallback;
+-        list = mp_select_decoders(p->log, full, codec, user_list);
++        list = mp_select_decoders(p->log, full, codec,
++                                  selection ? selection : user_list);
+         talloc_free(full);
+     }
+ 
+@@ -496,8 +511,13 @@
+         struct mp_decoder_entry *sel = &list->entries[n];
+         MP_VERBOSE(p, "Opening decoder %s\n", sel->decoder);
+ 
+-        const struct mp_decoder_fns *selected =
+-            driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0 ? &ad_orender : driver;
++        const struct mp_decoder_fns *selected = driver;
++        if (driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0)
++            selected = &ad_orender;
++#if HAVE_EDGE264MVC
++        if (driver == &vd_lavc && strcmp(sel->decoder, "edge264mvc") == 0)
++            selected = &vd_edge264mvc;
++#endif
+         p->decoder = selected->create(p->decf, p->codec, sel->decoder);
+         if (p->decoder) {
+             p->codec->decoder = talloc_strdup(p->codec, sel->decoder);
+diff --git a/filters/f_decoder_wrapper.h b/filters/f_decoder_wrapper.h
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -123,6 +123,7 @@
+ };
+ 
+ extern const struct mp_decoder_fns vd_lavc;
++extern const struct mp_decoder_fns vd_edge264mvc;
+ extern const struct mp_decoder_fns ad_lavc;
+ extern const struct mp_decoder_fns ad_orender;
+ extern const struct mp_decoder_fns ad_spdif;
+diff --git a/options/options.c b/options/options.c
+--- a/options/options.c
++++ b/options/options.c
+@@ -74,6 +74,7 @@
+ extern const struct m_sub_options demux_sbr_conf;
+ #endif
+ extern const struct m_sub_options vd_lavc_conf;
++extern const struct m_sub_options vd_edge264mvc_conf;
+ extern const struct m_sub_options ad_lavc_conf;
+ extern const struct m_sub_options ad_orender_conf;
+ extern const struct m_sub_options hwdec_conf;
+@@ -712,6 +713,7 @@
+ 
+     {"", OPT_SUBSTRUCT(dec_wrapper, dec_wrapper_conf)},
+     {"", OPT_SUBSTRUCT(vd_lavc_params, vd_lavc_conf)},
++    {"", OPT_SUBSTRUCT(vd_edge264mvc_params, vd_edge264mvc_conf)},
+     {"ad-orender", OPT_SUBSTRUCT(ad_orender_params, ad_orender_conf)},
+     {"ad-lavc", OPT_SUBSTRUCT(ad_lavc_params, ad_lavc_conf)},
+ 
+diff --git a/options/options.h b/options/options.h
+--- a/options/options.h
++++ b/options/options.h
+@@ -399,6 +399,7 @@
+     struct stream_opts *stream_opts;
+ 
+     struct vd_lavc_params *vd_lavc_params;
++    struct vd_edge264mvc_params *vd_edge264mvc_params;
+     struct ad_lavc_params *ad_lavc_params;
+     struct ad_orender_params *ad_orender_params;
+ 

@@ -6,6 +6,8 @@ local mp = require 'mp'
 local msg = require 'mp.msg'
 local options = require 'mp.options'
 local utils = require 'mp.utils'
+local script_dir = mp.get_script_directory() or utils.split_path(debug.getinfo(1, 'S').source:gsub('^@', ''))
+local runtime = dofile(utils.join_path(script_dir, '../script-modules/ffmpeg-runtime.lua'))
 local logo_bounds = dofile(mp.command_native({
     'expand-path', '~~/script-modules/startup-logo-bounds.lua',
 }))
@@ -18,6 +20,7 @@ local o = {
     -- 黑边检测模式：current=后瞻单路 / parallel=后瞻双路并发 /
     -- yaozhi=杳知视觉方案(纯视觉，显示后复检可重定位) / none=不检测(右上角直接显示)
     mode = 'current',
+    show_on_mouse = true,
     show_video = true,
     show_audio = true,
     show_sdr = true,
@@ -209,40 +212,12 @@ local function read_text_file(path)
 end
 
 
+local settings_file = dofile(mp.find_config_file('script-modules/safe-file.lua') or mp.command_native({'expand-path','~~/script-modules/safe-file.lua'}))
 local function persist_option(name, value)
-    local handle = io.open(config_path, 'rb')
-    local content = handle and handle:read('*a') or ''
-    if handle then handle:close() end
-
-    local escaped_name = tostring(name):gsub('([^%w])', '%%%1')
-    local serialized = tostring(value)
-    local replaced
-    content, replaced = content:gsub(
-        '^([ \t]*' .. escaped_name .. '[ \t]*=)[^\r\n]*',
-        '%1' .. serialized,
-        1
-    )
-    if replaced == 0 then
-        content, replaced = content:gsub(
-            '(\r?\n)([ \t]*' .. escaped_name .. '[ \t]*=)[^\r\n]*',
-            '%1%2' .. serialized,
-            1
-        )
-    end
-    if replaced == 0 then
-        content = tostring(name) .. '=' .. serialized .. '\n' .. content
-    end
-
-    handle = io.open(config_path, 'wb')
-    if not handle then
-        msg.error('Unable to persist startup logo setting: ' .. tostring(config_path))
-        return false
-    end
-    handle:write(content)
-    handle:close()
-    return true
+    local ok, err = settings_file.update_options(config_path, {[name]=value})
+    if not ok then msg.error('无法保存角标设置：' .. tostring(err)) end
+    return ok
 end
-
 
 local function load_assets()
     asset_root = mp.command_native({'expand-path', o.asset_dir})
@@ -287,6 +262,11 @@ end
 
 
 local function publish_state()
+    mp.set_property_native('user-data/startup-format-logos/settings', {
+        enabled=o.enabled, video=o.show_video, audio=o.show_audio, mouse=o.show_on_mouse, style=o.style,
+        sdr=o.show_sdr, common_audio=o.show_common_audio, audio_change=o.show_on_audio_change,
+        position=o.position, scale=o.scale, hold=o.hold, mode=o.mode,
+    })
     local current = state.current or {}
     mp.set_property_bool('user-data/startup-format-logos/enabled', o.enabled == true)
     mp.set_property('user-data/startup-format-logos/mode', o.mode)
@@ -303,6 +283,7 @@ end
 
 
 local function remove_overlays()
+    if state.visible then state.last_hidden_at = mp.get_time() end
     if state.overlays_present then
         remove_overlay(overlay_base)
         remove_overlay(overlay_base + 1)
@@ -1125,6 +1106,7 @@ end
 
 
 local function show_pair(video, audio, reason)
+    if state.panel_is_open then return false end
     if not o.enabled or not manifest then return false end
     if not video and not audio then return false end
     if video and not manifest.logos[video] then video = nil end
@@ -1420,58 +1402,6 @@ local function start_ambiguous_bar_followup(file_generation)
 end
 
 
--- ffmpeg 可执行文件探测（PATH + 常见安装路径），结果缓存。
-local ffmpeg_path = nil
-local function find_ffmpeg()
-    if ffmpeg_path ~= nil then return ffmpeg_path end
-    local names = { 'ffmpeg.exe', 'ffmpeg' }
-    local candidates = {}
-    -- 自定义配置目录仍优先使用播放器随附工具，不误选系统 PATH 里的另一版本。
-    local executable_path_ok, executable_ffmpeg = pcall(mp.command_native, {
-        'expand-path', '~~exe_dir/ffmpeg/ffmpeg.exe',
-    })
-    if executable_path_ok and type(executable_ffmpeg) == 'string'
-        and not executable_ffmpeg:find('~~', 1, true) then
-        candidates[#candidates + 1] = executable_ffmpeg
-    end
-    -- 优先随包自带的检测专用 ffmpeg：mpv 根目录 ffmpeg/ffmpeg.exe
-    -- （01 Base 随包分发，解压即用，不依赖 PATH 或系统安装）。
-    -- 本脚本位于 portable_config/scripts/，向上两级即 mpv 根目录。
-    -- 用脚本自身绝对路径定位 mpv 根目录（mp.get_script_directory 在此构建可能为空）。
-    -- 本脚本位于 portable_config/scripts/，剥掉该尾部即 mpv 根目录。
-    local source = debug.getinfo(1, 'S').source:gsub('^@', '')
-    if source ~= '' then
-        local script_dir = select(1, utils.split_path(source))
-        local mpv_root = (script_dir:gsub('[/\\]$', ''))
-            :gsub('[/\\][Pp]ortable_config[/\\][Ss]cripts$', '')
-        candidates[#candidates + 1] = join_path(join_path(mpv_root, 'ffmpeg'), 'ffmpeg.exe')
-        candidates[#candidates + 1] = join_path(join_path(mpv_root, 'tools'), 'ffmpeg')
-        candidates[#candidates + 1] = join_path(mpv_root, 'ffmpeg')
-    end
-    for dir in (os.getenv('PATH') or ''):gmatch('[^;]+') do
-        for _, name in ipairs(names) do
-            candidates[#candidates + 1] = join_path(dir, name)
-        end
-    end
-    for _, extra in ipairs({
-        'C:\\ffmpeg\\bin\\ffmpeg.exe',
-        'C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe',
-        'C:\\Program Files (x86)\\ffmpeg\\bin\\ffmpeg.exe',
-    }) do
-        candidates[#candidates + 1] = extra
-    end
-    for _, candidate in ipairs(candidates) do
-        local handle = io.open(candidate, 'r')
-        if handle then
-            handle:close()
-            ffmpeg_path = candidate
-            return candidate
-        end
-    end
-    ffmpeg_path = false
-    return false
-end
-
 -- 后瞻检测用的首窗随机采样：在指定时间窗取多个偏移，随后由第二确认窗
 -- 处理“全幅片头先于正片黑边出现”的歧义。
 local random_seeded = false
@@ -1558,7 +1488,7 @@ local function start_bar_lookahead(file_generation)
     )
     if #offsets == 0 then return false end
     if state.badge_displayed or state.lookahead_busy then return false end
-    local ffmpeg = find_ffmpeg()
+    local ffmpeg = runtime.tool('ffmpeg')
     if not ffmpeg then
         msg.debug('bar lookahead disabled: ffmpeg not found')
         return false
@@ -2214,8 +2144,10 @@ local function preview_message(video, audio)
 end
 
 
+local sync_mouse_observer
 local function toggle_message()
     o.enabled = not o.enabled
+    sync_mouse_observer()
     persist_option('enabled', o.enabled and 'yes' or 'no')
     if not o.enabled then
         cancel_display(true)
@@ -2318,3 +2250,99 @@ mp.register_script_message('startup-format-logos-set-mode', set_mode_message)
 
 publish_state()
 msg.info('script loaded')
+
+-- 移植视界的鼠标触发窗口与冷却规则。
+local MOUSE_MOVE_THRESHOLD = 48
+local MOUSE_MOVE_THRESHOLD_SQ = MOUSE_MOVE_THRESHOLD * MOUSE_MOVE_THRESHOLD
+local MOUSE_MOTION_WINDOW_SEC = 0.8
+local MOUSE_COOLDOWN_SEC = 10
+local function reset_mouse_motion()
+    state.mouse_anchor_x = nil
+    state.mouse_anchor_y = nil
+    state.mouse_anchor_t = nil
+    state.mouse_last_t = nil
+end
+local function on_mouse(_, m)
+    if not m then return end
+    local mx, my = m.x, m.y
+    if mx == state.last_mx and my == state.last_my then return end
+    local prev_x, prev_y = state.last_mx, state.last_my
+    state.last_mx, state.last_my = mx, my
+    if prev_x == nil or not state.loaded or not o.enabled or not o.show_on_mouse then
+        reset_mouse_motion()
+        return
+    end
+    if state.panel_is_open or m.hover == false then
+        reset_mouse_motion()
+        return
+    end
+    if state.visible then
+        reset_mouse_motion()
+        return
+    end
+    local now = mp.get_time()
+    if (state.last_hidden_at and now - state.last_hidden_at < MOUSE_COOLDOWN_SEC)
+        or (state.last_mouse_trigger_at and now - state.last_mouse_trigger_at < MOUSE_COOLDOWN_SEC) then
+        reset_mouse_motion()
+        return
+    end
+    if state.mouse_anchor_x == nil
+        or (state.mouse_last_t and now - state.mouse_last_t > MOUSE_MOTION_WINDOW_SEC)
+        or (state.mouse_anchor_t and now - state.mouse_anchor_t > MOUSE_MOTION_WINDOW_SEC) then
+        state.mouse_anchor_x = prev_x
+        state.mouse_anchor_y = prev_y
+        state.mouse_anchor_t = now
+    end
+    state.mouse_last_t = now
+    local dx = mx - state.mouse_anchor_x
+    local dy = my - state.mouse_anchor_y
+    if dx * dx + dy * dy < MOUSE_MOVE_THRESHOLD_SQ then return end
+    reset_mouse_motion()
+    state.last_mouse_trigger_at = now
+    schedule_detection('manual-detect', 0)
+end
+
+sync_mouse_observer = function()
+    local want = state.loaded == true and o.enabled == true and o.show_on_mouse == true
+    if want and not state.mouse_observed then
+        state.mouse_observed = true
+        state.last_mx, state.last_my = nil, nil
+        reset_mouse_motion()
+        mp.observe_property('mouse-pos', 'native', on_mouse)
+    elseif not want and state.mouse_observed then
+        state.mouse_observed = false
+        reset_mouse_motion()
+        mp.unobserve_property(on_mouse)
+    end
+end
+mp.observe_property('user-data/uosc/menu/type','native',function(_, value)
+    state.panel_is_open = value ~= nil and value ~= ''
+    if state.panel_is_open then cancel_display(false); reset_mouse_motion() end
+end)
+mp.register_event('file-loaded',function()
+    state.last_hidden_at, state.last_mouse_trigger_at = nil,nil
+    sync_mouse_observer()
+end)
+mp.register_event('end-file',sync_mouse_observer)
+local logo_keys={enabled='enabled',video='show_video',audio='show_audio',mouse='show_on_mouse',
+    sdr='show_sdr', common_audio='show_common_audio',audio_change='show_on_audio_change',
+    position='position',scale='scale',hold='hold'}
+mp.register_script_message('startup-format-logos-set',function(name, raw)
+    local key=logo_keys[name]
+    if not key then return end
+    local value=raw
+    if name=='position' then
+        if not ({['top-right']=true,['top-left']=true,['bottom-right']=true,['bottom-left']=true})[raw] then return end
+    elseif name=='scale' or name=='hold' then
+        value=tonumber(raw)
+        if not value or value<0.25 or value>(name=='scale' and 3 or 30) then return end
+    else
+        if raw~='yes' and raw~='no' then return end
+        value=raw=='yes'
+    end
+    if not persist_option(key,raw) then return end
+    o[key]=value
+    cancel_display(true)
+    sync_mouse_observer()
+    if o.enabled and state.loaded and state.frame_ready and not state.panel_is_open then schedule_detection('manual-detect',0) end
+end)

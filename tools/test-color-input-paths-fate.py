@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FATE = ROOT / 'tools/fate'
 OUT = ROOT / 'tmp/modernization/color-input-paths-fate'
 MATRIX = runpy.run_path(str(ROOT / 'tools/test-color-depth-matrix-fate.py'))
-FFMPEG = [str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
+FFMPEG = [str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
 
 
 def encode(sample, name, raw, pixel_format, encoding):

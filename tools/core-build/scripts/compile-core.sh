@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 参数依次为仓库、构建根目录和并行度。
+# 参数依次为仓库、构建根目录、并行度和固定时间戳。
 repo=$1
 root=$2
 jobs=$3
@@ -9,7 +9,6 @@ epoch=$4
 root=${root%/}
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]]
 [[ "$epoch" =~ ^[0-9]+$ ]]
-
 root_win=$(cygpath -m "$root")
 ucrt=/ucrt64
 ucrt_win=$(cygpath -m "$ucrt")
@@ -62,6 +61,10 @@ cflags="${prefix_flags[*]}"
 
 log_step "准备锁定静态库与 pkg-config 覆盖层"
 cp -a "$ucrt"/lib/*.a "$tool/static-libs/"
+# 静态依赖快照不能带入工具链自带的 FFmpeg。
+for lib in avutil swscale swresample avcodec avformat avfilter avdevice; do
+    rm -f "$tool/static-libs/lib$lib.a" "$tool/static-libs/lib$lib.dll.a"
+done
 
 cat >"$tool/pkgconfig/shaderc_combined.pc" <<EOF
 prefix=$ucrt_win
@@ -361,96 +364,34 @@ run_logged libplacebo-configure meson setup "$bld/libplacebo" "$src/libplacebo" 
 run_logged libplacebo-build ninja -C "$bld/libplacebo" -j"$jobs"
 run_logged libplacebo-install ninja -C "$bld/libplacebo" install
 
-log_step "构建 FFmpeg 9.1.git"
-export PKG_CONFIG_PATH="$deps/libplacebo/lib/pkgconfig:$deps/davs2/lib/pkgconfig:$deps/uavs3d/lib/pkgconfig:$deps/libaribcaption/lib/pkgconfig:$deps/subrandr/lib/pkgconfig:$deps/libsixel/lib/pkgconfig:$tool/pkgconfig:$ucrt/lib/pkgconfig"
-mkdir -p "$bld/ffmpeg"
-(
-    cd "$bld/ffmpeg"
-    run_logged ffmpeg-configure "$src/ffmpeg/configure" \
-        "--prefix=$deps/ffmpeg" \
-        --arch=x86_64 \
-        --target-os=mingw32 \
-        --cc=gcc \
-        --cxx=g++ \
-        --ld=gcc \
-        --ar=ar \
-        --ranlib=ranlib \
-        --pkg-config=pkg-config \
-        --pkg-config-flags=--static \
-        --enable-static \
-        --disable-shared \
-        --enable-gpl \
-        --enable-version3 \
-        --enable-nonfree \
-        --enable-w32threads \
-        --disable-pthreads \
-        --enable-runtime-cpudetect \
-        --disable-doc \
-        --disable-programs \
-        --enable-ffmpeg \
-        --enable-ffprobe \
-        --disable-debug \
-        --enable-amf \
-        --enable-d3d11va \
-        --enable-d3d12va \
-        --enable-dxva2 \
-        --enable-vulkan \
-        --enable-ffnvcodec \
-        --enable-nvdec \
-        --enable-nvenc \
-        --enable-cuvid \
-        --enable-cuda-llvm \
-        --enable-vaapi \
-        --enable-libvpl \
-        --enable-libdav1d \
-        --enable-libdavs2 \
-        --enable-libuavs3d \
-        --enable-avisynth \
-        --enable-libass \
-        --enable-libbluray \
-        --enable-libdvdnav \
-        --enable-libdvdread \
-        --enable-libfreetype \
-        --enable-libfribidi \
-        --enable-libfontconfig \
-        --enable-libharfbuzz \
-        --enable-libopus \
-        --enable-libsoxr \
-        --enable-libspeex \
-        --enable-libvorbis \
-        --enable-libvpx \
-        --enable-libwebp \
-        --enable-libx264 \
-        --enable-libx265 \
-        --enable-libaom \
-        --enable-libsvtav1 \
-        --enable-libzimg \
-        --enable-libjxl \
-        --enable-libmysofa \
-        --enable-libmodplug \
-        --enable-libopenmpt \
-        --enable-libmp3lame \
-        --enable-lcms2 \
-        --enable-libbs2b \
-        --enable-librubberband \
-        --enable-openssl \
-        --enable-libsrt \
-        --enable-libssh \
-        --enable-libxml2 \
-        --enable-libplacebo \
-        --enable-filter=libplacebo_scene \
-        --enable-libzvbi \
-        --enable-libaribcaption \
-        --enable-vapoursynth \
-        --enable-openal \
-        --extra-libs="-lstdc++ -liconv -lwinpthread -lgomp $root_win/toolchain/static-libs/libhwy.dll.a $root_win/toolchain/static-libs/libz.dll.a -Wl,--end-group" \
-        --extra-version=e9abcb89-vanta-av1-nonref-avs-scene \
-        "--extra-cflags=$cflags -DMODPLUG_STATIC -DLIBSSH_STATIC -DAL_LIBTYPE_STATIC -I$deps/avisynth/include -I$deps/amf/include -I$cuda_include -I$tool/include" \
-        "--extra-ldflags=-L$deps/libplacebo/lib -L$deps/davs2/lib -L$deps/uavs3d/lib -L$deps/libaribcaption/lib -L$deps/subrandr/lib -L$deps/libsixel/lib -L$tool/static-libs -static -Wl,--allow-multiple-definition -L$ucrt/lib -Wl,--start-group"
-    run_logged ffmpeg-make make -j"$jobs"
-    run_logged ffmpeg-install make install
-)
+sdk="$dist/runtimes/ffmpeg/sdk"
 
+# 固定头文件与导入库，避免 pkg-config --static 展开 FFmpeg 的私有依赖。
+sdk_win=$(cygpath -m "$sdk")
+mkdir -p "$tool/ffmpeg-pc"
+for lib in avutil swscale swresample avcodec avformat avfilter avdevice; do
+    test -f "$sdk/lib/lib$lib.dll.a"
+    test -f "$sdk/include/lib$lib/version.h"
+    {
+        grep -E '^(Name|Description|Version):' "$sdk/lib/pkgconfig/lib$lib.pc"
+        echo "Libs: $sdk_win/lib/lib$lib.dll.a"
+        echo "Cflags: -I$sdk_win/include"
+    } >"$tool/ffmpeg-pc/lib$lib.pc"
+done
+cp "$repo/tools/core-build/overlays/runtime-win.c" "$src/mpv/osdep/"
+spatial="$repo/tools/core-build/overlays/spatial"
+cp "$spatial/ad_orender.c" "$spatial/orender.h" "$src/mpv/audio/decode/"
+cp "$spatial/ao_asio.c" "$spatial/ao_asio.h" "$src/mpv/audio/out/"
+overlay="$repo/tools/core-build/overlays"
+cp "$overlay/av3a/"{ad_av3a.c,av3a_common.c,av3a_common.h,av3a_runtime.h} "$src/mpv/audio/decode/"
+cp "$overlay/av3a/demux_av3a.c" "$src/mpv/demux/"
+cp "$overlay/mvc/mpv/vd_edge264mvc.c" "$src/mpv/video/decode/"
+mkdir -p "$src/mpv/third_party/edge264mvc"
+cp -R "$overlay/mvc/vendor/edge264-mvc/." "$src/mpv/third_party/edge264mvc/"
+cp "$overlay/av/iamf.inc" "$src/mpv/demux/"
+cp "$overlay/vst3/af_vst3.c" "$overlay/vst3/vst3_host.h" "$src/mpv/audio/filter/"
+cp "$overlay/tvled/mpv/tvled_mpv.c" "$overlay/tvled/mpv/tvled_mpv.h" \
+    "$overlay/tvled/include/tvled_bridge.h" "$src/mpv/video/out/gpu_next/"
 log_step "构建 mpv"
 printf '%s\n' '0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache' >"$src/mpv/MPV_VERSION"
 cat >"$tool/pkgconfig/luajit.pc" <<EOF
@@ -469,7 +410,7 @@ Libs.private: -lm -liconv
 Cflags: -I\${includedir}
 EOF
 
-export PKG_CONFIG_PATH="$deps/ffmpeg/lib/pkgconfig:$deps/libplacebo/lib/pkgconfig:$deps/davs2/lib/pkgconfig:$deps/uavs3d/lib/pkgconfig:$deps/libaribcaption/lib/pkgconfig:$deps/subrandr/lib/pkgconfig:$deps/libsixel/lib/pkgconfig:$tool/pkgconfig:$ucrt/lib/pkgconfig"
+export PKG_CONFIG_PATH="$tool/ffmpeg-pc:$deps/libplacebo/lib/pkgconfig:$deps/davs2/lib/pkgconfig:$deps/uavs3d/lib/pkgconfig:$deps/libaribcaption/lib/pkgconfig:$deps/subrandr/lib/pkgconfig:$deps/libsixel/lib/pkgconfig:$tool/pkgconfig:$ucrt/lib/pkgconfig"
 run_logged mpv-configure meson setup "$bld/mpv" "$src/mpv" \
     --buildtype=release \
     --optimization=3 \
@@ -534,20 +475,9 @@ run_logged mpv-install ninja -C "$bld/mpv" install
 log_step "组装核心与运行库"
 cp "$deps/mpv/bin/mpv.exe" "$dist/mpv.exe"
 cp "$deps/mpv/bin/mpv.com" "$dist/mpv.com"
-cp "$deps/ffmpeg/bin/ffmpeg.exe" "$dist/ffmpeg.exe"
-cp "$deps/ffmpeg/bin/ffprobe.exe" "$dist/ffprobe.exe"
-
-while IFS= read -r dll; do
-    [[ -n "$dll" && -f "$dll" ]] || continue
-    cp -f "$dll" "$dist/"
-done < <(ldd "$dist/mpv.exe" | awk '/=> \/ucrt64\// {print $3}' | sort -u)
-
-for runtime in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll lua51.dll vulkan-1.dll zlib1.dll; do
-    if [[ -f "$ucrt/bin/$runtime" ]]; then
-        cp -f "$ucrt/bin/$runtime" "$dist/"
-    fi
-done
-
+cp "$deps/mpv/bin/mpv-core.dll" "$dist/"
+# 使用与便携播放器相同的 LuaJIT 和 LuaSocket。FFmpeg 依赖由完整运行库提供。
+cp -f "$repo/lua51.dll" "$dist/"
 mkdir -p "$dist/socket" "$dist/mime"
 cp -f "$repo/socket/core.dll" "$dist/socket/core.dll"
 cp -f "$repo/mime/core.dll" "$dist/mime/core.dll"

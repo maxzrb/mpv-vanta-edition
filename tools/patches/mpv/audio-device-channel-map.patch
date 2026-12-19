@@ -1,0 +1,169 @@
+diff --git a/audio/out/ao.c b/audio/out/ao.c
+index 1f52d25..e209a29 100644
+--- a/audio/out/ao.c
++++ b/audio/out/ao.c
+@@ -148,6 +148,11 @@ const struct m_sub_options ao_conf = {
+         {"ao", OPT_SETTINGSLIST(audio_driver_list, &ao_obj_list),
+             .flags = UPDATE_AUDIO},
+         {"audio-device", OPT_STRING(audio_device), .flags = UPDATE_AUDIO},
++        {"audio-device-channel-map", OPT_STRING(audio_device_channel_map),
++            .flags = UPDATE_AUDIO},
++        {"audio-device-channel-map-device",
++            OPT_STRING(audio_device_channel_map_device),
++            .flags = UPDATE_AUDIO},
+         {"audio-client-name", OPT_STRING(audio_client_name), .flags = UPDATE_AUDIO},
+         {"audio-buffer", OPT_DOUBLE(audio_buffer),
+             .flags = UPDATE_AUDIO, M_RANGE(0, 10)},
+@@ -159,6 +164,8 @@ const struct m_sub_options ao_conf = {
+     .defaults = &(const OPT_BASE_STRUCT){
+         .audio_buffer = 0.2,
+         .audio_device = "auto",
++        .audio_device_channel_map = "auto",
++        .audio_device_channel_map_device = "",
+         .audio_client_name = "mpv",
+     },
+ };
+@@ -201,6 +208,85 @@ error:
+     return NULL;
+ }
+ 
++// 判断物理槽位是否覆盖音轨的全部非静音扬声器；多出的物理槽位由重采样器补静音。
++static bool speaker_slots_cover_stream(const struct mp_chmap *slots,
++                                       const struct mp_chmap *stream)
++{
++    for (int n = 0; n < stream->num; n++) {
++        int speaker = stream->speaker[n];
++        if (speaker == MP_SPEAKER_ID_NA)
++            continue;
++        bool found = false;
++        for (int i = 0; i < slots->num; i++) {
++            if (slots->speaker[i] == speaker) {
++                found = true;
++                break;
++            }
++        }
++        if (!found)
++            return false;
++    }
++    return true;
++}
++
++// 在 AO 驱动协商前把逻辑流映射为具名设备的物理槽位序列。
++// 返回 false 表示映射配置无效，应让当前 AO 初始化失败而不是静默忽略。
++static bool apply_device_channel_map(struct ao *ao, const struct ao_opts *opts)
++{
++    const char *map_str = opts->audio_device_channel_map;
++    if (!map_str || !map_str[0] || strcmp(map_str, "auto") == 0)
++        return true;
++
++    const char *wanted_device = opts->audio_device_channel_map_device;
++    if (wanted_device && wanted_device[0]) {
++        // 解析后的设备名始终带驱动前缀，未指定设备时保留末尾斜杠。
++        char *current = talloc_asprintf(NULL, "%s/%s", ao->driver->name,
++                                        ao->device ? ao->device : "");
++        bool same = strcmp(current, wanted_device) == 0;
++        talloc_free(current);
++        if (!same) {
++            MP_VERBOSE(ao, "Physical speaker profile belongs to another device; "
++                       "using auto.\n");
++            return true;
++        }
++    }
++
++    struct mp_chmap slots = {0};
++    if (!mp_chmap_from_str(&slots, bstr0(map_str)) ||
++        !mp_chmap_is_valid(&slots) || mp_chmap_is_unknown(&slots))
++    {
++        MP_ERR(ao, "Invalid audio-device-channel-map: %s\n", map_str);
++        return false;
++    }
++
++    const char *driver = ao->driver->name;
++    bool supported = strcmp(driver, "wasapi") == 0 ||
++                     strcmp(driver, "asio") == 0 ||
++                     strcmp(driver, "pcm") == 0 ||
++                     strcmp(driver, "null") == 0;
++    if (!supported) {
++        MP_WARN(ao, "audio-device-channel-map is not supported by this AO.\n");
++        return true;
++    }
++
++    if (!af_fmt_is_pcm(ao->format) || mp_chmap_is_unknown(&ao->channels)) {
++        MP_VERBOSE(ao, "Physical speaker profile ignored for encoded or "
++                   "unnamed audio.\n");
++        return true;
++    }
++
++    if (!speaker_slots_cover_stream(&slots, &ao->channels)) {
++        MP_WARN(ao, "Physical speaker profile does not cover this stream (%s); "
++                "using automatic negotiation.\n", mp_chmap_to_str(&ao->channels));
++        return true;
++    }
++
++    MP_INFO(ao, "Physical speaker slots: %s\n", mp_chmap_to_str(&slots));
++    ao->channels = slots;
++    ao->physical_speaker_map = true;
++    return true;
++}
++
+ static struct ao *ao_init(bool probing, struct mpv_global *global,
+                           void (*wakeup_cb)(void *ctx), void *wakeup_ctx,
+                           struct encode_lavc_context *encode_lavc_ctx, int flags,
+@@ -225,6 +311,12 @@ static struct ao *ao_init(bool probing, struct mpv_global *global,
+     ao->device = talloc_strdup(ao, dev);
+     ao->stream_silence = flags & AO_INIT_STREAM_SILENCE;
+ 
++    struct ao_opts *ao_opts = mp_get_config_group(ao, global, &ao_conf);
++    bool map_ok = apply_device_channel_map(ao, ao_opts);
++    talloc_free(ao_opts);
++    if (!map_ok)
++        goto fail;
++
+     init_buffer_pre(ao);
+ 
+     int r = ao->driver->init(ao);
+diff --git a/audio/out/ao.h b/audio/out/ao.h
+index ce044fd..0d3682d 100644
+--- a/audio/out/ao.h
++++ b/audio/out/ao.h
+@@ -77,6 +77,8 @@ struct encode_lavc_context;
+ struct ao_opts {
+     struct m_obj_settings *audio_driver_list;
+     char *audio_device;
++    char *audio_device_channel_map;
++    char *audio_device_channel_map_device;
+     char *audio_client_name;
+     double audio_buffer;
+     bool audio_set_media_role;
+diff --git a/audio/out/ao_wasapi_utils.c b/audio/out/ao_wasapi_utils.c
+index 8914e3e..63d2581 100644
+--- a/audio/out/ao_wasapi_utils.c
++++ b/audio/out/ao_wasapi_utils.c
+@@ -345,6 +345,13 @@ static bool set_ao_format(struct ao *ao, WAVEFORMATEX *wf,
+                    waveformat_to_str(wf));
+             return false;
+         }
++        if (ao->physical_speaker_map &&
++            !mp_chmap_equals(&ao->channels, &channels))
++        {
++            MP_ERR(ao, "Driver changed the physical channel slots: %s -> %s\n",
++                   mp_chmap_to_str(&ao->channels), mp_chmap_to_str(&channels));
++            return false;
++        }
+ 
+         struct ao_convert_fmt conv = {
+             .src_fmt    = format.mp_format,
+diff --git a/audio/out/internal.h b/audio/out/internal.h
+index 85fa777..c27f10b 100644
+--- a/audio/out/internal.h
++++ b/audio/out/internal.h
+@@ -52,6 +52,9 @@ struct ao {
+     // default device should be used, this is set to NULL.
+     char *device;
+ 
++    // 是否已把声道映射为物理设备槽位；驱动协商后不得静默改变该布局。
++    bool physical_speaker_map;
++
+     // Application name to report to the audio API.
+     char *client_name;
+ 

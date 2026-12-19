@@ -1,0 +1,8 @@
+factory=function
+numeric_groups=7
+custom_protocol=true
+nonpreset_display=true
+presets_kept=true
+default_antiring=0.5
+default_antiring_selected=true
+default_scale=EWA LanczosSharp

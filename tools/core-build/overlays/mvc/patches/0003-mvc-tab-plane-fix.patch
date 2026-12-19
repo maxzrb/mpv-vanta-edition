@@ -1,0 +1,45 @@
+diff --git a/video/decode/vd_edge264mvc.c b/video/decode/vd_edge264mvc.c
+--- a/video/decode/vd_edge264mvc.c
++++ b/video/decode/vd_edge264mvc.c
+@@ -354,13 +354,17 @@
+     size_t bpp = depth > 8 ? 2 : 1;
+     size_t y_bytes = (size_t)w * bpp;
+     int right = stereo && !tab ? w * (int)bpp : 0;
+-    int bottom_y = stereo && tab ? h : 0;
+     for (int y = 0; y < h; y++) {
+-        memcpy(img->planes[0] + (size_t)(y + bottom_y) * img->stride[0],
++        uint8_t *dst = img->planes[0] + (size_t)y * img->stride[0];
++        memcpy(dst,
+                base->planes[0] + (size_t)y * frame->stride_Y, y_bytes);
+         if (stereo) {
+-            memcpy(img->planes[0] + (size_t)(y + bottom_y) * img->stride[0] + right,
+-                   dep->planes[0] + (size_t)y * frame->stride_Y, y_bytes);
++            // TAB 的右眼位于下半平面，不能与左眼一起整体下移。
++            uint8_t *dep_dst = tab
++                ? img->planes[0] + (size_t)(y + h) * img->stride[0]
++                : dst + right;
++            memcpy(dep_dst, dep->planes[0] + (size_t)y * frame->stride_Y,
++                   y_bytes);
+         }
+     }
+ 
+@@ -370,14 +374,16 @@
+         size_t c_bytes = (size_t)cw * bpp;
+         for (int plane = 1; plane <= 2; plane++) {
+             int right_c = stereo && !tab ? cw * (int)bpp : 0;
+-            int bottom_c = stereo && tab ? ch : 0;
+             for (int y = 0; y < ch; y++) {
+                 uint8_t *dst = img->planes[plane] +
+-                               (size_t)(y + bottom_c) * img->stride[plane];
++                               (size_t)y * img->stride[plane];
+                 memcpy(dst, base->planes[plane] +
+                        (size_t)y * frame->stride_C, c_bytes);
+                 if (stereo) {
+-                    memcpy(dst + right_c, dep->planes[plane] +
++                    uint8_t *dep_dst = tab
++                        ? img->planes[plane] + (size_t)(y + ch) * img->stride[plane]
++                        : dst + right_c;
++                    memcpy(dep_dst, dep->planes[plane] +
+                            (size_t)y * frame->stride_C, c_bytes);
+                 }
+             }

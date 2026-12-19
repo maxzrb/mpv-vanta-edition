@@ -4,6 +4,10 @@
 
 选中 CB1 后，杜比视界在已开启 Windows HDR 的受支持显示器上尝试 BT.2020/PQ，否则使用 BT.709、Gamma 2.4、100 nit 的 SDR 参考输出。普通片源使用标准模式。色彩状态区分所选目标和渲染器上报的实际映射。CB1 生效时保留旧静态杜比视界偏好，退出 CB1 时恢复该偏好的作用。
 
+当前动态版按 `tools/core-build/manifest.json` 的顺序应用补丁。`mpv-cb1-public-metadata.patch` 在播放器内处理扩展元数据，使用 FFmpeg 公共接口。升级 Shared 运行库后应复测 CM2.9、CM4.0 的 SDR 和 HDR10 输出。
+
+## 旧静态构建记录
+
 | 组件 | 已验证的源码及补丁顺序 |
 | --- | --- |
 | mpv | `1eab28e7b5adab874dbe3dc5bb3883ec34be3d94`，先应用 Vanta v1.6.10 的 `tools/patches/mpv/hq-3fp-static-hdr.patch`，再应用 `mpv-cb1.patch` |

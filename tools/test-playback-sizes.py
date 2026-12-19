@@ -13,7 +13,7 @@ config = runpy.run_path(str(ROOT / 'tools/isolated-config.py'))['create_config']
 for width, height, fps in [(1280,720,'60'), (1920,1080,'24000/1001'), (3840,2160,'30')]:
     media = OUT / f'size-{height}.mkv'
     if not media.exists():
-        subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+        subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'lavfi', '-i', f'testsrc2=size={width}x{height}:rate={fps}', '-t', '5',
                     '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '4',
                     '-x264-params', 'colorprim=bt709:transfer=bt709:colormatrix=bt709', str(media)], check=True, timeout=120)

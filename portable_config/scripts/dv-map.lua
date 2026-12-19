@@ -10,7 +10,8 @@ local utils = require 'mp.utils'
 local LABEL = 'dv-static'
 local preference_path = mp.command_native({'expand-path', '~~/files/dv-map-preferences.json'})
 local preference = 'dynamic'
-local last_mode, last_preference
+local last_mode, last_preference, last_fel
+local fel=true
 
 local function ReadPreference()
     local file = io.open(preference_path, 'r')
@@ -19,6 +20,7 @@ local function ReadPreference()
     file:close()
     if type(data) == 'table' and (data.mode == 'dynamic' or data.mode == 'static') then
         preference = data.mode
+        fel=data.fel~=false
     elseif data ~= nil then
         msg.error('杜比视界映射偏好格式错误，使用动态映射')
     end
@@ -32,7 +34,7 @@ local function SavePreference()
         msg.error('保存杜比视界映射偏好失败：' .. tostring(err))
         return false
     end
-    local ok, write_err = file:write(utils.format_json({mode = preference}))
+    local ok, write_err = file:write(utils.format_json({mode = preference,fel=fel}))
     file:close()
     if not ok then
         msg.error('保存杜比视界映射偏好失败：' .. tostring(write_err))
@@ -90,9 +92,10 @@ end
 local function Publish()
     local payload = {
         mode = HasStaticFilter() and 'static' or 'dynamic',
-        preference = preference,
+        preference = preference,fel=fel,
     }
-    if payload.mode == last_mode and payload.preference == last_preference then return end
+    if fel==last_fel and payload.mode == last_mode and payload.preference == last_preference then return end
+    last_fel=fel
     last_mode, last_preference = payload.mode, payload.preference
     mp.set_property_native('user-data/dv-map', payload)
 end
@@ -103,7 +106,13 @@ local function Apply(mode, announce, save)
     if save ~= false then SavePreference() end
     local is_dv, profile = Video()
     local cb1 = mp.get_property_native('user-data/color-target/cb1_target')
-    if mode == 'static' and is_dv and profile ~= 5 and not cb1 then
+    local installed=false
+    for _,filter in ipairs(mp.get_property_native('vf',{})) do if filter.label=='dv-base' then installed=true end end
+    if not fel and is_dv and not installed then
+        local ok,err=mp.commandv('vf','add','@dv-base:format=enhancement-layer=no')
+        if not ok then msg.error(tostring(err)) end
+    elseif (fel or not is_dv) and installed then mp.commandv('vf','remove','@dv-base') end
+    if mode=='static' and (profile==7 or profile==8) and not cb1 then
         AddStaticFilter()
     else
         RemoveStaticFilter()
@@ -125,6 +134,11 @@ end
 
 ReadPreference()
 Publish()
+mp.register_script_message('compose-fel',function(value)
+    fel=value~='no'
+    Apply(preference,false,true)
+end)
+mp.observe_property('vid','native',function() Apply(preference,false,false) end)
 
 mp.register_script_message('toggle', function()
     if mp.get_property_native('user-data/color-target/cb1_target') then

@@ -1,0 +1,6 @@
+speaker-ownership: shared=speakers released=off explicit=speakers headphones=binaural/2
+layout-track-switch: source=6,12,2,1 out=6,12,2,1 upmix_stereo=on/12 mono=clean/auto/1 multi=clean/auto/6 restore_stereo=on/12
+eq-mono-volume-chain: initial=eq1/norm1 mono=1 stereo=2 volume=92 mute=false downmix=true f2=eq1/norm1 clear=eq0/norm0
+spatial-mode-cycle: start=off/native pad=speakers/native/12 pad-config=yes dirac=speakers/native/12 dirac-config=yes binaural=binaural/native/2 speakers=speakers/native/12 off=off/native generator=dirac/keep=yes cleanup=config-restored/cache-removed
+auto-mode-restore: upmix_off=mode:off/af:none/native/2 spatial_off=mode:off/config-restored/native/2
+close-reopen-clean: first=pad/speakers/native/loud1/vol77/mute0/delay0.2/downmix1/ch:mono close=normal/owned-removed reopen=pad/speakers/native/loud1/vol77/mute0/delay0/downmix0/ch:auto cleanup=off/native/loud0/config-restored/owned-removed

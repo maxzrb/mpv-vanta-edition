@@ -1,31 +1,68 @@
 {
   "schema": 1,
-  "date": "2026-10-08",
+  "date": "2026-12-19",
   "retired_components": [
     "uosc_danmaku"
   ],
   "core": {
-    "source": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261008",
-    "archive_sha256": "33804484e60da3d4a44392d58836ea707e198ca4c3103ae1c39d4dd099c67122",
-    "version": "v0.41.0-1107-g36bf3d529",
-    "ffmpeg": "N-127242-g5d4755f7d",
-    "libplacebo": "v7.374.0 (v7.360.0-152-g0d043c7-dirty)",
+    "source": "tools/core-build/manifest.json",
+    "version": "v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache",
+    "ffmpeg": "FFmpeg 9.1.git-maxzr · libavcodec 63.31.102",
+    "libplacebo": "v7.391.0",
     "license": "GPL-2.0-or-later",
     "files": [
       {
         "path": "mpv.exe",
-        "sha256": "172beb5f27cf8cbd663683380857d92103eea496b221a69de025a9dc8f828279"
+        "sha256": "7dbddfd35b0bf93a6da3fa26488d8fccfecdaa8174460df0f17242f75b14a821"
       },
       {
         "path": "mpv.com",
-        "sha256": "e91250ad4710afa47af5f22b784f8b7c2d33275f020c2ad72ffd641376a4f243"
+        "sha256": "f4154fec79e8e771e8442bea248fb5c6b369955b019b4ec13fd24d910ae003c8"
+      },
+      {
+        "path": "mpv-core.dll",
+        "sha256": "96cae06b1b621d3ddfa69269dfd008da12de60fb650b6762c99bd0ecb6d57096"
       },
       {
         "path": "d3dcompiler_43.dll",
         "sha256": "4b074a3976399dc735484f5d43d04b519b7bdee8ac719d9ab8ed6bd4e6be0345"
+      },
+      {
+        "path": "runtimes/vst3/vst3_host.dll",
+        "sha256": "f885dd17e67ea36d0dec3011176d30bed1843fd4350f079a9e34f31d5052472e"
+      },
+      {
+        "path": "runtimes/tvled/tvled_bridge.dll",
+        "sha256": "13d9875e90799863783d1f90c193391d37f7a937083343420280cd0ea7af2034"
+      },
+      {
+        "path": "runtimes/av3a/av3a_decoder.dll",
+        "sha256": "a2ecd5997f72e52d7e1aa85fe1eacbb48be21a2bae1477eba06504704aea7c5a"
       }
     ],
-    "color_fix": "https://github.com/haasn/libplacebo/commit/99e80abd"
+    "runtime": "runtimes/ffmpeg",
+    "runtime_manifest_sha256": "0caaaf7da42f4ded3136f8c8244fcdc09d709958cfffe0c472ed04dc7a3b6b64",
+    "omniphony": {
+      "runtime": "runtimes/omniphony",
+      "license": "GPL-3.0-or-later",
+      "renderer": "0.7.0",
+      "abi": "0.12",
+      "bridge": "0.9.0",
+      "files": {
+        "binaural.yaml": "a1e0cff932406479317946d038c50c3fa92a620e9f640e53acdbdea1d04f0629",
+        "harletty_dolby_bridge.dll": "b2c207dae8beea1bce7a5daed17d3b77a22e3711053fc06c5f4bd8910173eb54",
+        "harletty_dts_bridge.dll": "c71bc53b153ff46a330e57f1620d264a89b25c0dab0a15014b1730bb1fad37bd",
+        "harletty_iamf_bridge.dll": "bffa8ca01c6f2748b4f13a72287a1dc15f0a763f1092afaaa4e1436e19462532",
+        "licenses/LICENSE.GPL3.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "licenses/LICENSE.harletty-bridge.txt": "0b137648922ebbb5e5d1188ec08b5e2e7873e7eab282d039d8db740cba5bd805",
+        "licenses/LICENSE.libopus.txt": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+        "licenses/LICENSE.orender-HRTF.txt": "b05abc283640f01d6fe56b0cb6f4e31377da183409ac87bf7888295d402485af",
+        "licenses/omniphony-build.json": "3a25f9f19c7cf97034c79a70103a6b6692cc25205299591385a05045d023e3d1",
+        "licenses/全景声组件来源.txt": "8c889234169c3eb403297ee1512f201e951d55765ab4f2d23bf1a8a0deeb3506",
+        "orender.dll": "d6e9308feeeb9f8b435f325993e098fd231782db8bf465b6b727dbb76e07872a",
+        "speakers.yaml": "e4661cbb712e769d6d20cf3764ea1309d30de4e560754a51eb3d55d039408547"
+      }
+    }
   },
   "vs": {
     "policy": "maintainer-audit-only; verified-component-updates; no-playback-gate",

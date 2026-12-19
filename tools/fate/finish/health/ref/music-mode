@@ -1,0 +1,12 @@
+audio.mp3=true
+audio.extensionless=true
+audio.extensionless-silent=false
+audio.video=false
+audio.audio-extension-with-video-track=false
+mode.1=loop
+mode.2=random
+mode.3=single
+mode.4=off
+audio_entries=0,1,3
+shuffle=d,a,b,c
+random_sequence=3,1,0,3,0

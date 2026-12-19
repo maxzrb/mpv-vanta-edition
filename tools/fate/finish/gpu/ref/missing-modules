@@ -1,0 +1,8 @@
+startup=ok
+quality_state=未启用
+adaptive_state=disabled
+adaptive_reason=module-missing
+ai_state=disabled
+ai_reason=module-missing
+vf=0
+errors=0

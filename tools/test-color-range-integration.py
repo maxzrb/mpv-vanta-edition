@@ -23,12 +23,12 @@ def hardware():
     for n in (1,2):
         down+=b''.join(raw[n*plane+(y*256+x)*2:n*plane+(y*256+x)*2+2] for y in range(0,256,2) for x in range(0,256,2))
     path=OUT/'full420-10.yuv';path.write_bytes(down*48);target=OUT/'full420-10.mkv'
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-f','rawvideo',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-f','rawvideo',
         '-pixel_format','yuv420p10le','-video_size','256x256','-framerate','24','-color_range','pc',
         '-colorspace','bt709','-color_primaries','bt709','-color_trc','iec61966-2-1','-i',str(path),
         '-c:v','libx265','-threads','1','-x265-params','pools=none:frame-threads=1:wpp=0:lossless=1:range=full:log-level=error',
         '-color_range','pc','-colorspace','bt709','-color_primaries','bt709','-color_trc','iec61966-2-1',str(target)],check=True,timeout=60)
-    decoded=subprocess.check_output([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-threads','1',
+    decoded=subprocess.check_output([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-threads','1',
         '-i',str(target),'-frames:v','1','-pix_fmt','yuv420p10le','-color_range','pc','-f','rawvideo','-'],timeout=20)
     assert decoded==down,'HEVC 夹具必须无损编码'
     expected=[[t['output']['sdr_linear'](v) for v in rgb] for rgb in encoded]

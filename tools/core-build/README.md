@@ -1,6 +1,12 @@
 # Vanta 核心源码可复现构建
 
-本目录固定 v1.7.1 自定义 mpv 核心的上游提交、18 个补丁、subrandr 依赖锁、MSYS2 基础归档、381 个完整包和 Rust 工具链。构建从空源码、空依赖前缀、空 Meson 目录和空 Cargo target 开始，不读取根目录现有核心、正式前缀或构建缓存。
+本目录固定 v1.7.2 自定义 mpv 核心的上游提交、17 个 mpv 与辅助依赖补丁、subrandr 依赖锁、MSYS2 基础归档、381 个完整包和 Rust 工具链。构建从空源码、空依赖前缀、空 Meson 目录和空 Cargo target 开始，不读取根目录现有核心、正式前缀或构建缓存。
+
+## 空间音频运行库
+
+本地运行库经 SHA-256 校验后存放于 `runtimes/omniphony`。导入器锁定 DLL、YAML、许可证和构建清单。
+
+本地恢复使用 `pwsh -File tools/core-build/scripts/Import-OmniphonyRuntime.ps1 -Source "参考用优秀mpv/VisionMPV_v1.38.14/VisionMPV"`。导入器不会覆盖已有目录。核心构建、01 Base 和 Test-Core 都校验组件文件及 SHA-256。DLL 从播放器目录按需加载，依赖查找限定在组件目录和 Windows 系统目录。
 
 ## 机器前提
 
@@ -43,23 +49,25 @@ pwsh -NoProfile -File tools/core-build/scripts/Bootstrap-Msys2Toolchain.ps1 `
 
 ```powershell
 pwsh -NoProfile -File tools/core-build/scripts/Build-Core.ps1 `
-  -BuildRoot C:\VantaCoreBuild\v1.7.1-repro-1 `
+  -BuildRoot C:\VantaCoreBuild\v1.7.2-repro-1 `
   -MsysRoot C:\VantaCoreBuild\msys2-locked `
   -Jobs 4 `
   -Clean
 ```
 
+默认读取 `runtimes/ffmpeg`、`runtimes/omniphony` 及根目录的 `lua51.dll`、`socket/core.dll` 和 `mime/core.dll`。`-FFmpegRuntime` 可指定同一套件的其他存放位置。构建时核对 `manifest.json` 锁定的清单哈希及每个文件。运行时允许独立更新兼容的整套 FFmpeg，缺库不回退到 PATH。
+
 脚本依次执行以下检查与构建。
 
-1. 校验 18 个补丁、9 个源码归档及全部固定文件的大小与 SHA-256。
+1. 校验 17 个补丁、8 个源码归档及全部固定文件的大小与 SHA-256。
 2. 比较独立 MSYS2 前缀的完整包清单、工具链版本和锁定标记。
-3. 按固定提交创建 9 个 Git 源码树并应用补丁。
+3. 按固定提交创建 8 个 Git 源码树并应用补丁。
 4. 校验 subrandr `Cargo.lock` 的 SHA-256 和 264 个 dependency。
 5. 从 PyPI 下载固定 CUDA Runtime wheel，核对大小和 SHA-256。
-6. 从源码构建 libsixel、davs2、uavs3d、libaribcaption、subrandr、libplacebo、FFmpeg 和 mpv。
+6. 从源码构建 libsixel、davs2、uavs3d、libaribcaption、subrandr、libplacebo 和 mpv，并链接通过校验的 FFmpeg Shared SDK。
 7. 执行 Meson 安装步骤，取用 `strip=true` 后的 `mpv.exe` 与 `mpv.com`。
 8. 将编译根统一映射为 `V:\`，归一化源码、依赖、Rust target 和 PE 时间戳。
-9. 输出 `mpv.exe`、`mpv.com`、`ffmpeg.exe`、`ffprobe.exe`、`BUILDINFO.json` 和 `SHA256SUMS.txt`。
+9. 输出 `mpv.exe`、`mpv.com`、`mpv-core.dll`、完整 `runtimes/ffmpeg` 与 `runtimes/omniphony`、`BUILDINFO.json` 和 `SHA256SUMS.txt`。
 
 源码归档下载使用三次重试和 `.partial` 临时文件。已有归档只有在大小与 SHA-256 同时正确时才会复用。
 
@@ -70,7 +78,7 @@ pwsh -NoProfile -File tools/core-build/scripts/Build-Core.ps1 `
 | 组件 | 固定提交或版本 |
 |---|---|
 | mpv | `1eab28e7b5adab874dbe3dc5bb3883ec34be3d94` |
-| FFmpeg | `e9abcb89f6b9742694020a1bc3fecc6c22f59ba1` |
+| FFmpeg | `0fdbea2f6333392a917d3e8b54635cfdc1174a00` |
 | libplacebo | `c2cf6e72daee00cbb8ef089059a5d12c06018cbd` |
 | davs2 | `b41cf117452e2d73d827f02d3e30aa20f1c721ac` |
 | uavs3d | `0e20d2c291853f196c68922a264bcd8471d75b68` |
@@ -103,35 +111,43 @@ Meson `strip=true` 的安装产物仍包含 PE TimeDateStamp 和 CheckSum。正�
 
 当前构建在 sub-cache 之后应用 `tools/patches/cb1/mpv-cb1-stability.patch`。CB1 的 SDR 与 HDR10 输出都自动保护镜头内亮度，验证方法见 [CB1 回归](../fate/README.md#cb1-镜头内亮度稳定性)。
 
-`core-build-repro` 固定的是 2026-12-12 的历史产物。增加补丁后，旧哈希预期不匹配。只有两次独立的完整构建逐字一致后才能更新参考，不能用本地增量链接产物覆盖。
+`core-build-repro` 保留旧静态核心的历史结果。新动态核心的完整目录参考须由两次独立构建共同确认，当前入口单独读取动态参考。
 
 准备两个完全独立的物理构建根。
 
 ```powershell
 pwsh -NoProfile -File tools/core-build/scripts/Build-Core.ps1 `
-  -BuildRoot C:\VantaCoreBuild\v1.7.1-repro-1 `
+  -BuildRoot C:\VantaCoreBuild\v1.7.2-repro-1 `
   -MsysRoot C:\VantaCoreBuild\msys2-locked `
   -Clean -SkipFATE
 
 pwsh -NoProfile -File tools/core-build/scripts/Build-Core.ps1 `
-  -BuildRoot C:\VantaCoreBuild\v1.7.1-repro-2 `
+  -BuildRoot C:\VantaCoreBuild\v1.7.2-repro-2 `
   -MsysRoot C:\VantaCoreBuild\msys2-locked `
   -Clean -SkipFATE
 ```
 
-逐字比较六个固定产物并对照 `tools/fate/ref/core-build-repro`。
+比较三个核心文件、三个 FFmpeg 工具和两份构建清单。新参考路径为 `tools/fate/ref/core-build-dynamic-repro`，仅首次建立参考时使用 `-UpdateReference`。
 
 ```powershell
 pwsh -NoProfile -File tools/core-build/scripts/Test-ReproducibleBuild.ps1 `
-  -ReferenceBuild C:\VantaCoreBuild\v1.7.1-repro-1 `
-  -CandidateBuild C:\VantaCoreBuild\v1.7.1-repro-2
+  -ReferenceBuild C:\VantaCoreBuild\v1.7.2-repro-1 `
+  -CandidateBuild C:\VantaCoreBuild\v1.7.2-repro-2
 ```
 
 然后对候选产物运行标准核心运行时 FATE。
 
 ```powershell
 pwsh -NoProfile -File tools/core-build/scripts/Test-Core.ps1 `
-  -ArtifactRoot C:\VantaCoreBuild\v1.7.1-repro-2\dist
+  -ArtifactRoot C:\VantaCoreBuild\v1.7.2-repro-2\dist
 ```
 
-实际最终哈希、FATE 结果和干净环境边界见 `docs/modernization/核心源码可复现构建-20261212.md`。
+旧版静态核心的哈希、FATE 结果和干净环境边界见 `docs/modernization/核心源码可复现构建-20261212.md`。
+
+## 单核心影音扩展
+
+Build-Core.ps1 使用锁定的 UCRT64 g++ 和 vendor/vst3-pluginterfaces 中的 Steinberg 3.8.0_build_66 接口构建两个桥。产物只从 runtimes/vst3/vst3_host.dll 和 runtimes/tvled/tvled_bridge.dll 加载。构建时通过 compile-core.sh 部署 IAMF、音频滤镜和 gpu-next 接入源码。TV-led 依赖 NVIDIA HDMI 和 D3D11。对照 overlays/tvled 与 overlays/vst3 下的 README 和固定样例复验。
+
+## MVC、AV3A 和物理声道
+
+生产构建按 manifest 顺序应用 audio-device-channel-map.patch 和 av3a-mvc.patch。后者合并了两个驱动共有的注册、选项和解复用修改，覆盖层子目录中的独立开发补丁不再叠加。compile-core.sh 复制驱动及 edge264-mvc 源码。AV3A 使用 Cargo.lock 和 x86_64-pc-windows-gnu 目标构建，加载 runtimes/av3a/av3a_decoder.dll。Test-Core.ps1 对照 MVC 固定参考帧及 AV3A 参考 PCM。

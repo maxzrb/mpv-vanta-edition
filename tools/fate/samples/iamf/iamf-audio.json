@@ -1,0 +1,37 @@
+{
+  "description": "1 秒 Opus IAMF、4 子流与 16 子流官方样例",
+  "cases": [
+    {
+      "name": "tone-iamf",
+      "source": "tone.iamf"
+    },
+    {
+      "name": "tone-mp4",
+      "source": "tone.mp4"
+    },
+    {
+      "name": "multi-pcm",
+      "source": "test_000036.iamf"
+    },
+    {
+      "name": "multi-opus4",
+      "source": "test_000045.iamf"
+    },
+    {
+      "name": "multi-opus16",
+      "source": "test_000046.iamf"
+    },
+    {
+      "name": "seek-quarter-half",
+      "source": "tone.mp4",
+      "start": "0.25",
+      "end": "0.75"
+    },
+    {
+      "name": "seek-tail",
+      "source": "tone.mp4",
+      "start": "0.9",
+      "end": "1.0"
+    }
+  ]
+}

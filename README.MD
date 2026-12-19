@@ -6,7 +6,7 @@
 
 ## 自定义核心源码构建
 
-v1.7.2 核心的完整源码构建配方位于 [tools/core-build](tools/core-build/README.md)。该目录固定 mpv、FFmpeg、libplacebo、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 的上游提交与归档 SHA-256，固定 18 个补丁、subrandr `Cargo.lock`、381 个 MSYS2 包以及 Rust `1.100.1-x86_64-pc-windows-gnu` 工具链。
+动态核心的源码构建配方位于 [tools/core-build](tools/core-build/README.md)。该目录固定 mpv、libplacebo、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 的上游提交与归档 SHA-256，固定 22 个核心与辅助依赖补丁、subrandr `Cargo.lock`、381 个 MSYS2 包以及 Rust `1.100.1-x86_64-pc-windows-gnu` 工具链。
 
 ```powershell
 pwsh -File tools/core-build/scripts/Fetch-Msys2Packages.ps1 `
@@ -17,12 +17,18 @@ pwsh -File tools/core-build/scripts/Bootstrap-Msys2Toolchain.ps1 `
   -DownloadRoot C:\VantaCoreBuild\msys2-packages
 
 pwsh -File tools/core-build/scripts/Build-Core.ps1 `
-  -BuildRoot C:\VantaCoreBuild\v1.7.2-repro-1 `
+  -BuildRoot C:\VantaCoreBuild\v2.0.0-repro-1 `
   -MsysRoot C:\VantaCoreBuild\msys2-locked `
   -Clean
 ```
 
-构建会使用空的源码、依赖、Meson 和 Cargo target，严格校验工具链和全部输入，再临时映射固定 `V:` 路径进行编译，以消除物理目录、PE 时间戳和配置字符串差异。标准 FATE、依赖归档地址核验和构建结果记录在 [核心源码可复现构建](docs/modernization/核心源码可复现构建-20261212.md)。构建入口不使用 GitHub Actions。
+构建会使用空的源码、依赖、Meson 和 Cargo target，严格校验工具链和全部输入，再临时映射固定 `V:` 路径进行编译，以消除物理目录、PE 时间戳和配置字符串差异。旧版静态核心的 FATE、依赖归档地址核验和构建结果记录在 [核心源码可复现构建](docs/modernization/核心源码可复现构建-20261212.md)。构建入口不使用 GitHub Actions。
+
+## 播放器和 FFmpeg
+
+全量版解压到空目录后运行 `mpv.exe`。播放器、起播检测、动图导出、剪辑和语音字幕共用 `runtimes/ffmpeg`。要在其他目录调用 ffmpeg、ffprobe、ffplay，只需把这个含三个 EXE 的目录加入 PATH。播放器始终按自身位置找库，缺库时会报错。
+
+升级时关闭播放器和正在使用这套 FFmpeg 的程序，保留旧目录，再完整替换运行库。新版需要提供相同主版本和核心所用的全部 API。更换主版本时请用随包 SDK 重建核心。当前 Max Shared 含 nonfree 组件，仅限本地使用。
 
 ## 本机语音字幕
 
@@ -44,7 +50,7 @@ pwsh -File tools/core-build/scripts/Build-Core.ps1 `
 
 | 顺序 | 包 | 解压即用？ | 内容 |
 |------|----|------------|------|
-| **01** | **Base** | ✅ 基本播放 | mpv 核心 + 运行时 + 基础配置 + 启动 Logo 素材（启动页/起播格式 Logo）+ 随包检测专用 ffmpeg（起播徽章后瞻检测） |
+| **01** | **Base** | ✅ 基本播放 | mpv 核心 + 运行时 + 基础配置 + 启动 Logo 素材（启动页/起播格式 Logo）+ FFmpeg Max Shared 全套工具与 SDK |
 | **02** | **Extras** | ✗ 需要 Base | 着色器、VapourSynth 补帧/超分、Python、工具 |
 | **03** | **Qwen 语音字幕** | ✗ 需要 Base | 自带模型、独立 Python、Vulkan 与 Intel NPU 后端 |
 | **04** | **Config** | ✗ 需要 Base | 个人设置的最终覆盖层，最后安装；字体、授权和启动 Logo 素材由 01 提供 |
@@ -59,7 +65,7 @@ pwsh -File tools/core-build/scripts/Build-Core.ps1 `
 4. `04-mpv-config-vX.Y.Z.7z`（个人设置，最后安装覆盖）
 
 包之间允许存在交集以保证各自可用性。04 作为最终覆盖层可覆盖前面所有包的同名文件。
-本次 v1.7.2 包含 CB1 防跳变开关与保真度改进，请同时覆盖新版 01 和 04；使用对应 Qwen 运行时请安装 03。其他仅配置更新在已具备对应 Base 资源时，可以只更新 04。从 v1.6.1 或更早版本升级时，需先覆盖新版 01，再覆盖 04，以补齐 `fonts/osd` 字体目录。
+v2.0.0 改用单核心和独立的 FFmpeg Max Shared 运行库。升级时请先备份个人设置，在空目录按 01、02、03、04 的顺序解压所需组件。01 提供播放器和 runtimes/ffmpeg，02 提供扩展着色器、VapourSynth 与 Python，03 提供本地语音识别，04 最后覆盖配置。全量私包可直接解压到空目录。
 
 
 个人本地也可以生成 `mpv-full-private-vX.Y.Z.7z`。它按 01、02、03、04 的顺序合并全部组件并附安装器。Qwen 模型和运行时随私包提供，打开视频后按 `Alt+F` 即可识别当前音轨。
@@ -116,7 +122,7 @@ pwsh -File tools/core-build/scripts/Build-Core.ps1 `
 
 不安装 VantaInstaller 时，从 [Releases](https://github.com/maxzrb/mpv-vanta-edition/releases) 下载全部包，按顺序解压到**同一目录**：
 
-1. `01-mpv-base-vX.Y.Z.7z`（核心 + 运行时 + 基础配置 + 随包检测 ffmpeg，必须）
+1. `01-mpv-base-vX.Y.Z.7z`（核心 + 运行时 + 基础配置 + 完整 FFmpeg 运行库，必须）
 2. `02-mpv-extras-vX.Y.Z.7z.001` 和 `.002`（着色器 + VapourSynth + Python；两个分卷放同目录，用 7-Zip 打开 `.001` 即可）
 3. `03-mpv-qwen-asr-vX.Y.Z.7z`（可选，AI 字幕）
 4. `04-mpv-config-vX.Y.Z.7z`（个人配置覆盖层，最后解压）
@@ -232,7 +238,7 @@ HQ 优先使用片源提供的 HDR 动态元数据，默认关闭 GPU 逐帧峰�
 
 支持 3FP 静态色彩处理的核心在 HQ 中使用 3FP 的 SDR 传递函数、原色矩阵和静态 PQ／HLG 色调映射。支持 ACM 的 SDR 桌面使用 FP16/scRGB 承载高位深、广色域和 HDR 转 SDR 的结果。广色域保留扩展范围，由 Windows 完成显示校色。普通 8 位 Rec.709 继续码值直出。系统 SDR 白位缺失时回退 80 nits。HDR10+ 转 SDR 采用 3FP 的逐窗口曲线，Vivid 根据 PQ／HLG 基层确定源峰值。HDR 桌面的 scRGB 保留绝对亮度，HDR10+ 可用场景统计用于更新内容光级信令。固定输入与原版 3FP 交换链对照见 [FATE 回归](tools/fate/README.md#hq-的高精度-acm-与静态-hdr-直出)。
 
-「视频 → 播放性能 → 过载追赶（省略部分画面）」默认关闭。开启后，软解以及已验证的 H.264／HEVC D3D11VA 直出和 copy 路径，可在持续声画落后，或持续掉帧且解码输出低于片源需求时跳过非参考帧。仅 VO／渲染侧掉帧不会单独触发，避免显示节律、字幕或缩放压力被误判成解码不足。软解默认保持到本片结束，硬解在稳定后会尝试恢复完整解码。集成项目的 [FFmpeg AV1 补丁](tools/patches/ffmpeg/av1-nonref.patch)的核心也支持 AV1 硬解参考帧追赶。其他硬解路径保留原解码设置，在持续声画落后时限频重新同步。暂停、跳转、缓存或画质重建期间暂停判定。用户指定的解码跳帧和依赖完整输入的时域滤镜仍优先。仅保存开关。重建和重新定位会预解码，长 GOP 片源可能短暂停顿。
+「视频 → 播放性能 → 过载追赶（省略部分画面）」默认关闭。开启后，软解以及已验证的 H.264／HEVC D3D11VA 直出和 copy 路径，可在持续声画落后，或持续掉帧且解码输出低于片源需求时跳过非参考帧。仅 VO／渲染侧掉帧不会单独触发，避免显示节律、字幕或缩放压力被误判成解码不足。软解默认保持到本片结束，硬解在稳定后会尝试恢复完整解码。当前 FFmpeg 9.1 Max Shared 版本未声明 `-vanta-av1-nonref`，因此脚本不启用 AV1 硬解非参考帧自动追赶。其他硬解路径保留原解码设置，在持续声画落后时限频重新同步。暂停、跳转、缓存或画质重建期间暂停判定。用户指定的解码跳帧和依赖完整输入的时域滤镜仍优先。仅保存开关。重建和重新定位会预解码，长 GOP 片源可能短暂停顿。
 
 高分辨率 AV1 软解另有 3FP 式准入池：解码后队列先开 3 帧，按 AV1 level、每帧字节和源帧率预测上界（4K 8-bit 最多 8 帧、4K 10-bit 约 5 帧、8K 约 2 帧）；只有显示侧掉帧且解码供帧正常时才加深，连续三个健康窗口回退一档。4K／5K／6K 默认 8 个工作线程，8K 默认 4 个；硬解成功时队列自动休眠。用户显式设置 `vd-lavc-threads`、`max_frame_delay` 或 `vd-queue-*` 时优先。固定 4K AV1 10-bit 纯解码实测比旧 32 线程／32 帧延迟快约 28%。实现与边界见[3FP 解码池与档位预测](docs/modernization/3FP解码池与档位预测-20261208.md)，固定输入与参考输出见 [FATE 回归](tools/fate/README.md#解码准入池与初始档位)。
 

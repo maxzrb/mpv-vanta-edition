@@ -35,29 +35,35 @@ function open_command_menu(data, opts)
 	---@type MenuOptions
 	local menu_opts = table_assign_props({}, opts, {'mouse_nav'})
 	menu = Menu:open(data, callback, menu_opts)
-	if opts.submenu then menu:activate_menu(opts.submenu) end
+	if opts.submenu then
+        menu:activate_menu(opts.submenu)
+        if not menu.opts.reopened then menu:set_anchor_menu(opts.submenu) end
+    end
 	return menu
 end
 
--- 音频源码直通只调用 mpv 官方 audio-spdif/WASAPI 选项。
+-- 输出模式由同一个音频控制器切换。
 mp.register_script_message('open-audio-passthrough-menu', function()
 	local current = mp.get_property_native('user-data/audio-passthrough/mode') or 'off'
-	local enabled = mp.get_property_native('user-data/audio-passthrough/enabled') == 'yes'
 	local device = mp.get_property_native('user-data/audio-passthrough/device') or 'Windows 默认'
 	local audio = mp.get_property_native('user-data/audio-passthrough/audio') or '未加载音轨'
 	local choices = {
-		{value = 'off', title = '自动解码（PCM）', hint = '安全默认'},
+		{value = 'off', title = '自动解码', hint = 'PCM'},
 		{value = 'home', title = 'Dolby + DTS 全部直通', hint = 'HDMI/eARC'},
 		{value = 'dolby', title = '仅 Dolby 直通', hint = 'AC-3 / E-AC-3 / TrueHD'},
 		{value = 'dts', title = '仅 DTS 直通', hint = 'DTS / DTS-HD'},
 	}
 	local items = {
-		{title = '直通设置', hint = enabled and '已开启' or '自动解码', selectable = false, muted = true},
+		{title = '处理模式', hint = mp.get_property_native('user-data/audio-passthrough/label', '自动解码'), selectable = false, muted = true},
 		{title = '实际输出', hint = mp.get_property_native('user-data/audio-passthrough/output') or '等待音频输出', selectable = false, muted = true},
 		{title = '输出设备', hint = device, selectable = false, muted = true},
 		{title = '当前音轨', hint = audio, selectable = false, muted = true},
 	}
-	for _, choice in ipairs(choices) do
+    if mp.get_property_native('option-info/ad-orender-output') then
+        table.insert(choices, 2, {value = 'speakers', title = '音箱空间渲染', hint = '7.1.4'})
+        table.insert(choices, 3, {value = 'binaural', title = '耳机双耳渲染', hint = 'HRTF'})
+    end
+    for _, choice in ipairs(choices) do
 		items[#items + 1] = {
 			title = choice.title,
 			hint = choice.hint,
@@ -67,20 +73,170 @@ mp.register_script_message('open-audio-passthrough-menu', function()
 	end
 	open_command_menu({
 		type = 'audio_passthrough',
-		title = '音频源码直通',
+		title = '空间音频与源码直通',
 		items = items,
-		footnote = '请先在 Windows 或电视中选择 HDMI/eARC 回音壁或功放',
 	})
 end)
 
 ---@param opts? OpenCommandMenuOptions
+local category_icons = {
+    ['打开']={'folder_open','65D9F0'}, ['文件']={'insert_drive_file','93C5FD'},
+    ['导航']={'explore','6EE7B7'}, ['视频']={'movie','9CB8FF'},
+    ['画面']={'palette','FBBF24'}, ['音频']={'volume_up','34D399'},
+    ['字幕']={'subtitles','C4B5FD'}, ['界面']={'desktop_windows','F9A8D4'},
+    ['工具']={'build','94D6F8'}, ['着色器']={'auto_awesome','FCA5A5'},
+    ['视频滤镜']={'tune','FDBA74'}, ['最小化']={'remove','CBD5E1'}, ['退出程序']={'logout','F87171'},
+}
+local numeric=require 'lib/number_editor'
+local appearance
+local settings=require 'lib/playback_settings'
+local function playback_items()
+    local items = get_menu_items()
+    for _, item in ipairs(items) do
+        local style = category_icons[item.title]
+        if style then
+            item.leading_icon, item.icon_color = style[1], style[2]
+        end
+        if item.items and item.title == '画面' then item.hint = mp.get_property_native('user-data/color-target/pipeline_name') end
+        if item.items and item.title == '音频' then item.hint = mp.get_property_native('user-data/audio-passthrough/label') end
+    end
+    return settings(items,appearance)
+end
+
+local refresh
+local function changed()
+    if refresh or not Menu:is_open('menu') then return end
+    refresh=mp.add_timeout(0,function()
+        refresh=nil
+        local menu=Menu:is_open('menu')
+        if menu and not menu.current.search then menu:update_items(playback_items());request_render() end
+    end)
+end
+for _,key in ipairs({'color-target/custom','color-target/tune','color-target/preset','color-target/icc','color-target/tuning_mode','color-target/pipeline',
+        'dv-map','video-visual','audio-controls/upmix_label','startup-format-logos/settings','quality/active/shader','quality/rules','audio-devices/device_label','episode-preferences/state/tracks_enabled','color-target/tunnel','decode-performance/hwdec-policy','audio-passthrough/mode','beq/label','vst3/label','auto-fullscreen/enabled','minimize-pause-resume/mode','window-controls/ontop-mode','music-mode/mode','gamepad/available',
+        'skip-editor/can-undo','subtitle-memory/ref','uosc/playlist-preview/enabled','uosc/playlist-preview/side','adaptive-quality/enabled','adaptive-quality/tier_requested',
+        'adaptive-quality/superres_requested','adaptive-quality/superres_enabled','adaptive-quality/guard_enabled','ai-interpolation/auto','ai-interpolation/guard_enabled','ai-interpolation/fallback','keybinding-manager/applied','display-rate','source-reading/mode','spatial/generator-name','av3a','mvc-3d/state'}) do
+    mp.observe_property('user-data/'..key,'native',changed)
+end
+-- 旧设置仍由 dyn_menu 计算状态，鼠标、键盘和快捷键都刷新同一个菜单。
+for _,key in ipairs({'brightness','contrast','gamma','saturation','hue'}) do
+    mp.observe_property(key,'number',changed)
+end
+mp.observe_property('menu-data','native',changed)
+mp.observe_property('user-data/menu/items','native',changed)
+mp.register_script_message('open-color-dir',function()
+    local path=mp.command_native({'expand-path','~~/icc'})
+    local store=dofile(mp.get_script_directory()..'/../../script-modules/safe-file.lua')
+    local ok,err=store.ensure_directory(path)
+    if ok then mp.commandv('run','explorer.exe',(path:gsub('/','\\'))) else msg.error(err) end
+end)
+appearance = {
+    {'菜单位置', 'menu_position', {{'cursor','跟随鼠标'},{'left','左侧贴边'},{'right','右侧贴边'}}},
+    {'贴边子菜单', 'menu_submenu_mode', {{'drill','单栏下钻'},{'cascade','级联展开'}}},
+    {'菜单主题', 'menu_theme', {{'obsidian','黑曜石'},{'amber','琥珀'},{'aurora','极光'},{'violet','紫罗兰'},{'emerald','翡翠'},{'crimson','绯红'}}},
+    {'分类图标', 'menu_icon_style', {{'color','彩色'},{'mono','单色'},{'none','隐藏'}}},
+    {'按钮文字提示','button_tooltips',{{true,'开启'},{false,'关闭'}}},
+    {'底栏按钮大小','controls_size',{{28,'28'},{32,'32'},{36,'36'},{40,'40'},{48,'48'}}},
+    {'底栏按钮间距','controls_spacing',{{2,'2'},{6,'6'},{10,'10'},{14,'14'}}},
+    {'菜单大小','menu_size',{{'adaptive','跟随窗口'},{'compact','紧凑'},{'normal','标准'},{'large','大号'}}},
+    {'菜单底色','menu_frosted',{{true,'磨砂'},{false,'纯色'}}},
+    {'输入即搜索','menu_type_to_search',{{true,'开启'},{false,'关闭'}}},
+    {'子菜单展开延迟','menu_submenu_delay',{{0,'立即'},{0.05,'50 毫秒'},{0.15,'150 毫秒'},{0.3,'300 毫秒'}}},
+}
+mp.register_script_message('menu-appearance', function()
+    local items = {}
+    for _, group in ipairs(appearance) do
+        local key, row = group[2], {title=group[1], items={}}
+        for _, choice in ipairs(group[3]) do
+            local active = options[key] == choice[1]
+            if active then row.hint = choice[2] end
+            row.items[#row.items+1] = {title=choice[2], active=active,
+                value={'script-message-to','uosc','menu-appearance-set',key,tostring(choice[1])}}
+        end
+        items[#items+1] = numeric(row,'appearance',key,options[key])
+    end
+    open_command_menu({type='menu-appearance', title='右键菜单外观', items=items})
+end)
+mp.register_script_message('menu-appearance-set', function(key, value)
+    for _, group in ipairs(appearance) do
+        if group[2] == key then
+            for _, choice in ipairs(group[3]) do
+                if value == tostring(choice[1]) then
+                    if persist_uosc_option(key,choice[1]) then
+                        options[key]=choice[1];handle_options({[key]=true});changed()
+                    end
+                    return
+                end
+            end
+        end
+    end
+end)
+
+mp.register_script_message('playback-diagnostics', function()
+    local state = mp.get_property_native('user-data/color-target', {})
+    local target = mp.get_property_native('video-target-params', {})
+    local audio = mp.get_property_native('current-tracks/audio', {})
+    local video = mp.get_property_native('current-tracks/video', {})
+    local rows = {}
+    local function add(title, value)
+        if value == nil or value == '' then return end
+        rows[#rows+1] = {title=title, hint=tostring(value), selectable=false}
+    end
+    add('视频解码器',video.decoder)
+    local hw = mp.get_property('hwdec-current')
+    if video.decoder then add('解码方式',hw and hw ~= 'no' and hw or '软件解码') end
+    add('色彩管线',state.pipeline_name)
+    add('实际映射',({sdr='CB1 · SDR',hdr10='CB1 · HDR10'})[state.cb1_mapping])
+    if state.custom and state.custom.dv=='tv-led' then add('TV-led',state.tunnel) end
+    add('交换链格式',target.pixelformat)
+    add('RPU 来源',target['cb1-rpu-source'])
+    if target['cb1-l8-present'] then add('L8 元数据',target['cb1-l8-applied'] and '已应用' or '未应用') end
+    add('映射回退',target['cb1-fallback'])
+    add('输出色域',target.primaries)
+    add('传递函数',target.gamma)
+    add('音频格式',audio['codec-profile'] or audio.codec)
+    add('音频解码器',audio.decoder)
+    if audio.codec then add('音频输出',mp.get_property_native('user-data/audio-passthrough/output')) end
+    add('输出设备',mp.get_property_native('user-data/audio-passthrough/device'))
+    add('显示器',state.display)
+    add('FFmpeg',mp.get_property('ffmpeg-version'))
+    open_command_menu({type='playback-diagnostics',title='影音诊断',items=rows})
+end)
+
+mp.register_script_message('cb1-settings', function()
+    local state = mp.get_property_native('user-data/color-target', {})
+    local prefs = state.cb1_options or {}
+    local items = {{title='实际映射', selectable=false, muted=true,
+        hint=({sdr='SDR', hdr10='HDR10'})[state.cb1_mapping] or '未启用'}}
+    local function group(title, key, values)
+        local submenu = {title=title, items={}}
+        for _, pair in ipairs(values) do
+            local active = pair[1] == prefs[key]
+            if active then submenu.hint = pair[2] end
+            submenu.items[#submenu.items+1] = {title=pair[2], active=active,
+                value={'script-message','cb1-option',key,tostring(pair[1])}}
+        end
+        items[#items+1] = numeric(submenu,'cb1',key,prefs[key])
+    end
+    group('输出模式','output',{{'auto','自动分流'},{'sdr','强制 SDR'},{'hdr','强制 HDR10'}})
+    group('SDR 参考亮度','white',{{100,'100 nit · Gamma 2.4'},{200,'200 nit · Gamma 2.2'}})
+    local peaks = {{0,'跟随显示器'}}
+    for _,peak in ipairs({400,600,800,1000,1500,2000,2500,3000,4000}) do
+        peaks[#peaks+1] = {peak,peak..' nit'}
+    end
+    group('HDR 目标峰值亮度','peak',peaks)
+    group('目标黑位','black',{{-1,'自动'},{0,'纯黑'},{0.001,'0.001 nit'},{0.005,'0.005 nit'},{0.01,'0.01 nit'},{0.05,'0.05 nit'},{0.1,'0.1 nit'}})
+    items[#items+1] = {title='CB1 防跳变',active=state.cb1_stability == true,value='script-message cb1-stability toggle'}
+    open_command_menu({type='cb1-settings',title='CB1 杜比视界',items=items})
+end)
+
 function toggle_menu_with_items(opts)
 	if Menu:is_open('menu') then
 		Menu:close()
 	else
 		open_command_menu({
 			type = 'menu',
-			items = get_menu_items(),
+			items = playback_items(),
 			search_submenus = true,
 			defer_submenu_widths = true,
 		}, opts)
@@ -824,14 +980,13 @@ do
 		local function apply(list, parents)
 			for _, item in ipairs(list) do
 				local title = trim(item.title or '')
-				local path = parents .. '/' .. title
+				local path = parents .. '/' .. (item.state_title or title)
 				-- 用户已整理的两套菜单保留现有呈现，不在此轮变更范围内。
 				if parents ~= '' or (title ~= '着色器' and title ~= '视频滤镜') then
 					if states[path] ~= nil then
 						item.checked = states[path]
-						item.icon = item.checked and 'check' or nil
-						-- 开关勾选与鼠标当前选中行分开，避免多行同时高亮。
-						item.active = false
+						item.active = item.checked
+						item.keep_open = true
 					end
 					if item.items then apply(item.items, path) end
 				end
@@ -895,9 +1050,14 @@ do
 								local last_item = target_menu.items[#target_menu.items]
 								if last_item then last_item.separator = true end
 							elseif command ~= 'ignore' then
+								local shortcut = not is_dummy and keybind_to_human(key) or nil
+								local state_title = trim(title_part)
+								title_part = state_title
+								local label, suffix = title_part:match('^(.-) · ([^ ]+)$')
+								if shortcut and suffix and shortcut:lower() == suffix:lower() then title_part = label end
 								local item = {
-									title = title_part,
-									hint = not is_dummy and keybind_to_human(key) or nil,
+									title = title_part, state_title = state_title,
+									hint = shortcut,
 									value = command,
 								}
 								if command == '' then
@@ -1000,27 +1160,34 @@ function open_stream_quality_menu()
 	end)
 end
 
--- 定位 mpv 可执行文件：便携布局下 mpv.exe 与 portable_config 同目录，
--- 从 `~~/`（配置目录）父级推导；失败回退命令名（依赖 PATH/工作目录）
+-- Windows 新窗口使用当前核心，独立配置目录不能用来推断安装路径。
 local function find_mpv_executable()
+	if state.platform == 'windows' then
+		local path = mp.command_native({'expand-path', '~~exe_dir/mpv.exe'})
+		local info = path and utils.file_info(path)
+		if info and info.is_file then return path end
+		mp.msg.error('无法定位当前 mpv.exe')
+		return nil
+	end
 	local config_dir = mp.command_native({'expand-path', '~~/'})
 	if config_dir and config_dir ~= '' then
 		local parent = select(1, utils.split_path(config_dir))
 		if parent and parent ~= '' then
 			local candidate = utils.join_path(
 				parent,
-				state.platform == 'windows' and 'mpv.exe' or 'mpv'
+				'mpv'
 			)
 			local info = utils.file_info(candidate)
 			if info and info.is_file then return candidate end
 		end
 	end
-	return state.platform == 'windows' and 'mpv.exe' or 'mpv'
+	return 'mpv'
 end
 
 -- 启动新 mpv 实例播放指定路径（保持当前实例不变）
 local function open_in_new_instance(path)
 	local executable = find_mpv_executable()
+	if not executable then return end
 	local args = {executable, path}
 	if state.platform == 'windows' then
 		utils.subprocess_detached({args = args, cancellable = false})

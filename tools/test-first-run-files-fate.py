@@ -107,7 +107,7 @@ def main():
     lines = directory_test(work)
     env = BASE['clean_environment'](work)
     cold, warm = (cwd / name for name in SAMPLE['media'])
-    subprocess.run([str(stage / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error',
+    subprocess.run([str(stage / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error',
                     '-f', 'lavfi', '-i', SAMPLE['video'], '-frames:v', str(SAMPLE['frames']),
                     '-c:v', 'libx264', '-threads:v', '2', '-pix_fmt', 'yuv420p', str(cold)],
                    check=True, cwd=cwd, env=env, timeout=30)

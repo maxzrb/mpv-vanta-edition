@@ -125,7 +125,7 @@ def video_gray12_case(backend):
     raw=struct.pack('<'+'H'*(w*h),*luma)+struct.pack('<H',2048)*(w*h*2)
     raw_path=OUT/'gray12-tv.yuv';raw_path.write_bytes(raw*48)
     media=OUT/'gray12-tv.mkv'
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-f','rawvideo',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-f','rawvideo',
         '-pixel_format','yuv444p12le','-video_size','512x128','-framerate','24','-color_range','tv',
         '-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-i',str(raw_path),'-c:v','ffv1',str(media)],check=True,timeout=20)
     rows,status=capture(media,'video-gray12',backend,size='512x128')

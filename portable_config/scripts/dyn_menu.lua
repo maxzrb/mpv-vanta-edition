@@ -414,7 +414,7 @@ local function update_audio_devices_menu(menu)
     for _, device in ipairs(device_list) do
         append_menu(submenu, {
             title = device.description or device.name,
-            cmd = string.format('set audio-device %s', device.name),
+            cmd = 'set audio-device ' .. utils.format_json(device.name),
             state = device.name == current and { 'checked' } or {},
         })
     end

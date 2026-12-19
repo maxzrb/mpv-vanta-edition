@@ -160,6 +160,25 @@ local function acquire(path)
     return handle
 end
 
+-- 资源管理器、索引器等短暂打开文件时可能未共享删除权限。只重试提交，
+-- 每次都重新核对原内容，避免重放副作用或覆盖占用期间追加的记录。
+local function commit_temporary(path, temporary, target, before, exists)
+    local source = wide(temporary)
+    for attempt = 0, 4 do
+        local current, err, present = M.read(path)
+        if current == nil then return nil, err end
+        if current ~= before or present ~= exists then
+            return nil, '保存期间文件被其他程序修改，已保留新内容，请刷新后重试'
+        end
+        if kernel.MoveFileExW(source, target, exists and 9 or 8) ~= 0 then return true end
+        local code = tonumber(kernel.GetLastError())
+        if attempt == 4 or (code ~= 5 and code ~= 32 and code ~= 33) then
+            return nil, '替换原文件失败（Windows 错误 ' .. code .. '）'
+        end
+        kernel.Sleep(4 * 2 ^ attempt)
+    end
+end
+
 function M.update(path, transform)
     if not windows then return nil, '可靠文件保存需要 Windows LuaJIT 接口' end
     local target = wide(path)
@@ -178,13 +197,8 @@ function M.update(path, transform)
         temporary = path .. '.tmp-' .. tonumber(kernel.GetCurrentProcessId()) .. '-' .. sequence
         local wrote, write_err = write_temporary(temporary, content)
         if not wrote then return nil, write_err end
-        local current, current_err, current_exists = M.read(path)
-        if current == nil then return nil, current_err end
-        if current ~= before or current_exists ~= exists then
-            return nil, '保存期间文件被其他程序修改，已保留新内容，请刷新后重试'
-        end
-        -- 不先删除目标；同目录替换失败时原始数据保持不变。
-        if kernel.MoveFileExW(wide(temporary), target, 9) == 0 then return nil, failure('替换原文件失败') end
+        local committed, commit_err = commit_temporary(path, temporary, target, before, exists)
+        if not committed then return nil, commit_err end
         temporary = nil
         return true, content
     end)

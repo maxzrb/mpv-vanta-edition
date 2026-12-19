@@ -62,7 +62,12 @@ defaults = {
 	speed_step = 0.1,
 	speed_step_is_factor = false,
 
-	menu_item_height = 36,
+	menu_position = 'cursor',
+    menu_submenu_mode = 'drill',
+    menu_theme = 'obsidian',
+    menu_size = 'adaptive',
+    menu_icon_style = 'color',
+    menu_item_height = 36,
 	menu_min_width = 260,
 	menu_padding = 4,
 	menu_frosted = false,
@@ -953,6 +958,7 @@ bind_command('toggle-progress', function() Elements:maybe('timeline', 'toggle_pr
 bind_command('toggle-title', function() Elements:maybe('top_bar', 'toggle_title') end)
 bind_command('decide-pause-indicator', function() Elements:maybe('pause_indicator', 'decide') end)
 bind_command('menu', function() toggle_menu_with_items() end)
+bind_command('controls-menu',function() Elements:maybe('controls','visibility_menu') end)
 bind_command('menu-blurred', function() toggle_menu_with_items({mouse_nav = true}) end)
 bind_command('keybinds', function()
 	if Menu:is_open('keybinds') then
@@ -1167,13 +1173,12 @@ bind_command('audio-device', create_self_updating_menu_opener({
 	active_prop = 'audio-device',
 	serializer = function(audio_device_list, current_device)
 		current_device = current_device or 'auto'
-		local ao = mp.get_property('current-ao') or ''
 		local items = {}
-		for _, device in ipairs(audio_device_list) do
-			if device.name == 'auto' or string.match(device.name, '^' .. ao) then
-				local hint = string.match(device.name, ao .. '/(.+)')
-				if not hint then hint = device.name end
-				items[#items + 1] = {
+        for _, device in ipairs(audio_device_list) do
+            local driver = device.name:match('^([^/]+)/')
+            if device.name == 'auto' or driver then
+                local hint = driver and driver:upper() or '自动'
+                items[#items + 1] = {
 					title = device.description:sub(1, 7) == 'Default'
 						and t('Default %s', device.description:sub(9))
 						or device.description,
@@ -1277,7 +1282,7 @@ mp.register_script_message('menu-action', function(name, ...)
 	if menu then
 		local method = ({
 			['search-cancel'] = 'search_cancel',
-			['search-query-update'] = 'search_query_update',
+			['search-query-update'] = 'search_query_replace',
 		})[name]
 		if method then menu[method](menu, ...) end
 	end

@@ -1,0 +1,321 @@
+{
+  "classification": [
+    "NVIDIA GeForce RTX 4090",
+    "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "NVIDIA GeForce RTX 4050",
+    "NVIDIA GeForce GTX 1060 6GB",
+    "AMD Radeon RX 7900 XTX",
+    "AMD Radeon RX 6600",
+    "Intel(R) Arc(TM) A770 Graphics",
+    "Intel(R) UHD Graphics 770",
+    "Microsoft Basic Render Driver",
+    "Unknown Future GPU"
+  ],
+  "adapter_cases": [
+    {
+      "name": "auto_best",
+      "configured": "",
+      "adapters": [
+        {"name": "Intel(R) UHD Graphics 770", "order": 0, "excluded": false, "memory": 0},
+        {"name": "NVIDIA GeForce RTX 4090", "order": 1, "excluded": false, "memory": 17179869184},
+        {"name": "Microsoft Basic Render Driver", "order": 2, "excluded": true, "memory": 0}
+      ]
+    },
+    {
+      "name": "configured_exact",
+      "configured": "NVIDIA GeForce RTX 4090",
+      "adapters": [
+        {"name": "Intel(R) UHD Graphics 770", "order": 0, "excluded": false, "memory": 0},
+        {"name": "NVIDIA GeForce RTX 4090", "order": 1, "excluded": false, "memory": 17179869184}
+      ]
+    },
+    {
+      "name": "configured_missing",
+      "configured": "AMD Radeon RX 7900 XTX",
+      "adapters": [
+        {"name": "NVIDIA GeForce RTX 4090", "order": 0, "excluded": false, "memory": 17179869184}
+      ]
+    }
+  ],
+  "runtime": {
+    "root": "C:/fate-app",
+    "config_root": "C:/fate-config",
+    "cases": [
+      {
+        "name": "missing_all",
+        "gpu": "NVIDIA GeForce RTX 4090",
+        "exists": []
+      },
+      {
+        "name": "directml_model",
+        "gpu": "AMD Radeon RX 7900 XTX",
+        "exists": [
+          "$ROOT/VSScript.dll",
+          "$ROOT/portable.vs",
+          "$ROOT/python.exe",
+          "$ROOT/Lib/site-packages/vapoursynth.pyd",
+          "$ROOT/Lib/site-packages/k7sfunc/__init__.py",
+          "$ROOT/vs-plugins/akarin.dll",
+          "$CONFIG/vs/MEMC_RIFE_DML_426.vpy",
+          "$ROOT/vs-plugins/vsort.dll",
+          "$ROOT/vs-plugins/vsort/DirectML.dll",
+          "$ROOT/vs-plugins/vsort/onnxruntime.dll",
+          "$ROOT/vs-plugins/models/rife_v2/rife_v4.26.onnx"
+        ]
+      },
+      {
+        "name": "tensorrt_nvidia",
+        "gpu": "NVIDIA GeForce RTX 4090",
+        "exists": [
+          "$ROOT/VSScript.dll",
+          "$ROOT/portable.vs",
+          "$ROOT/python.exe",
+          "$ROOT/Lib/site-packages/vapoursynth.pyd",
+          "$ROOT/Lib/site-packages/k7sfunc/__init__.py",
+          "$ROOT/vs-plugins/akarin.dll",
+          "$CONFIG/vs/MEMC_RIFE_NV.vpy",
+          "$ROOT/vs-plugins/vstrt.dll",
+          "$ROOT/vs-plugins/models/rife_v2/rife_v4.25_lite.onnx",
+          "$ROOT/vs-plugins/vsmlrt-cuda/trtexec.exe",
+          "$ROOT/vs-plugins/vsmlrt-cuda/nvinfer_10.dll",
+          "$ROOT/vs-plugins/vsmlrt-cuda/nvonnxparser_10.dll"
+        ]
+      },
+      {
+        "name": "tensorrt_amd",
+        "gpu": "AMD Radeon RX 7900 XTX",
+        "exists": [
+          "$ROOT/VSScript.dll",
+          "$ROOT/portable.vs",
+          "$ROOT/python.exe",
+          "$ROOT/Lib/site-packages/vapoursynth.pyd",
+          "$ROOT/Lib/site-packages/k7sfunc/__init__.py",
+          "$ROOT/vs-plugins/akarin.dll",
+          "$CONFIG/vs/MEMC_RIFE_NV.vpy",
+          "$ROOT/vs-plugins/vstrt.dll",
+          "$ROOT/vs-plugins/models/rife_v2/rife_v4.25_lite.onnx",
+          "$ROOT/vs-plugins/vsmlrt-cuda/trtexec.exe",
+          "$ROOT/vs-plugins/vsmlrt-cuda/nvinfer_10.dll",
+          "$ROOT/vs-plugins/vsmlrt-cuda/nvonnxparser_10.dll"
+        ]
+      },
+      {
+        "name": "ncnn_plugin",
+        "gpu": "NVIDIA GeForce RTX 4090",
+        "exists": [
+          "$ROOT/VSScript.dll",
+          "$ROOT/portable.vs",
+          "$ROOT/python.exe",
+          "$ROOT/Lib/site-packages/vapoursynth.pyd",
+          "$ROOT/Lib/site-packages/k7sfunc/__init__.py",
+          "$ROOT/vs-plugins/akarin.dll",
+          "$CONFIG/vs/MEMC_RIFE_STD.vpy",
+          "$ROOT/vs-plugins/rife.dll"
+        ]
+      },
+      {
+        "name": "mvt_fallback",
+        "gpu": "NVIDIA GeForce RTX 4090",
+        "exists": [
+          "$ROOT/VSScript.dll",
+          "$ROOT/python.exe",
+          "$ROOT/Lib/site-packages/vapoursynth.pyd",
+          "$ROOT/Lib/site-packages/k7sfunc/__init__.py",
+          "$ROOT/vs-plugins/libmvtools.dll",
+          "$ROOT/vs-plugins/akarin.dll",
+          "$CONFIG/vs/MEMC_MVT_LQ.vpy"
+        ]
+      }
+    ]
+  },
+  "adaptive_plans": [
+    {
+      "name": "default_off",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 24},
+      "input": {"rules_active": true},
+      "options": {"enabled": false, "superres": true, "guard": true}
+    },
+    {
+      "name": "master_off",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 24},
+      "input": {"rules_active": false},
+      "options": {"enabled": true, "superres": true, "guard": true}
+    },
+    {
+      "name": "superres_off",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 24},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": false, "guard": true}
+    },
+    {
+      "name": "manual",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 24},
+      "input": {"rules_active": true, "manual": true},
+      "options": {"enabled": true, "superres": true, "guard": true}
+    },
+    {
+      "name": "4k_protect",
+      "gpu": "high_flagship",
+      "video": {"w": 3840, "h": 2160, "fps": 24},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true, "protect_4k": true}
+    },
+    {
+      "name": "flagship_1080p",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 24},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true}
+    },
+    {
+      "name": "pixel_rate_step",
+      "gpu": "high",
+      "video": {"w": 3840, "h": 2160, "fps": 60},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true, "protect_4k": false}
+    },
+    {
+      "name": "ai_concurrent",
+      "gpu": "medium",
+      "video": {"w": 1920, "h": 1080, "fps": 60},
+      "input": {"rules_active": true, "ai_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true}
+    },
+    {
+      "name": "high_fps",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 120},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true}
+    },
+    {
+      "name": "dolby_vision",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 24, "dolby_vision": true},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true}
+    },
+    {
+      "name": "low_tier",
+      "gpu": "low",
+      "video": {"w": 1280, "h": 720, "fps": 24},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true}
+    },
+    {
+      "name": "hdr_protected",
+      "gpu": "high_flagship",
+      "video": {"w": 1920, "h": 1080, "fps": 24, "hdr": "pq"},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true, "protect_hdr": true}
+    },
+    {
+      "name": "4k_unprotected",
+      "gpu": "high_flagship",
+      "video": {"w": 3840, "h": 2160, "fps": 24},
+      "input": {"rules_active": true},
+      "options": {"enabled": true, "superres": true, "guard": true, "protect_4k": false}
+    }
+  ],
+  "adaptive_guards": [
+    {
+      "name": "transient_bad",
+      "options": {"start_delay": 0, "bad_samples": 2, "change_cooldown": 8, "drop_delta": 2},
+      "samples": [
+        {"now": 2, "drops": 0},
+        {"now": 4, "drops": 2},
+        {"now": 6, "drops": 2}
+      ]
+    },
+    {
+      "name": "sustained_drops",
+      "options": {"start_delay": 0, "bad_samples": 2, "change_cooldown": 8, "drop_delta": 2},
+      "samples": [
+        {"now": 2, "drops": 0},
+        {"now": 4, "drops": 2},
+        {"now": 6, "drops": 4}
+      ]
+    },
+    {
+      "name": "pause_protect",
+      "options": {"start_delay": 0, "bad_samples": 2, "change_cooldown": 8, "drop_delta": 2},
+      "samples": [
+        {"now": 2, "drops": 0},
+        {"now": 4, "drops": 10, "paused": true},
+        {"now": 6, "drops": 10},
+        {"now": 8, "drops": 11}
+      ]
+    },
+    {
+      "name": "recover",
+      "options": {"start_delay": 0, "bad_samples": 2, "good_samples": 2, "change_cooldown": 8, "recover": true},
+      "samples": [
+        {"now": 2, "ratio": 0.6},
+        {"now": 4, "ratio": 0.8},
+        {"now": 6, "ratio": 0.8},
+        {"now": 14, "ratio": 0.4},
+        {"now": 16, "ratio": 0.4}
+      ]
+    }
+  ],
+  "ai_plans": [
+    {"name": "default_off", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "options": {}},
+    {"name": "waiting", "capability": "nvidia_full", "options": {"auto": true}},
+    {"name": "manual", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "input": {"manual_active": true, "manual_preset": "mvt", "manual_backend": "mvt", "manual_label": "MVTools 二倍帧"}, "options": {"auto": false}},
+    {"name": "auto_nvidia", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "options": {"auto": true}},
+    {"name": "directml_explicit", "capability": "all_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "options": {"auto": true, "backend": "directml"}},
+    {"name": "missing_fallback_mvt", "capability": "mvt_only", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "options": {"auto": true, "fallback": "mvt"}},
+    {"name": "missing_native", "capability": "mvt_only", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "options": {"auto": true, "fallback": "native"}},
+    {"name": "resolution_guard", "capability": "nvidia_full", "video": {"w": 2560, "h": 1440, "fps": 24, "container_fps": 24}, "options": {"auto": true, "fallback": "mvt"}},
+    {"name": "hdr_guard", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24, "hdr": "pq"}, "options": {"auto": true}},
+    {"name": "dolby_guard", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24, "dolby_vision": true}, "options": {"auto": true}},
+    {"name": "interlaced_guard", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24, "interlaced": true}, "options": {"auto": true}},
+    {"name": "speed_guard", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24, "speed": 1.5}, "options": {"auto": true}},
+    {"name": "high_fps_guard", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 60, "container_fps": 60}, "options": {"auto": true}},
+    {"name": "vfr_guard", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 23}, "options": {"auto": true}},
+    {"name": "low_tier_guard", "capability": "low", "video": {"w": 1280, "h": 720, "fps": 24, "container_fps": 24}, "options": {"auto": true}},
+    {"name": "balanced_guard", "capability": "balanced", "video": {"w": 1280, "h": 720, "fps": 24, "container_fps": 24}, "options": {"auto": true}},
+    {"name": "blocked_guard", "capability": "nvidia_full", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "input": {"blocked": true}, "options": {"auto": true, "fallback": "mvt"}},
+    {"name": "unsupported_explicit", "capability": "directml_only", "video": {"w": 1920, "h": 1080, "fps": 24, "container_fps": 24}, "options": {"auto": true, "backend": "tensorrt", "fallback": "mvt"}}
+  ],
+  "warmup": [
+    {"name": "success", "options": {"timeout": 12}, "source_fps": 24, "initialized": 0.2, "samples": [{"now": 1, "fps": 48}]},
+    {"name": "wrong_cadence", "options": {"timeout": 12}, "source_fps": 24, "initialized": 0.2, "samples": [{"now": 12, "fps": 30}]},
+    {"name": "pause_extends", "options": {"timeout": 12}, "source_fps": 24, "initialized": 0.2, "samples": [{"now": 5, "fps": 0, "paused": true}, {"now": 15, "fps": 0}, {"now": 17, "fps": 0}]}
+  ],
+  "ai_guards": [
+    {
+      "name": "drop_only",
+      "options": {"start_delay": 0, "bad_samples": 2, "drop_only_samples": 3, "change_cooldown": 8, "drop_delta": 3},
+      "samples": [
+        {"now": 2, "drops": 0},
+        {"now": 4, "drops": 3},
+        {"now": 6, "drops": 6},
+        {"now": 8, "drops": 9}
+      ]
+    },
+    {
+      "name": "clock_bad",
+      "options": {"start_delay": 0, "bad_samples": 2, "drop_only_samples": 5, "change_cooldown": 8},
+      "samples": [
+        {"now": 2, "avsync": 0},
+        {"now": 4, "avsync": 0.3},
+        {"now": 6, "avsync": 0.3}
+      ]
+    },
+    {
+      "name": "pause_reset",
+      "options": {"start_delay": 0, "bad_samples": 2, "drop_only_samples": 2, "change_cooldown": 8, "drop_delta": 3},
+      "samples": [
+        {"now": 2, "drops": 0},
+        {"now": 4, "drops": 3, "paused": true},
+        {"now": 6, "drops": 3},
+        {"now": 8, "drops": 4}
+      ]
+    }
+  ]
+}

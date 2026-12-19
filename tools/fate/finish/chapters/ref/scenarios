@@ -1,0 +1,4 @@
+intro-outro: skip_menu=on ranges=intro+outro intro=skipped rewatch=kept outro=skipped
+chapter-navigation: count=2 menu=Ending prev=Opening next=Ending
+queue-seasons: default=ja/简体中文 same-season=en/English cross-season=ja/简体中文 cross-group=s2 return=en/English
+manual-track-priority: default=ja/简体中文 manual=en/English off=en/none manual-sub=en/繁體中文 latest=ja/繁體中文

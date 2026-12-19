@@ -45,7 +45,7 @@ def main():
     folder.mkdir(parents=True, exist_ok=False)
 
     def encode(*opts):
-        subprocess.run([ROOT / 'ffmpeg/ffmpeg.exe', '-nostdin', '-v', 'error', *opts],
+        subprocess.run([ROOT / 'runtimes/ffmpeg/ffmpeg.exe', '-nostdin', '-v', 'error', *opts],
                        cwd=folder, check=True, timeout=180)
 
     for label, x in zip('AB', SAMPLE['positions'], strict=True):

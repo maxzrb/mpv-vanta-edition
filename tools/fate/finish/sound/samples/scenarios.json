@@ -1,0 +1,32 @@
+{
+  "layout-track-switch": {
+    "media": "finish/sound/samples/layout-tracks.mkv",
+    "expected_decoder": "pcm_s16le",
+    "extra_args": ["--audio-channels=auto"]
+  },
+  "eq-mono-volume-chain": {
+    "media": "finish/sound/samples/layout-tracks.mkv",
+    "expected_decoder": "pcm_s16le",
+    "extra_args": ["--audio-channels=stereo"]
+  },
+  "spatial-mode-cycle": {
+    "media": "finish/sound/samples/layout-tracks.mkv",
+    "expected_decoder": "pcm_s16le",
+    "extra_args": ["--audio-channels=auto"]
+  },
+  "auto-mode-restore": {
+    "media": "finish/sound/samples/layout-tracks.mkv",
+    "expected_decoder": "pcm_s16le",
+    "extra_args": ["--audio-channels=auto"]
+  },
+  "close-reopen-clean": {
+    "media": "finish/sound/samples/layout-tracks.mkv",
+    "expected_decoder": "pcm_s16le",
+    "extra_args": []
+  },
+  "speaker-ownership": {
+    "media": "finish/sound/samples/layout-tracks.mkv",
+    "expected_decoder": "pcm_s16le",
+    "extra_args": ["--audio-channels=auto"]
+  }
+}

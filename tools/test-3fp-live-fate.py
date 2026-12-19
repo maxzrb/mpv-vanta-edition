@@ -17,7 +17,7 @@ Player = PLAYBACK['Player']
 
 def media(name, sample, extra):
     target = OUT / (name + '.mkv')
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'lavfi', '-i', sample['source'], *extra,
                     '-t', str(sample['seconds']), '-c:v', 'libx264', '-preset', 'ultrafast',
                     '-threads:v', '4', '-crf', '28', str(target)],

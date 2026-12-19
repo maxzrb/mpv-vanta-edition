@@ -4,8 +4,9 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$BuildRoot = (Join-Path $env:LOCALAPPDATA 'VantaCoreBuild\vanta-core-1.7.1-cb1-stability-2'),
+    [string]$BuildRoot = (Join-Path $env:LOCALAPPDATA 'VantaCoreBuild\vanta-core-1.7.2-ffmpeg-runtime'),
     [string]$MsysRoot = 'C:\msys64',
+    [string]$FFmpegRuntime = (Join-Path $PSScriptRoot '../../../runtimes/ffmpeg'),
     [int]$Jobs = 4,
     [switch]$Clean,
     [switch]$SkipFATE
@@ -16,6 +17,15 @@ $ProgressPreference = 'SilentlyContinue'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $manifestPath = Join-Path $PSScriptRoot '..\manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Encoding UTF8 | ConvertFrom-Json
+if ([string]::IsNullOrWhiteSpace($FFmpegRuntime)) { throw 'Vanta 核心必须使用 runtimes/ffmpeg Shared SDK' }
+$FFmpegRuntime = (Resolve-Path -LiteralPath $FFmpegRuntime).Path
+if (-not (Test-Path -LiteralPath $FFmpegRuntime -PathType Container)) { throw "FFmpeg Runtime 目录不存在：$FFmpegRuntime" }
+$runtimeHash = $manifest.ffmpeg_runtime_manifest_sha256
+$checkRuntime = Join-Path $PSScriptRoot 'Test-FFmpegRuntime.ps1'
+& $checkRuntime -RuntimeRoot $FFmpegRuntime -ExpectedManifestHash $runtimeHash
+$spatial = Join-Path $repoRoot 'runtimes/omniphony'
+$checkSpatial = Join-Path $PSScriptRoot 'Test-OmniphonyRuntime.ps1'
+& $checkSpatial -RuntimeRoot $spatial
 $msysRootResolved = (Resolve-Path -LiteralPath $MsysRoot).Path
 $bash = Join-Path $msysRootResolved 'usr\bin\bash.exe'
 if (-not (Test-Path -LiteralPath $bash)) {
@@ -37,6 +47,9 @@ if ($LASTEXITCODE -eq 0) {
 $knownDirs = @('sources', 'build', 'deps', 'dist', 'logs', 'toolchain', 'downloads')
 if (Test-Path -LiteralPath $buildRootFull) {
     $marker = Join-Path $buildRootFull '.vanta-core-build-root'
+    if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -and (Get-ChildItem -LiteralPath $buildRootFull -Force)) {
+        throw "非空目录缺少构建标记，拒绝复用：$buildRootFull"
+    }
     if ($Clean) {
         foreach ($name in $knownDirs) {
             $target = Join-Path $buildRootFull $name
@@ -48,8 +61,6 @@ if (Test-Path -LiteralPath $buildRootFull) {
                 Remove-Item -LiteralPath $resolvedTarget -Recurse -Force
             }
         }
-    } elseif (-not (Test-Path -LiteralPath $marker)) {
-        throw "非空目录缺少构建标记，拒绝复用：$buildRootFull"
     }
 }
 
@@ -271,6 +282,38 @@ if (-not (Test-Path -LiteralPath $cudaDir)) {
     Expand-Archive -LiteralPath $wheel -DestinationPath $cudaDir
 }
 
+# FFmpeg 只使用经过全量校验的一套 Shared SDK 与运行库。
+$runtime = Join-Path $buildRootFull 'dist/runtimes/ffmpeg'
+New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+Get-ChildItem -LiteralPath $FFmpegRuntime -Force | Copy-Item -Destination $runtime -Recurse -Force
+& $checkRuntime -RuntimeRoot $runtime -ExpectedManifestHash $runtimeHash
+
+$spatialDist = Join-Path $buildRootFull 'dist/runtimes/omniphony'
+New-Item -ItemType Directory -Path $spatialDist -Force | Out-Null
+Get-ChildItem -LiteralPath $spatial -Force | Copy-Item -Destination $spatialDist -Recurse -Force
+& $checkSpatial -RuntimeRoot $spatialDist
+
+# 两个桥使用同一套已锁定的 UCRT64。中间文件留在构建目录，运行时只复制 DLL。
+$overlays = Join-Path $repoRoot 'tools/core-build/overlays'
+$hostBuild = Join-Path $buildRootFull 'build/vst3'
+$av3Build = Join-Path $buildRootFull 'build/av3a'
+$tvBuild = Join-Path $buildRootFull 'build/tvled'
+$ucrt = Join-Path $msysRootResolved 'ucrt64'
+$oldPath = $env:PATH
+try {
+    & (Join-Path $overlays 'av3a/build-runtime.ps1') -GccBin (Join-Path $ucrt 'bin') -OutputDir $av3Build -TargetDir (Join-Path $av3Build 'target')
+    & (Join-Path $overlays 'vst3/build-host.ps1') -ToolchainRoot $ucrt -SdkRoot (Join-Path $repoRoot 'tools/core-build/vendor/vst3-pluginterfaces') -OutputDir $hostBuild
+    & (Join-Path $overlays 'tvled/build.ps1') -Compiler (Join-Path $ucrt 'bin/g++.exe') -BuildDir $tvBuild
+} finally {
+    $env:PATH = $oldPath
+}
+foreach ($module in 'vst3','tvled','av3a') {
+    New-Item -ItemType Directory -Path (Join-Path $buildRootFull "dist/runtimes/$module") -Force | Out-Null
+}
+Copy-Item -LiteralPath (Join-Path $av3Build 'av3a_decoder.dll') -Destination (Join-Path $buildRootFull 'dist/runtimes/av3a') -Force
+Copy-Item -LiteralPath (Join-Path $hostBuild 'vst3_host.dll') -Destination (Join-Path $buildRootFull 'dist/runtimes/vst3') -Force
+Copy-Item -LiteralPath (Join-Path $tvBuild 'tvled_bridge.dll') -Destination (Join-Path $buildRootFull 'dist/runtimes/tvled') -Force
+
 Write-Host "[4/5] 编译固定源码"
 & subst.exe V: $buildRootFull
 if ($LASTEXITCODE -ne 0) {
@@ -307,23 +350,27 @@ $mpvExe = Join-Path $dist 'mpv.exe'
 if (-not (Test-Path -LiteralPath $mpvCom) -or -not (Test-Path -LiteralPath $mpvExe)) {
     throw '构建产物缺少 mpv.exe 或 mpv.com'
 }
-$version = (& $mpvCom --no-config --version 2>&1 | Select-Object -First 1)
-if ($version -notlike "mpv $($manifest.mpv_version)*") {
+$version = @(& $mpvCom --no-config --version 2>&1)[0]
+if ($LASTEXITCODE -ne 0 -or $version -notlike "mpv $($manifest.mpv_version)*") {
     throw "核心版本不匹配：$version"
 }
 $artifactHashes = [ordered]@{}
-foreach ($name in @('mpv.exe', 'mpv.com', 'ffmpeg.exe', 'ffprobe.exe')) {
-    $path = Join-Path $dist $name
-    if (Test-Path -LiteralPath $path) {
-        $artifactHashes[$name] = [ordered]@{
-            size = (Get-Item -LiteralPath $path).Length
-            sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-        }
+$programs = @('ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe')
+foreach ($name in $programs) {
+    & (Join-Path $runtime $name) -version | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "$name 加载运行库失败" }
+}
+foreach ($file in Get-ChildItem -LiteralPath $dist -Recurse -File | Sort-Object FullName) {
+    $name = [IO.Path]::GetRelativePath($dist, $file.FullName).Replace('\', '/')
+    $artifactHashes[$name] = [ordered]@{
+        size = $file.Length
+        sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 }
 $buildInfo = [ordered]@{
     schema = 1
     build_id = $manifest.build_id
+    ffmpeg_runtime_manifest_sha256 = $runtimeHash
     target = $manifest.target
     built_at_utc = [DateTimeOffset]::FromUnixTimeSeconds(
         [long]$manifest.source_date_epoch
@@ -352,6 +399,7 @@ $sumLines = foreach ($name in $artifactHashes.Keys) {
 Write-Host "构建完成：$dist"
 Write-Output "mpv.exe=$($artifactHashes['mpv.exe'].sha256)"
 Write-Output "mpv.com=$($artifactHashes['mpv.com'].sha256)"
+Write-Output "mpv-core.dll=$($artifactHashes['mpv-core.dll'].sha256)"
 if (-not $SkipFATE) {
     Write-Host "运行源码构建 FATE 基线"
     & (Join-Path $repoRoot 'tools/core-build/scripts/Test-Core.ps1') -ArtifactRoot $dist

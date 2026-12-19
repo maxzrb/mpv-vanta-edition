@@ -1,0 +1,5 @@
+bookmark_entries=2
+bookmark_paths=["合集A (书签) & 100%/同名影片.mkv", "合集B (书签) & 200%/同名影片.mkv"]
+menu_opened=yes
+selected_path=合集A (书签) & 100%/同名影片.mkv
+selected_position=9s

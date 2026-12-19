@@ -12,7 +12,7 @@ OUT = ROOT / 'tmp/thumbfast-lifecycle'
 OUT.mkdir(parents=True, exist_ok=True)
 MEDIA = OUT / 'fixture.mp4'
 if not MEDIA.exists():
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24', '-t', '8',
                     '-c:v', 'libx264', '-preset', 'ultrafast', str(MEDIA)], check=True)
 Player = runpy.run_path(str(ROOT / 'tools/validate-modernization.py'))['Player']
@@ -53,8 +53,7 @@ rows = []
 for direct_io, name, delay in [(direct, name, delay) for direct in [False, True]
                               for name, delay in [('normal', 1), ('immediate', 0), ('stop-reopen', .1)]]:
     player = Player(['--no-config', '--script=' + str(ROOT / 'portable_config/scripts/thumbfast.lua'),
-                     '--script-opts=thumbfast-mpv_path=' + str(ROOT / 'mpv.exe')
-                     + ',thumbfast-direct_io=' + ('yes' if direct_io else 'no'),
+                     '--script-opts=thumbfast-direct_io=' + ('yes' if direct_io else 'no'),
                      '--vo=gpu-next', '--gpu-api=d3d11', '--geometry=320x180',
                      '--window-minimized=yes', '--pause=yes', str(MEDIA)],
                     'thumbfast-lifecycle-' + name + ('-native' if direct_io else '-pipe'))

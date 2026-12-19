@@ -1,0 +1,248 @@
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -37,6 +37,11 @@
+ #include "video.h"
+ #include "context.h"
+ #include "config.h"
++#if defined(_WIN32) && HAVE_D3D11
++#include <libplacebo/config.h>
++#include <libplacebo/d3d11.h>
++#include "tvled_mpv.h"
++#endif
+ #include "common/common.h"
+ #include "common/stats.h"
+ #include "misc/io_utils.h"
+@@ -143,6 +148,12 @@
+     struct stats_ctx *stats;
+     struct osd_state *osd;
+     struct ra_ctx *ra_ctx;
++#if defined(_WIN32) && HAVE_D3D11
++    struct tvled_mpv *tvled;
++    pl_tex tvled_gui_tex;
++    void *tvled_gui_raw;
++    struct overlay_state tvled_gui_state;
++#endif
+     struct ra_hwdec_ctx hwdec_ctx;
+     struct hwdec_slot hwdec;
+     struct hwdec_slot el_hwdec;
+@@ -243,6 +254,9 @@
+     float corner_rounding;
+     bool inter_preserve;
+     bool cb1_stability;
++    bool dovi_tunnel;
++    bool dovi_interactive_osd;
++    float dovi_gui_peak;
+     struct user_lut lut;
+     struct user_lut image_lut;
+     struct user_lut target_lut;
+@@ -293,6 +307,9 @@
+         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
+         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
+         {"cb1-stability", OPT_BOOL(cb1_stability)},
++        {"dovi-tunnel", OPT_BOOL(dovi_tunnel)},
++        {"dovi-tunnel-interactive-osd", OPT_BOOL(dovi_interactive_osd)},
++        {"dovi-tunnel-gui-peak", OPT_FLOAT(dovi_gui_peak), M_RANGE(10, 10000)},
+         {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
+         {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
+         {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
+@@ -311,6 +328,9 @@
+         .background_blur_radius = 16.0f,
+         .inter_preserve = true,
+         .cb1_stability = true,
++        .dovi_tunnel = false,
++        .dovi_interactive_osd = false,
++        .dovi_gui_peak = 200.0f,
+         .image_subs_colorspace = IMAGE_SUBS_AUTO,
+         .image_subs_hdr_peak = 0,
+         .target_hint = -1,
+@@ -2340,6 +2360,102 @@
+     return true;
+ }
+ 
++#if defined(_WIN32) && HAVE_D3D11
++// 把当前字幕与 OSD 渲染为预乘 sRGB 离屏层，供 TV-led 载体在源色彩空间合成。
++static bool tvled_prepare_gui(struct mppl_video *p, struct pl_frame *target,
++                              bool blend_subs, const struct mp_image *mpi,
++                              void **out_texture)
++{
++    *out_texture = NULL;
++    const int width = target->planes[0].texture->params.w;
++    const int height = target->planes[0].texture->params.h;
++    if (width < 2 || height < 2 || (width & 1) || (height & 1) ||
++        !tvled_mpv_gui_available(p->tvled))
++        return false;
++
++    void *raw = tvled_mpv_gui_texture(p->tvled, (uint32_t)width, (uint32_t)height);
++    if (!raw)
++        return false;
++    if (p->tvled_gui_tex && p->tvled_gui_raw != raw)
++    {
++        pl_tex_destroy(p->gpu, &p->tvled_gui_tex);
++        p->tvled_gui_raw = NULL;
++    }
++    if (!p->tvled_gui_tex)
++    {
++        p->tvled_gui_tex = pl_d3d11_wrap(p->gpu, pl_d3d11_wrap_params(
++            .tex = (ID3D11Resource *)raw,
++            .fmt = DXGI_FORMAT_R8G8B8A8_UNORM,
++            .w = width,
++            .h = height,
++        ));
++        if (!p->tvled_gui_tex)
++            return false;
++        p->tvled_gui_raw = raw;
++    }
++
++    struct pl_frame gui_target = {
++        .repr = {
++            .sys = PL_COLOR_SYSTEM_RGB,
++            .levels = PL_COLOR_LEVELS_FULL,
++            .alpha = PL_ALPHA_PREMULTIPLIED,
++        },
++        .color = pl_color_space_srgb,
++        .num_planes = 1,
++        .planes[0] = {
++            .texture = p->tvled_gui_tex,
++            .components = 4,
++            .component_mapping = {0, 1, 2, 3},
++        },
++    };
++
++    if (blend_subs)
++    {
++        // blend-subs 开启时字幕属于源帧；TV-led 统一改在输出坐标绘制一次。
++        update_overlays(p, p->osd_res, 0, PL_OVERLAY_COORDS_DST_FRAME,
++                        &p->tvled_gui_state, &gui_target,
++                        (struct mp_image *)mpi,
++                        mpi ? mpi->params.stereo3d : 0, get_ref_luma(p));
++    }
++    else
++    {
++        gui_target.overlays = target->overlays;
++        gui_target.num_overlays = target->num_overlays;
++    }
++    if (gui_target.num_overlays <= 0)
++        return false;
++
++    // GUI 层固定为预乘 sRGB，不继承视频色调映射、用户 LUT、ICC 或自定义钩子。
++    struct pl_render_params gui_params = pl_render_default_params;
++    gui_params.hooks = NULL;
++    gui_params.num_hooks = 0;
++    gui_params.lut = NULL;
++    gui_params.deband_params = NULL;
++    gui_params.peak_detect_params = NULL;
++    gui_params.info_callback = NULL;
++    gui_params.info_priv = NULL;
++    gui_params.background = PL_CLEAR_SKIP;
++    gui_params.border = PL_CLEAR_SKIP;
++    gui_params.background_color[0] = 0.0f;
++    gui_params.background_color[1] = 0.0f;
++    gui_params.background_color[2] = 0.0f;
++    gui_params.background_transparency = 1.0f;
++    gui_params.blend_params = NULL;
++    gui_params.dither_params = NULL;
++    gui_params.force_dither = false;
++    gui_params.corner_rounding = 0.0f;
++    if (!pl_render_image(p->rr, NULL, &gui_target, &gui_params))
++    {
++        MP_WARN(p, "Failed rendering TV-led GUI layer!\n");
++        return false;
++    }
++    // 同一 D3D11 立即上下文保证桥接层在 GUI 层之后读取纹理。
++    pl_gpu_flush(p->gpu);
++    *out_texture = raw;
++    return true;
++}
++#endif
++
+ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+                              const struct pl_swapchain_frame *swframe, int fb_depth,
+                              const struct pl_color_space *hint,
+@@ -2518,6 +2634,53 @@
+             update_hook_opts_dynamic(p, p->hooks[i], frame->current);
+     }
+ 
++#if defined(_WIN32) && HAVE_D3D11
++    // TV-led 使用单帧、无旋转输入；字幕与 OSD 在源色彩空间原位合成。
++    if (!p->next_opts->dovi_tunnel) {
++        tvled_mpv_release_signal(p->tvled);
++    } else if (p->tvled) {
++        const struct pl_frame *tvled_image = NULL;
++        if (mix.num_frames > 0 && !params.frame_mixer && !params.frame_interp_params)
++            tvled_image = pl_frame_mix_nearest(&mix);
++        const struct mp_image *tvled_mpi =
++            tvled_image ? tvled_image->user_data : NULL;
++        const bool tvled_overlay = target.num_overlays > 0 ||
++                                   (tvled_image && tvled_image->num_overlays > 0);
++        const bool tvled_interactive = tvled_overlay &&
++                                       p->next_opts->dovi_interactive_osd;
++        if (tvled_mpi && !tvled_mpi->params.no_dovi &&
++            tvled_image->rotation == 0 && !tvled_interactive) {
++            void *tvled_gui = NULL;
++            bool tvled_gui_ready = true;
++            if (tvled_overlay) {
++                tvled_gui_ready = tvled_prepare_gui(p, &target,
++                                                    opts->blend_subs != 0,
++                                                    tvled_mpi, &tvled_gui);
++            }
++            if (tvled_gui_ready &&
++                tvled_mpv_pack(p->tvled, tvled_mpi, tvled_gui,
++                               p->next_opts->dovi_gui_peak)) {
++                p->is_interpolated = false;
++                p->cb1_history.valid = false;
++                *target_params = (struct mp_image_params){
++                    .hq_peak_origin = "tv-led",
++                    .imgfmt_name = swframe->fbo->params.format
++                                    ? swframe->fbo->params.format->name : NULL,
++                    .w = swframe->fbo->params.w,
++                    .h = swframe->fbo->params.h,
++                    .color = target.color,
++                    .repr = target.repr,
++                    .rotate = target.rotation,
++                    .cb1_mapping = "tv-led",
++                };
++                valid = true;
++                goto done;
++            }
++        }
++        tvled_mpv_release_signal(p->tvled);
++    }
++#endif
++
+     // 渲染当前解码帧的 CB1 曲线。插帧时由现有路径处理各帧混合。
+     stats_time_start(p->stats, "render");
+     // 续播时队列可同时包含两帧；单帧输出沿用 libplacebo 的最近帧选择。
+@@ -2566,6 +2729,10 @@
+     // fall through
+ 
+ done:
++#if defined(_WIN32) && HAVE_D3D11
++    if (!valid)
++        tvled_mpv_release_signal(p->tvled);
++#endif
+     if (!valid) // clear with purple to indicate error
+         pl_tex_clear(gpu, swframe->fbo, (float[4]){ 0.5, 0.0, 1.0, 1.0 });
+ 
+@@ -3158,6 +3325,12 @@
+ {
+     // Drain any in-flight uploads.
+     pl_gpu_finish(p->gpu);
++#if defined(_WIN32) && HAVE_D3D11
++    pl_tex_destroy(p->gpu, &p->tvled_gui_tex);
++    tvled_mpv_destroy(&p->tvled);
++    for (int i = 0; i < MP_ARRAY_SIZE(p->tvled_gui_state.entries); i++)
++        pl_tex_destroy(p->gpu, &p->tvled_gui_state.entries[i].tex);
++#endif
+ 
+     for (int i = 0; i < 2; i++)
+         pl_tex_destroy(p->gpu, &p->cb1_history.grid[i]);
+@@ -3210,6 +3383,9 @@
+     p->log = log;
+     p->stats = stats_ctx_create(p, global, "vo/gpu-next");
+     p->ra_ctx = ctx->ra_ctx;
++#if defined(_WIN32) && HAVE_D3D11
++    p->tvled = tvled_mpv_create(p->ra_ctx, log);
++#endif
+     p->pllog = ctx->pllog;
+     p->gpu = ctx->gpu;
+     mp_mutex_init(&p->dr_lock);

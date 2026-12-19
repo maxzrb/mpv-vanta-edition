@@ -1,0 +1,45 @@
+profile 714-12 slots=12 named=12 padding=0 map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr
+profile 714-16 slots=16 named=12 padding=4 map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na
+profile 714-24 slots=24 named=12 padding=12 map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na-na-na-na-na-na-na-na-na
+profile 916-wave slots=16 named=16 padding=0 map=fl-fr-fc-lfe-bl-br-flc-frc-sl-sr-tfl-tfr-tbl-tbr-tsl-tsr
+profile 916-host slots=16 named=16 padding=0 map=fl-fr-fc-lfe-bl-br-sl-sr-flc-frc-tfl-tfr-tsl-tsr-tbl-tbr
+profile 222-wave slots=24 named=24 padding=0 map=fl-fr-fc-lfe-bl-br-flc-frc-bc-sl-sr-tc-tfl-tfc-tfr-tbl-tbc-tbr-lfe2-tsl-tsr-bfc-bfl-bfr
+case preset-714-12 valid=true code=- slots=12 named=12 padding=0 map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr
+  profile_for=714-12
+case preset-714-16 valid=true code=- slots=16 named=12 padding=4 map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na
+  profile_for=714-16
+case preset-714-24 valid=true code=- slots=24 named=12 padding=12 map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na-na-na-na-na-na-na-na-na
+  profile_for=714-24
+case preset-916-wave valid=true code=- slots=16 named=16 padding=0 map=fl-fr-fc-lfe-bl-br-flc-frc-sl-sr-tfl-tfr-tbl-tbr-tsl-tsr
+  profile_for=916-wave
+case preset-916-host valid=true code=- slots=16 named=16 padding=0 map=fl-fr-fc-lfe-bl-br-sl-sr-flc-frc-tfl-tfr-tsl-tsr-tbl-tbr
+  profile_for=916-host
+case preset-222-wave valid=true code=- slots=24 named=24 padding=0 map=fl-fr-fc-lfe-bl-br-flc-frc-bc-sl-sr-tc-tfl-tfc-tfr-tbl-tbc-tbr-lfe2-tsl-tsr-bfc-bfl-bfr
+  profile_for=222-wave
+case normalize-uppercase-spaces valid=true code=- slots=16 named=12 padding=4 map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na
+  profile_for=714-16
+case custom-reordered-padding valid=true code=- slots=5 named=3 padding=2 map=na-tfl-fr-fl-na
+  profile_for=custom
+  custom label=自定义 · 5 槽 hint=有效 3 · 静音 2 map=na-tfl-fr-fl-na
+case alias-22.2 valid=true code=- slots=24 named=24 padding=0 map=fl-fr-fc-lfe-bl-br-flc-frc-bc-sl-sr-tc-tfl-tfc-tfr-tbl-tbc-tbr-lfe2-tsl-tsr-bfc-bfl-bfr
+  profile_for=222-wave
+case alias-stereo valid=true code=- slots=2 named=2 padding=0 map=fl-fr
+  profile_for=custom
+  custom label=自定义 · 2 槽 hint=有效 2 · 静音 0 map=fl-fr
+case numeric-six valid=true code=- slots=6 named=6 padding=0 map=fl-fr-fc-lfe-bl-br
+  profile_for=custom
+  custom label=自定义 · 6 槽 hint=有效 6 · 静音 0 map=fl-fr-fc-lfe-bl-br
+case numeric-speaker-ids valid=true code=- slots=2 named=2 padding=0 map=fl-fr
+  profile_for=custom
+  custom label=自定义 · 2 槽 hint=有效 2 · 静音 0 map=fl-fr
+case valid-64-slots valid=true code=- slots=64 named=64 padding=0 map=fl-fr-fc-lfe-bl-br-flc-frc-bc-sl-sr-tc-tfl-tfc-tfr-tbl-tbc-tbr-sp18-sp19-sp20-sp21-sp22-sp23-sp24-sp25-sp26-sp27-sp28-dl-dr-wl-wr-sdl-sdr-lfe2-tsl-tsr-bfc-bfl-bfr-sp41-sp42-sp43-sp44-sp45-sp46-sp47-sp48-sp49-sp50-sp51-sp52-sp53-sp54-sp55-sp56-sp57-sp58-sp59-sp60-sp61-sp62-sp63
+  profile_for=custom
+  custom label=自定义 · 64 槽 hint=有效 64 · 静音 0 map=fl-fr-fc-lfe-bl-br-flc-frc-bc-sl-sr-tc-tfl-tfc-tfr-tbl-tbc-tbr-sp18-sp19-sp20-sp21-sp22-sp23-sp24-sp25-sp26-sp27-sp28-dl-dr-wl-wr-sdl-sdr-lfe2-tsl-tsr-bfc-bfl-bfr-sp41-sp42-sp43-sp44-sp45-sp46-sp47-sp48-sp49-sp50-sp51-sp52-sp53-sp54-sp55-sp56-sp57-sp58-sp59-sp60-sp61-sp62-sp63
+case invalid-duplicate valid=false code=duplicate-speaker slots=0 named=0 padding=0 map=-
+case invalid-unknown valid=false code=unknown-speaker slots=0 named=0 padding=0 map=-
+case invalid-all-na valid=false code=no-speakers slots=0 named=0 padding=0 map=-
+case invalid-count-nine valid=false code=no-speakers slots=0 named=0 padding=0 map=-
+case invalid-count-65 valid=false code=invalid-count slots=0 named=0 padding=0 map=-
+case invalid-auto valid=false code=auto slots=0 named=0 padding=0 map=-
+case invalid-empty valid=false code=empty slots=0 named=0 padding=0 map=-
+case invalid-65-slots valid=false code=too-many-slots slots=0 named=0 padding=0 map=-

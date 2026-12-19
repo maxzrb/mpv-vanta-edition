@@ -23,7 +23,7 @@ def wait_for(check, timeout=20):
 
 def crop_compatibility(fixture):
     hdr = OUT / 'crop-hdr10.mkv'
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'lavfi', '-i', 'testsrc2=size=640x270:rate=24',
                     '-vf', 'pad=640:360:0:45:black', '-t', '12', '-pix_fmt', 'yuv420p10le',
                     '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '18',
@@ -58,7 +58,7 @@ def crop_compatibility(fixture):
 
 def run():
     fixture = OUT / 'crop-sdr.mkv'
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'lavfi', '-i', 'testsrc2=size=640x270:rate=24000/1001',
                     '-vf', 'pad=640:360:0:45:black', '-t', '45', '-c:v', 'libx264',
                     '-preset', 'ultrafast', '-crf', '18', str(fixture)], check=True)

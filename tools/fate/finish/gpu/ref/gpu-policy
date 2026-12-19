@@ -1,0 +1,60 @@
+class|NVIDIA GeForce RTX 4090|high|flagship|nvidia
+class|NVIDIA GeForce RTX 4060 Laptop GPU|high|high|nvidia
+class|NVIDIA GeForce RTX 4050|medium|medium|nvidia
+class|NVIDIA GeForce GTX 1060 6GB|medium|medium|nvidia
+class|AMD Radeon RX 7900 XTX|high|upper_high|amd
+class|AMD Radeon RX 6600|high|high|amd
+class|Intel(R) Arc(TM) A770 Graphics|high|high|intel
+class|Intel(R) UHD Graphics 770|low|low|intel
+class|Microsoft Basic Render Driver|low|low|unknown
+class|Unknown Future GPU|balanced|balanced|unknown
+adapter|auto_best|NVIDIA GeForce RTX 4090|high|flagship|nvidia|1|yes|no
+adapter|configured_exact|NVIDIA GeForce RTX 4090|high|flagship|nvidia|1|yes|yes
+adapter|configured_missing|AMD Radeon RX 7900 XTX|high|upper_high|amd|-1|no|yes
+runtime|missing_all|NVIDIA GeForce RTX 4090|high|flagship|nvidia|none|mvt=missing|rife-dml=missing;rife-dml-426=missing;rife-dml-heavy=missing;rife-dml-720=missing;rife-std=missing;rife-trt=missing;rife-trt-426=missing;rife-trt-heavy=missing
+runtime|directml_model|AMD Radeon RX 7900 XTX|high|upper_high|amd|directml|mvt=missing|rife-dml=missing;rife-dml-426=ready;rife-dml-heavy=missing;rife-dml-720=missing;rife-std=missing;rife-trt=missing;rife-trt-426=missing;rife-trt-heavy=missing
+runtime|tensorrt_nvidia|NVIDIA GeForce RTX 4090|high|flagship|nvidia|tensorrt|mvt=missing|rife-dml=missing;rife-dml-426=missing;rife-dml-heavy=missing;rife-dml-720=missing;rife-std=missing;rife-trt=ready;rife-trt-426=missing;rife-trt-heavy=missing
+runtime|tensorrt_amd|AMD Radeon RX 7900 XTX|high|upper_high|amd|none|mvt=missing|rife-dml=missing;rife-dml-426=missing;rife-dml-heavy=missing;rife-dml-720=missing;rife-std=missing;rife-trt=unsupported;rife-trt-426=missing;rife-trt-heavy=missing
+runtime|ncnn_plugin|NVIDIA GeForce RTX 4090|high|flagship|nvidia|ncnn|mvt=missing|rife-dml=missing;rife-dml-426=missing;rife-dml-heavy=missing;rife-dml-720=missing;rife-std=ready;rife-trt=missing;rife-trt-426=missing;rife-trt-heavy=missing
+runtime|mvt_fallback|NVIDIA GeForce RTX 4090|high|flagship|nvidia|none|mvt=ready|rife-dml=missing;rife-dml-426=missing;rife-dml-heavy=missing;rife-dml-720=missing;rife-std=missing;rife-trt=missing;rife-trt-426=missing;rife-trt-heavy=missing
+adaptive|default_off|disabled|默认关闭|off|off|0|0|none|single
+adaptive|master_off|standby|master-off|off|off|0|0|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|superres_off|standby|superres-disabled|off|off|0|0|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|manual|manual|manual-selection|off|off|0|0|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|4k_protect|protected|4k|off|off|0|199065600|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|flagship_1080p|active|budget-fit|fsrcnnx|fsrcnnx|1|49766400|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|pixel_rate_step|active|budget-fit|nscale|nscale|2|497664000|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|ai_concurrent|active|budget-fit|nscale-fast|nscale-fast|2|124416000|nscale>nscale-fast>off|concurrent
+adaptive|high_fps|standby|high-fps|off|off|0|248832000|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|dolby_vision|protected|dv|off|off|0|49766400|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|low_tier|standby|low-tier|off|off|0|22118400|off|single
+adaptive|hdr_protected|protected|hdr|off|off|0|49766400|fsrcnnx>nscale>nscale-fast>off|single
+adaptive|4k_unprotected|active|budget-fit|fsrcnnx|fsrcnnx|1|199065600|fsrcnnx>nscale>nscale-fast>off|single
+adaptive_guard|transient_bad|none
+adaptive_guard|sustained_drops|6:downgrade:drops
+adaptive_guard|pause_protect|none
+adaptive_guard|recover|6:downgrade:render,16:recover:headroom
+ai|default_off|disabled|default-off|||unmanaged|native
+ai|waiting|waiting|video|||unmanaged|native
+ai|manual|manual|manual-selection|mvt|mvt|unmanaged|native
+ai|auto_nvidia|ready|ready|tensorrt|rife-trt|managed|native
+ai|directml_explicit|ready|ready|directml|rife-dml|managed|native
+ai|missing_fallback_mvt|fallback|runtime-unavailable|mvt|mvt|managed|mvt
+ai|missing_native|fallback|runtime-unavailable|||unmanaged|native
+ai|resolution_guard|fallback|resolution|||unmanaged|native
+ai|hdr_guard|fallback|hdr|||unmanaged|native
+ai|dolby_guard|fallback|dolby-vision|||unmanaged|native
+ai|interlaced_guard|fallback|interlaced|||unmanaged|native
+ai|speed_guard|fallback|playback-speed|||unmanaged|native
+ai|high_fps_guard|fallback|high-fps|||unmanaged|native
+ai|vfr_guard|fallback|vfr|||unmanaged|native
+ai|low_tier_guard|fallback|gpu-tier|||unmanaged|native
+ai|balanced_guard|fallback|gpu-tier|||unmanaged|native
+ai|blocked_guard|fallback|per-file-block|||unmanaged|native
+ai|unsupported_explicit|fallback|unsupported-gpu|mvt|mvt|managed|mvt
+warmup|success|1:commit:ready:cadence-confirmed
+warmup|wrong_cadence|12:fallback:failed:cadence-timeout
+warmup|pause_extends|5:wait:verifying,15:wait:verifying,17:fallback:failed:no-output-fps
+ai_guard|drop_only|8:fallback:drop-only
+ai_guard|clock_bad|6:fallback:clock
+ai_guard|pause_reset|none

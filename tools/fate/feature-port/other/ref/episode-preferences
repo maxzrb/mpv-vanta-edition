@@ -1,0 +1,11 @@
+default-controls: trackselect=False chapterskip=False
+default-menu: items=0
+menu: type=episode_preferences items=7
+first-audio: ja/Japanese
+first-subtitle: zh/简体中文
+remembered-manual: audio=en/English subtitle=en/English
+manual-not-stolen: audio=ja/Japanese
+next-file-manual: audio=ja/Japanese
+chapter-memory: intro=true outro=true
+manual-seek-respected: true
+outro-skipped: true

@@ -262,13 +262,14 @@ local function detect_dynamic_range(snapshot, context)
 end
 
 local VIDEO_CODEC_RULES = {
-    {'VVC', {'vvc', 'h266'}},
+    {'VVC', {'vvc', 'h266', 'vvenc', 'vvdec'}},
     {'AVS3', {'avs3'}},
     {'AVS2', {'avs2', 'davs2'}},
     {'AVS+', {'cavs'}},
     {'HEVC', {'hevc', 'h265', 'x265'}},
     {'EVC', {'evc'}},
     {'AVC', {'h264', 'x264', 'avc1', 'avc'}},
+    {'AV2', {'av02', 'av2'}},
     {'AV1', {'av01', 'libaomav1', 'dav1d', 'av1'}},
     {'VP9', {'vp9'}},
     {'VP8', {'vp8'}},
@@ -311,11 +312,12 @@ end
 local function video_codec_candidates(snapshot)
     local track = type(snapshot.video_track) == 'table' and snapshot.video_track or {}
     return {
-        snapshot.video_codec or '',
         track.codec or '',
+        snapshot.video_codec or '',
         track['demux-codec'] or '',
         track.format or '',
         track['codec-desc'] or '',
+        track.decoder or '',
         track['decoder-desc'] or '',
     }
 end

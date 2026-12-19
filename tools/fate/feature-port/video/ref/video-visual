@@ -1,0 +1,17 @@
+sdr=true nil 5500 0.30 0.03
+shader=true
+core=spline36 ewa_lanczos catmull_rom 0.6 true true 64 2 16
+ownership=false true true
+reload=5500 0.30 0.03 ewa_lanczos true 64
+reload_profile=spline36 ewa_lanczos catmull_rom 0.6 true
+performance_preserves=spline36 ewa_lanczos catmull_rom 0.6 true
+sdr_acm=true nil true
+hdr_scrgb=false hdr false
+hdr=false hdr false
+tvled=false tv-led false
+tvled_restored=true nil true
+stage_order=true true
+disable_preserves=true true
+custom_values=5600 0.27 0.042 0.75 100 7 100
+reset=0 false ewa_lanczossharp bilinear 48 false
+invalid=0 false

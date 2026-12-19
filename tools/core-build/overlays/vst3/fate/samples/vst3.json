@@ -1,0 +1,40 @@
+{
+  "input": {
+    "file": "vst3-input.wav",
+    "sha256": "990df254fe72fe28c01580f5e5438712f9eb00897dbe0e6370e6413bc7e89c2e",
+    "format": "pcm_f32le",
+    "sample_rate": 48000,
+    "channels": 2,
+    "frames": 12000,
+    "duration": 0.25,
+    "generator": "ffmpeg -f lavfi -i aevalsrc=0.2*sin(2*PI*440*t)|0.15*sin(2*PI*880*t):s=48000:d=0.25 -c:a pcm_f32le"
+  },
+  "plugin": {
+    "name": "3 Band EQ",
+    "vendor": "DISTRHO",
+    "uid": "2046504473616c635145334400000000",
+    "source": "tmp/vanta-av/dpf.zip: DPF-Plugins-v1.7/3BandEQ.vst3",
+    "binary_sha256": "6ee75ed5a854d4e939c3ca1abfcf15ae58889a1682cc1620851ea7c4754f7bbf",
+    "distribute": false
+  },
+  "reference": {
+    "implementation": "VisionMPV v1.38.14 runtime/vision-vst3.dll",
+    "block_size": 1024,
+    "pcm": "raw interleaved float32le",
+    "note": "两个参考摘要均由参考宿主输出原始 PCM 后计算 SHA-256；bypass 同时等于固定输入解码后的原始 float32 PCM 摘要。"
+  },
+  "cases": [
+    {
+      "target": "fate-vst3-bypass",
+      "options": {
+        "bypass": "yes"
+      },
+      "output_sha256": "d1928327870f060509b4354616e643cbe9576821750f317904a5add140a9b62e"
+    },
+    {
+      "target": "fate-vst3-3bandeq-flat",
+      "options": {},
+      "output_sha256": "803602e0bef203c51d88e12effd35e46f77a59aaa787ac76999dd6537e5f6d97"
+    }
+  ]
+}

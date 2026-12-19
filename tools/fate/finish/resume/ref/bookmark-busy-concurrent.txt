@@ -1,0 +1,4 @@
+lock=concurrent
+preserved=2
+entries=3
+errors=1

@@ -1,7 +1,7 @@
 --[[
  * window-size-position.lua
  * 窗口大小/位置默认设置 + 记住上次关闭时的窗口大小/位置（可分别开关）
- * + 窗口置顶状态持久化。
+ * 旧版置顶值仅保留供 window-controls 迁移。
  * 默认设置写入 script-opts/window_size_position.conf；
  * 上次窗口状态写入 script-opts/window_state.conf（自动维护）。
  * Windows 下用 LuaJIT ffi 调用 Win32 API 读取窗口矩形。
@@ -16,6 +16,7 @@ local o = {
 	position = 'auto',
 	remember_size = true,
 	remember_position = true,
+	ontop = '',
 }
 options.read_options(o, 'window_size_position')
 
@@ -107,34 +108,6 @@ end
 o.remember_size = normalize_bool(o.remember_size, true)
 o.remember_position = normalize_bool(o.remember_position, true)
 
--- ---- 窗口置顶：显式配置后持久化，未配置时跟随 mpv.conf ----
-local ontop_configured = false
-local ontop_value = false
-
-local function load_ontop_option()
-	local file = config_path and io.open(config_path, 'rb')
-	if not file then return end
-	local content = file:read('*a')
-	file:close()
-	if not content then return end
-	for line in content:gmatch('[^\r\n]+') do
-		local v = line:match('^ontop%s*=%s*(.-)%s*$')
-		if v then
-			ontop_configured = true
-			ontop_value = normalize_bool(v, false)
-		end
-	end
-end
-
-local function apply_ontop()
-	if ontop_configured then
-		local ok = pcall(mp.set_property_bool, 'ontop', ontop_value)
-		if ok then
-			msg.info('已恢复窗口置顶：' .. (ontop_value and '开' or '关'))
-		end
-	end
-end
-
 -- ---- 状态文件读写 ----
 local function read_state()
 	if not state_path then return nil end
@@ -193,8 +166,10 @@ local function persist()
 	file:write(string.format('remember_size=%s\n', o.remember_size and 'yes' or 'no'))
 	file:write('# 记住上次关闭时的窗口位置：yes / no\n')
 	file:write(string.format('remember_position=%s\n', o.remember_position and 'yes' or 'no'))
-	file:write('# 窗口置顶：yes / no（切换后自动保存）\n')
-	file:write(string.format('ontop=%s\n', ontop_value and 'yes' or 'no'))
+	if o.ontop ~= '' then
+		file:write('# 旧版置顶值，当前模式由 window_controls.conf 管理\n')
+		file:write(string.format('ontop=%s\n', o.ontop))
+	end
 	file:close()
 	return true
 end
@@ -566,16 +541,7 @@ pcall(mp.set_property_bool, 'user-data/window-size-position/remember-size', o.re
 pcall(mp.set_property_bool, 'user-data/window-size-position/remember-position', o.remember_position)
 
 -- 启动时应用持久化设置
-load_ontop_option()
 apply()
-apply_ontop()
-
--- 任何方式切换置顶（快捷键/菜单/脚本）都自动保存
-mp.observe_property('ontop', 'bool', function(name, value)
-	ontop_configured = true
-	ontop_value = value == true
-	persist()
-end)
 
 -- 窗口出现后检查 DPI／边框变化，旧记录只需首次补齐位置。
 mp.observe_property('window-id', 'number', function(name, value)

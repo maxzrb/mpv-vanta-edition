@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "build_id": "vanta-core-1.7.1-cb1-stability-2",
+  "build_id": "vanta-core-1.7.2-ffmpeg-runtime",
   "target": "windows-x86_64-ucrt64",
   "msystem": "UCRT64",
   "mpv_version": "v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache",
-  "ffmpeg_extra_version": "e9abcb89-vanta-av1-nonref-avs-scene",
+  "ffmpeg_extra_version": "9.1.git-maxzr",
   "source_date_epoch": 1765411200,
   "jobs": 4,
   "msys2_base": {
@@ -27,26 +27,20 @@
         "tools/patches/mpv/avs3-raw-probe.patch",
         "tools/patches/mpv/hdr-subs.patch",
         "tools/patches/mpv/sub-cache.patch",
-        "tools/patches/cb1/mpv-cb1-stability.patch"
+        "tools/patches/cb1/mpv-cb1-stability.patch",
+        "tools/patches/mpv/ffmpeg-runtime.patch",
+        "tools/patches/cb1/mpv-cb1-public-metadata.patch",
+        "tools/patches/mpv/spatial-audio.patch",
+        "tools/patches/mpv/av-integration.patch",
+        "tools/core-build/overlays/tvled/mpv/meson.build.patch",
+        "tools/core-build/overlays/tvled/mpv/video.c.patch",
+        "tools/patches/mpv/audio-device-channel-map.patch",
+        "tools/patches/mpv/av3a-mvc.patch"
       ],
       "output_version_file": "MPV_VERSION",
       "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/1eab28e7b5adab874dbe3dc5bb3883ec34be3d94",
       "archive_size": 7543507,
       "archive_sha256": "adb74e305b3e9fb1c6c28d4d8b232ad9e53ed736bbec9407efc7c55e53ff14e4"
-    },
-    {
-      "id": "ffmpeg",
-      "url": "https://github.com/FFmpeg/FFmpeg.git",
-      "commit": "e9abcb89f6b9742694020a1bc3fecc6c22f59ba1",
-      "patches": [
-        "tools/patches/ffmpeg/av1-nonref.patch",
-        "tools/patches/cb1/ffmpeg-9.1-dovi-ext-block.patch",
-        "tools/patches/cb1/ffmpeg-9900-02-libavutil__dovi_meta.h.patch",
-        "tools/patches/cb1/ffmpeg-9900-03-source-dovi-raw.patch"
-      ],
-      "archive_url": "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/e9abcb89f6b9742694020a1bc3fecc6c22f59ba1",
-      "archive_size": 18483307,
-      "archive_sha256": "07c83e62f5fb31a5ea9e58cad365743a24175699db214836738b54e2d0926af4"
     },
     {
       "id": "libplacebo",
@@ -144,15 +138,19 @@
     "tools/patches/mpv/hdr-subs.patch": "3ff3f5a240f0f8b003710d1dadfde266ff1d726fbf5f77ff0da0220cd031d771",
     "tools/patches/mpv/sub-cache.patch": "47f75f0ad49370153d24a6e42fdc791a6b313dcfdc8b6fa99a9b04f730035d28",
     "tools/patches/cb1/mpv-cb1-stability.patch": "0977e7a6d4bef5fb22751e62ea79a22e59809940a8673c0c7c10f3b71ae67aee",
+    "tools/patches/mpv/ffmpeg-runtime.patch": "a059d9041ce0c5d178f4768644876aad7dd3b828ce3c2bf1bd84e08b219d750c",
+    "tools/patches/cb1/mpv-cb1-public-metadata.patch": "329c5ec620a9db25992d260955a3c677eaddafbaadf4cbed90823b61007309af",
+    "tools/patches/mpv/spatial-audio.patch": "957ea4b193015cfa6fbe3c72cc83ba943c22f9e4f1abe16dae07733c2170cbb1",
     "tools/patches/libplacebo/hq-3fp-static-hdr.patch": "7535c5fec19f8f3d0779b7137620b74c1004f9f3e97199d3ea8c843e5b08ba48",
     "tools/patches/cb1/libplacebo-cb1.patch": "b956feada4a301715096663fd79cc1c1eb923c3464b053d2fb917342aaa4a878",
     "tools/patches/libplacebo/scene-private-json.patch": "1da7c28f3f107020b14b5045bf243d66a007514d2dc3f5b0923a8f35060b058f",
-    "tools/patches/ffmpeg/av1-nonref.patch": "b33719385da34eb114b5c31b6e3c5ec38576b9009544a914bef16fad75448b69",
-    "tools/patches/cb1/ffmpeg-9.1-dovi-ext-block.patch": "dad0b7c35e11af28a9e5f122ba4af4beb25bde10aab1f969098877ed097039cc",
-    "tools/patches/cb1/ffmpeg-9900-02-libavutil__dovi_meta.h.patch": "4e32ccafc9f1847e3015ecfe1a419672b7ee4f82718a5b4aa71da0c9979dfb5c",
-    "tools/patches/cb1/ffmpeg-9900-03-source-dovi-raw.patch": "be5ee843e16e92420247a7ea3893d25facdf858052b04dbf41952770097465f6",
+    "tools/patches/davs2/reproducible-build-time.patch": "f5d240a84f36f376eaea199d0182e87be761e3f3f87cdb83cdab7cdc22682a3a",
     "tools/patches/uavs3d/version-banner-stderr.patch": "7e13022e8188ae432eb44e5476b57abbba5feec4fd0a4cb59cdb8237e8a21b9d",
-    "tools/patches/davs2/reproducible-build-time.patch": "f5d240a84f36f376eaea199d0182e87be761e3f3f87cdb83cdab7cdc22682a3a"
+    "tools/patches/mpv/av-integration.patch": "3a8380b92600a59b7c59f1d2b9510faa61025b0169f2b99e1296fb07f8c7335c",
+    "tools/core-build/overlays/tvled/mpv/meson.build.patch": "8577c7474eed96f3992b35e1a99242add41c0c0c1df0bfcf44844ab31290603d",
+    "tools/core-build/overlays/tvled/mpv/video.c.patch": "8ea1b83bbc598113ddabb235f18af8226d20b9d6d649882a744f4a82976a3a31",
+    "tools/patches/mpv/audio-device-channel-map.patch": "a6d665504ab541a934754e1fcb1dbb5ab3a6759943a135fe9ccb5ef31006a683",
+    "tools/patches/mpv/av3a-mvc.patch": "bc6a89e91c6181b70bc933bb02bf6d82e4e4f1d86d1bbd8311c4a18266cff7e8"
   },
   "toolchain": {
     "packages_lock": "tools/core-build/locks/msys2-packages.lock",
@@ -199,6 +197,2178 @@
       "path": "tools/core-build/vendor/Vulkan-Headers-LICENSE.md",
       "size": 458,
       "sha256": "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc"
+    },
+    {
+      "path": "tools/core-build/overlays/runtime-win.c",
+      "size": 4865,
+      "sha256": "04603728be127b67867161215a219c2878d02f324bc08599527ba0ebc52e16f4"
+    },
+    {
+      "path": "lua51.dll",
+      "size": 751104,
+      "sha256": "599edfb52e47063d78425774016423155224061de56e563865416a6569e7b5bd"
+    },
+    {
+      "path": "socket/core.dll",
+      "size": 61952,
+      "sha256": "2412a0499145b4df1497a0e91c14327637dad412797c7a918585d51d3fbc505a"
+    },
+    {
+      "path": "mime/core.dll",
+      "size": 18432,
+      "sha256": "380416e90fd1c3e8920f6ff13803b5e4bbedc301fb15db7066fc8c95193fc25d"
+    },
+    {
+      "path": "tools/core-build/overlays/spatial/ad_orender.c",
+      "size": 15245,
+      "sha256": "e4923ebb2855bad703146a61ee7fda313fb2b860a8d0702fdb4ec4097c7f6274"
+    },
+    {
+      "path": "tools/core-build/overlays/spatial/ao_asio.c",
+      "size": 29874,
+      "sha256": "06eda2961da7f284e64f499123c4d1d20852597c8f233ab29048a851add734f5"
+    },
+    {
+      "path": "tools/core-build/overlays/spatial/ao_asio.h",
+      "size": 9788,
+      "sha256": "be3b65a320d85fee2f26e52071d252476e1f55dc6d91d1d1e953e9632025e237"
+    },
+    {
+      "path": "tools/core-build/overlays/spatial/binaural.yaml",
+      "size": 59,
+      "sha256": "a1e0cff932406479317946d038c50c3fa92a620e9f640e53acdbdea1d04f0629"
+    },
+    {
+      "path": "tools/core-build/overlays/spatial/orender.h",
+      "size": 23333,
+      "sha256": "faabc46e0b628a1a0bbc0bc6dfe51cf2fe66a74c40ee302ba01b94b22383d265"
+    },
+    {
+      "path": "tools/core-build/overlays/spatial/speakers.yaml",
+      "size": 59,
+      "sha256": "e4661cbb712e769d6d20cf3764ea1309d30de4e560754a51eb3d55d039408547"
+    },
+    {
+      "path": "tools/core-build/overlays/av/iamf.inc",
+      "size": 7189,
+      "sha256": "eb31298f19ae5d1b01bb1d859516ae56c68d9d60b3317ab5c0b9968f712bde93"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/build.ps1",
+      "size": 4987,
+      "sha256": "db9ec935562ea4e194fc1c203203fb548907566b937cf18aa0f970df89949470"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/include/tvled_bridge.h",
+      "size": 11206,
+      "sha256": "41f82862c39461556e8f52ae71d4c04c3033db0e7a6b0932e6865b2313ad9550"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/LICENSE.GPL",
+      "size": 17984,
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/mpv/tvled_mpv.c",
+      "size": 26395,
+      "sha256": "cbf7381580bc650349e73a27692ab1ba51a2a70a92c5a7bfde6162179edf0bc8"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/mpv/tvled_mpv.h",
+      "size": 1848,
+      "sha256": "94b6ddc15a0da5ff9fc45bba4001a97d8370f6e0b7564a485ac2b50a9c23fe4e"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_compose_chroma.hlsl",
+      "size": 3743,
+      "sha256": "ba8de9adaaf2a130512eefd33b83b6ec36630b9cad0ed7f3231c84d0aa02d4de"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_compose_luma.hlsl",
+      "size": 875,
+      "sha256": "ee0b2a849319653321bba37e5a6815881841febfb85a4f375d82c8e95e62e2e1"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_copy_ps.hlsl",
+      "size": 448,
+      "sha256": "2343fffa0ec0f08fb0487962a6c7372de83e6ec96db48d1e00d7bf6db48f7055"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_el_horizontal.hlsl",
+      "size": 793,
+      "sha256": "a0afcfd416268c82f8d6e4dfe9ab719d3cbc090eccd9600d28ba3b1eb48009f3"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_el_vertical.hlsl",
+      "size": 1146,
+      "sha256": "fee0fcb807a351eff0c5708f2028ea1beb60448943d7830802c7d0de077a137f"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_fullscreen_vs.hlsl",
+      "size": 344,
+      "sha256": "9ccb15c58b16f000920060ee097633c8394b8c2ce4bddbcca506bbef1125b3cc"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_pack.hlsl",
+      "size": 2575,
+      "sha256": "bbf275fd6360c5be4baecafb3c334ffd42132050f37960ace98d57031c28c7d5"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_reshape.hlsl",
+      "size": 1441,
+      "sha256": "d09a8286a49d7cc6ec99fb2d4574fb42f0cc69ff17540da43599d5df23ed74ef"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_scale.hlsl",
+      "size": 3089,
+      "sha256": "272c2b9caf534a6b52ce1c4263c355964017020cbc4136bcf519669ae75858df"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_unpack_p010.hlsl",
+      "size": 1005,
+      "sha256": "ee2f475b3e51c67ff05e7e3018b69351a2dca59a0a4fbe29eea9d556277f051b"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/dv_ffmpeg_compat.h",
+      "size": 6526,
+      "sha256": "361f52df1588c8e7d6f888c7a09651496c2b2147c2a2de52bd6316bc8d25d817"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/DvBlob.h",
+      "size": 2083,
+      "sha256": "58d5d26409937c15180d3d4c521d6efaa7c224e66229989793531340020ebc56"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/DvGpuCarrier.cpp",
+      "size": 32573,
+      "sha256": "c908224aeab6b4cf27994bff5e9c7b7ba349fd57b3a4519cd58564ee84650497"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/DvGpuCarrier.h",
+      "size": 6104,
+      "sha256": "318595b751c67931688ef7f8691b7a032b21030bf03d563292cbdc886b61d61c"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/DvMappingTables.cpp",
+      "size": 11231,
+      "sha256": "f2b9908875599b6fe7d660ccf71da5f304314e0d16cf28c5deaab8bd40f2b87b"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/DvMappingTables.h",
+      "size": 3898,
+      "sha256": "3b4d813c7948d90b4ca066135517eebed2f721968edc32271ce758c50cc41091"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/DvRpuTransport.cpp",
+      "size": 18143,
+      "sha256": "4d4f24957e378111a57e9ea3530527e42daf748c3a83cf24df25f0881d325c25"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/DvRpuTransport.h",
+      "size": 5318,
+      "sha256": "c98de1e04961afbe89830c8b4f63cfc489b4c3e8458e9a9f23bc315108b72b1b"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/tvled_bridge.cpp",
+      "size": 21771,
+      "sha256": "72c0c8f0822249ab2a522c067d70e8a7c191d7ffb4936b3e7998f318f0d699d0"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/tvled_internal.h",
+      "size": 282,
+      "sha256": "b3abae77eec89ff0542e2c9623d931af7ed682126a3aea0686e56b52d0b5c9df"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/src/tvled_nvapi.cpp",
+      "size": 44243,
+      "sha256": "719188787b95c9ff2bca43c11ee61005aa8efab9e250707645d429efc83c2ce1"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/License.txt",
+      "size": 1248,
+      "sha256": "84726b60c17fe0f71f92a6c074c3d4087370886eba5d21ccc4ec55db37d6c8ba"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi.h",
+      "size": 1393432,
+      "sha256": "9f301d0b362a017143d833ccb64d55b2d9cbd6a5c9705c11032c1d74335a6858"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi_lite_common.h",
+      "size": 43711,
+      "sha256": "06ad8425f599025043fd8acb9ac35ab41b4f25dd314edd5ededed14f93884dde"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi_lite_d3dext.h",
+      "size": 10093,
+      "sha256": "2322db28a2f7384ff6df6fd1110b48e99660fa29956a2cbcd28a9d7157017e1a"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi_lite_salend.h",
+      "size": 27072,
+      "sha256": "92017f8e26f585601f4eaac475fa9e542eaa2f99a80e376dde52f2f73ab18e67"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi_lite_salstart.h",
+      "size": 26577,
+      "sha256": "775ba049d36f3323a9124140c98ac33c711f888eb01c10085d9c2ab2fd17df3e"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi_lite_sli.h",
+      "size": 14268,
+      "sha256": "2a9c75faecb32bc7a5237a4b83cc28a6a488c75493e44bf28688abf3fec01a34"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi_lite_stereo.h",
+      "size": 29647,
+      "sha256": "bd6fe69136cff36c73a9967a7cef37186791d9b7c3eb3ae7ac61b4efa628325b"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/third_party/nvapi/nvapi_lite_surround.h",
+      "size": 6205,
+      "sha256": "197ad1e4762b2243904b0a13418747436ae70e4824099bf56be4804c4c29956f"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/af_vst3.c",
+      "size": 24288,
+      "sha256": "521ba201fc317e14413607bdbcc06716b07d379255bf9ab06dc3796bac80bbd8"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/build-host.ps1",
+      "size": 3409,
+      "sha256": "87e11511a29315c6b9c59eb6034a8ba56eef4b403470167a84fe1568fc0b03ef"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/vst3_host.cpp",
+      "size": 111702,
+      "sha256": "85bb94e1ac10db3878260c1f50c69e59e78654030cfccc811d1a9679a8c9b443"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/vst3_host.h",
+      "size": 3146,
+      "sha256": "694d740b9fd084916687abaf755e8d7b71c6bdbd140e93e1f0f6ae2b7540fe4e"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/conststringtable.cpp",
+      "size": 3182,
+      "sha256": "7f28f8362d49c280a2a259bb36b1d776164dba0b8293da5d4020d2c32f48865f"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/conststringtable.h",
+      "size": 1475,
+      "sha256": "d081dd449e46059f75d3f47fb922d975611b13f6148fba58790f785d22b9b819"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/coreiids.cpp",
+      "size": 1462,
+      "sha256": "45e398efdbef5f791209be17bd463951596a18e30901912dfcdd727246c73a28"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/doc.h",
+      "size": 19024,
+      "sha256": "57a85aaa01666863b0bb76e4ab449942333197f078f2cbf09782f5a32735c869"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/falignpop.h",
+      "size": 1162,
+      "sha256": "c612b740f92c0d7426723af12d09083f26009e40a7cafe985801e6f3f706b60b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/falignpush.h",
+      "size": 1633,
+      "sha256": "464d603bf4ece2d09e0f59a6830eac2d34c2cd66ad42a872831c5f30ae86675b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/fplatform.h",
+      "size": 10307,
+      "sha256": "9b6f36614b73ed48de1a39d25e98d2d988063774e02f878b7de5e7da78824f57"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/fstrdefs.h",
+      "size": 9521,
+      "sha256": "c13810a921cfba8a2f20531b60b831f17e67c978ac368b7c2060ef976f5cd18e"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ftypes.h",
+      "size": 5592,
+      "sha256": "2a9273012944c30ff6bf2975066057cdba39464afffdc5d65a9bff5cd6264fd9"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/funknown.cpp",
+      "size": 13219,
+      "sha256": "387d49c2b711aa1ad58c7a911992333e3a86f6fb709ba70cec85a95766a9e766"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/funknown.h",
+      "size": 21996,
+      "sha256": "e0d9609224fe15491c9ccd1463d964c303f1d5a6149fabf849e87f2c14be1951"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/funknownimpl.h",
+      "size": 14165,
+      "sha256": "dce3ab656f1804962d5d7640d687441493b7cb8bf409d2d0c7d5b24cb05334de"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/futils.h",
+      "size": 3048,
+      "sha256": "968163112dd84c6094c20a8a1e9a4042ffcd3187f4caf4203dd2365eb1ea6f3c"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/fvariant.h",
+      "size": 7563,
+      "sha256": "39493bedb53d368159670febb48f17668be86933ea70d8eb55ecdcd4ca51c74f"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/geoconstants.h",
+      "size": 2734,
+      "sha256": "885f5bde3e9b7f2356a245d3857bd5493ff6879a2e2f5665986097f0b3ff1f4b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ibstream.h",
+      "size": 3609,
+      "sha256": "9530d37a36ceab42f7b03771f78337d5892e3328e805a9ff4e219409a1766c1e"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/icloneable.h",
+      "size": 1509,
+      "sha256": "85db7f9ea1ae17b519dfa7df2770eb5ac5a6dcd2d1f3ad1f8ddc124e9ae463cb"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ierrorcontext.h",
+      "size": 1931,
+      "sha256": "f44813787b20588e46db4bf5103129eb899dce6c5128164475d6e8125080a23b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ipersistent.h",
+      "size": 7712,
+      "sha256": "d9c94cb04cb90d27efa20b94501aa50bd8bf15bd4c4b72e9767c4af75a62e3b6"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ipluginbase.h",
+      "size": 17328,
+      "sha256": "e10e9a4b9b0811c392af5758542e1f72875b56ebe7e1673d5075bc1160d9fd0b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/iplugincompatibility.h",
+      "size": 3771,
+      "sha256": "7db596b736d226a09102b73fa7dd44b7d518d51aac0a2119a4a13261da85ff4b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/istringresult.h",
+      "size": 3263,
+      "sha256": "7c02de61122a0830f1429a1a2fc7cd855f6061d513b6a88c2dc6bf4858fa313e"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/iupdatehandler.h",
+      "size": 3597,
+      "sha256": "43a1fa88310739c00f03d9303c63bcc1f3b59b2b9f95d63d65663dedca3427f2"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/keycodes.h",
+      "size": 4475,
+      "sha256": "ca1101c96ac48b13bfc85d9f743547611147ef535b382827535216c685644d01"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/pluginbasefwd.h",
+      "size": 1112,
+      "sha256": "e6f141de4f68b75fdc6b98d2c3d588ed0ddb223ab8913b175e89398f6057cc39"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/smartpointer.h",
+      "size": 9572,
+      "sha256": "f690163a2d5fa71e76cce1909ae719561031b897f79342ddf38190b2ed9613b3"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/typesizecheck.h",
+      "size": 3223,
+      "sha256": "99288a4b2191e3edb48f1a365ef2ba29b5c8211b57b08a93ae2ed9416bbdf74e"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ucolorspec.h",
+      "size": 4108,
+      "sha256": "d811678f360e7b552495ef8fddac464ad31fb24ffb34e409fe1aa0da994dcce8"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ustring.cpp",
+      "size": 7634,
+      "sha256": "df5f579d3baef86ad8ce94e3e266b2b253d6999e4157698f1601a049096f3681"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/base/ustring.h",
+      "size": 4326,
+      "sha256": "6bf846f939a0a944576e543b2455e9153fad616f781d26673f4eed14d03ae844"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/gui/iplugview.h",
+      "size": 12575,
+      "sha256": "024e6c4ea59ba6961bc45431ead6b2a8c60231250b2c181a6de99d62a1cfdc11"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/gui/iplugviewcontentscalesupport.h",
+      "size": 3531,
+      "sha256": "70061e5c86a18e7b922e6a725565dad93f197b85e3e1e8171d064dbb8818e228"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/gui/iwaylandframe.h",
+      "size": 5774,
+      "sha256": "8a87839aeb42fd43efd9878abb4bc82bae6cc321b13ea58779fa3f4683f084c1"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/LICENSE.txt",
+      "size": 1257,
+      "sha256": "d6115b263faa1cdf8c7372d70889c833dde1cec95252e7ee93e4f7d599ec96ca"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstattributes.h",
+      "size": 5647,
+      "sha256": "61b70959f234145033c986847e1bdd45c45a8f244c927b2eb48d838c2e6054b3"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstaudioprocessor.h",
+      "size": 24135,
+      "sha256": "6289b19c8300fb381da7688414fae52d5ca139371f910830532204b860bd6549"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstautomationstate.h",
+      "size": 2513,
+      "sha256": "1da7e6b9a355b55650718f771df0b00d9d34f2f02b06cf83cf6f9b508929691b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstchannelcontextinfo.h",
+      "size": 9301,
+      "sha256": "1e3cd5b992e92d1cf58d87060443fa12dd539cfea41e5db9ffa0ebab8d6a93c0"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstcomponent.h",
+      "size": 9283,
+      "sha256": "cc587e34c009388d4187948c14a651df1481a01920abe895023094ca5b13faee"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstcontextmenu.h",
+      "size": 8536,
+      "sha256": "63a9e753aeb6fc513d9e0cccde0206d0e431a31a3966082e9a373375820b9365"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstdataexchange.h",
+      "size": 9622,
+      "sha256": "3430c45e23feb2571bee3c84a96fbf5724b29abf53478267213da582f68474b9"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivsteditcontroller.h",
+      "size": 31098,
+      "sha256": "a1aba69d8d411fdae6f7bee422fa9eb747a312a9fb517ff3436ee06d45a4e051"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstevents.h",
+      "size": 8564,
+      "sha256": "3650f62d7152a4e5e8b4912c95d28a55a265da08c04b0a347e4132a8d5c8134d"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivsthostapplication.h",
+      "size": 5927,
+      "sha256": "b7ef5b02f24c103e952e18b3e974e97b3c23d19c870a46c7c3aad36af8832332"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstinterappaudio.h",
+      "size": 4950,
+      "sha256": "61960f26f399a39a5ce75d831e815fd057bc5329e92eeab5bfca6fe3830eff98"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstmessage.h",
+      "size": 3783,
+      "sha256": "cbd141fbd77264fa623b8de43aff795059599ead17c70a0ac4349c9647b42b64"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstmidicontrollers.h",
+      "size": 5660,
+      "sha256": "c51527d390b09d62e71be172908b81990f77c25920047f729cfc9b5c69f73e4b"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstmidilearn.h",
+      "size": 3947,
+      "sha256": "8d5fe7fdbbe359daa228b3244216e73daccdabdd993e2796eb8276d8abed2709"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstmidimapping2.h",
+      "size": 6586,
+      "sha256": "05c0afd431e8d69b1398d2c4e06caa3e9b5c260c46a1f730a677bc3e22fbe061"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstnoteexpression.h",
+      "size": 13413,
+      "sha256": "4422cd750b64c33f04f6772fc324f38c81d237a04c74ef01df158c01cda72a9d"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstparameterchanges.h",
+      "size": 6258,
+      "sha256": "4f177d8f9e207fc4f247fde5aebfbdf863d02bced08a6c2d21d759f043eea3dd"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstparameterfunctionname.h",
+      "size": 6553,
+      "sha256": "13aff1809c593d214447b94390d0f76a04932a7c2cb0604704caf2898623cd72"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstphysicalui.h",
+      "size": 6270,
+      "sha256": "2d131c1800b6c371a58a471cf33f4ce517a16ad4d6c1afebc5c4570ce0ec60a9"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstpluginterfacesupport.h",
+      "size": 2427,
+      "sha256": "753a7b6c9a1d55906f8c7cf061b98ab1a28f4934f31c05aae30bb5dc2151788d"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstplugview.h",
+      "size": 2700,
+      "sha256": "0fa888b0d6afa0c424e0b7121f50f6b91781b582bb0540424512f39b9480894e"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstprefetchablesupport.h",
+      "size": 3949,
+      "sha256": "18f04b2104d64c201217ed4ed927131d4e3f7d73508c81b15da5021bfbe1e982"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstprocesscontext.h",
+      "size": 6778,
+      "sha256": "42dbc4ff739da1df828d016df91932cde89e39b9d3e5ff5bd15d9003b93d022f"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstremapparamid.h",
+      "size": 3269,
+      "sha256": "8305c23704578d9e9fcf324ed5801d1f807849468f58d530bf50f313557b8cff"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstrepresentation.h",
+      "size": 14495,
+      "sha256": "1daaa3678e75762cba13ba7f2f6834d48e6521b4cd8081fdb3e4843fe37781fc"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivsttestplugprovider.h",
+      "size": 3388,
+      "sha256": "72b0644427623fc3887ff501d8b9c02f2f3618ddc78617f7dcb381ee8a26ee6f"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/ivstunits.h",
+      "size": 12879,
+      "sha256": "035db2155bb7065b534bd7b5265cdfdddb4c6e6513df9fdc60658cba3e089a75"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/vstpresetkeys.h",
+      "size": 18952,
+      "sha256": "95f1ec6fb881669ac309116a7d952f49beebb11c707469873434a0643b7961e4"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/vstpshpack4.h",
+      "size": 1210,
+      "sha256": "b3f7b437dba9075c76bf0c6311b2ef008a3a8c4e2f22e616da64c4d5444685a3"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/vstspeaker.h",
+      "size": 61916,
+      "sha256": "f7942918bc52e78c2f061f77d2d28761f8a7b38a364cc3985bc22da21c8418d4"
+    },
+    {
+      "path": "tools/core-build/vendor/vst3-pluginterfaces/vst/vsttypes.h",
+      "size": 7923,
+      "sha256": "5f1158d3b10d08494d72011c86c41dcf69ee16f6ffb360e76fe3013cc34c0652"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/mpv/vd_edge264mvc.c",
+      "size": 18338,
+      "sha256": "e28c0fc5ad7e106e244a33c12657ac5254d874b6e6eaab9493c25a85137116be"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/README.md",
+      "size": 12687,
+      "sha256": "ddbd389318d4b7d4b63960b02b68a93bb59e78aa0a5e24232b3240fa0d6b88af"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/script-opts/mvc-3d.conf",
+      "size": 491,
+      "sha256": "2100bdaae97eeab2d10ac9975869849fb1f923cb1393e41e8f73e08a83555493"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/scripts/mvc-3d.lua",
+      "size": 24684,
+      "sha256": "e5326e80cddc6729496eaee19bd278fbfa9afcaf0a53c5ef679a9082e7d7c412"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/shaders/vision-3d-output.glsl",
+      "size": 10684,
+      "sha256": "29bedbffde1fba3488c41e5b9366097f50b60282da077d2d2dcda88dfd1032d1"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/DESIGN.md",
+      "size": 5479,
+      "sha256": "156dbd633926d97763f06843e5ef44a6fce80bfb55b1720706993b6c5b06357f"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/edge264mvc.h",
+      "size": 10790,
+      "sha256": "469eebae358428694a64377f87485c2f605d8688bd2e3557001518eb43d5b71a"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/IMPROVEMENTS.md",
+      "size": 71601,
+      "sha256": "5b929dbc1d5a6b1c40f63176870d1987fcce5cee98ca38aee6ef70a75ec9c636"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/LICENSE_BSD.txt",
+      "size": 1578,
+      "sha256": "eb9de1c25aeb6edf2fa271bdc26244d1769a69840d8f320e35f35f84ffc76f6e"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/Makefile",
+      "size": 42565,
+      "sha256": "b8ffc5959efc77034039ac17b8a3d9b61965567cd932a678e727490d324e417f"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc.c",
+      "size": 105562,
+      "sha256": "a9e925f7e271f5734126b61dc5a352317005bd89c4a6c920fd3a873de1b45e8c"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_bitstream.c",
+      "size": 16887,
+      "sha256": "f66b4031302c0c6148a3c8156b5991e11cd5dc1d4deb47e62addb5ddff9910b8"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_check.c",
+      "size": 77845,
+      "sha256": "558e8ce4d59d7233f5499477f012618e4b7eba238e37744044a2b2888ceb7076"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_deblock.c",
+      "size": 63875,
+      "sha256": "d6f96bc2f9de83526ade29600a0f9acde4f673b98c269e607d41c55195ded32f"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_hbd.c",
+      "size": 23490,
+      "sha256": "4f66400207a085e18d56c33f3fed601c1768d23c4753a8bfea2fdf8770a96672"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_headers.c",
+      "size": 222827,
+      "sha256": "f6d899937d7e74c9a65208c310c242fe0959e4b0891fab3cf7b2b5dca451d12d"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_inter.c",
+      "size": 64218,
+      "sha256": "8b821750778efa0f7583f9fb5f4910243ee478292a7a6beb1fa9fc686859d294"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_internal.h",
+      "size": 117218,
+      "sha256": "dd241385354e3ae212777f04710e3bfb62642e815810da84cd23729654c88de7"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_intra.c",
+      "size": 29162,
+      "sha256": "05c905b3df86e0db3ac25135794d13c23ce6851e336e735d4a543f5750b12885"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_mvpred.c",
+      "size": 22527,
+      "sha256": "f02850356e876682782770f72444885c62b9ed385b323798156dab5d3e62b7e2"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_residual.c",
+      "size": 42766,
+      "sha256": "8e82401e855852cedc1211fe3b25407871e1973b7ac26072559a963963543d58"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_sei.c",
+      "size": 7352,
+      "sha256": "0c6f8226e852eebfc81ebf5e792a3f0a8e103af9eb3b1393f1220751871b92ab"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_slice.c",
+      "size": 130844,
+      "sha256": "0ec91a750a4147fde0883ecebc8d62a719656568864006dc76b6b26fbd3354aa"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/vendor/edge264-mvc/src/edge264mvc_test.c",
+      "size": 37920,
+      "sha256": "a729fe1ead988daab3487f91020b258723b673d0e8ba01b93859c6c363ba7478"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/ad_av3a.c",
+      "size": 14688,
+      "sha256": "6302250cda1ae5ba37165b62a61c9a5b9fe881614d94d354f92ccf8732272e2b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/av3a_common.c",
+      "size": 12867,
+      "sha256": "28304568253713ba63c79c54277e618dcbe6602fa56e3c100bd167b20f8487a6"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/av3a_common.h",
+      "size": 1618,
+      "sha256": "06cd17e006c4e1d1f97e1f6fc2d02525ce3b8f6f0273a3ddf957eb1b52ce2de8"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/av3a_runtime.h",
+      "size": 1599,
+      "sha256": "b88ad38d83cb85bd96f46ec3a201d085a2f5afd113d7160c142623e0aa6457aa"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/build-runtime.ps1",
+      "size": 2864,
+      "sha256": "0eb65ca23905082e84a5b1c3947e944d23f2b181d81a1f6ac280e67fdf173ee7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/demux_av3a.c",
+      "size": 7145,
+      "sha256": "c2872ad17ebd5d51a49e2827ca040aab99b20236f6451878e73da98f79a7518e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/av3a.mak",
+      "size": 4310,
+      "sha256": "8ca6ee9997ab571ecfb182925cf7d1a6d0a452ec5896a72330a8f7e145ea4833"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-content-info",
+      "size": 478,
+      "sha256": "3e8db28839fe3e8a4672db6aeb04ad8fb1ba72e8bf1336aa20e5ea2814960a8f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-content-preselection",
+      "size": 475,
+      "sha256": "0c3347ca5026a72284ade85e2f18ac1e5a396681911d4c6ae5f9c042a8fb9d4a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-ref8-yaoplayer.wav",
+      "size": 196676,
+      "sha256": "87be87ba66c5cdc9adc0bf80b2604f8bd7e219d67adff6fcfdadef86e421dd65"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-script-menu",
+      "size": 1030,
+      "sha256": "202a3cb2ecec0862cdd6e61d5bcb390202cd20ca9de4d507a5293430a7e9605b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-probe.lua",
+      "size": 2919,
+      "sha256": "2a36c3c840644f5b03d7377008e1d0cb0a73831b4203be94cbd346d099934ab5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-ref8.av3a",
+      "size": 19320,
+      "sha256": "f5cd6d9a9a116acc2dcf72b6c7611d2e20a62c07544dd09a1c3836e2a94cdf66"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-ref8.mp4",
+      "size": 19953,
+      "sha256": "e3e73fa5447c665ff48fd79d13d9555f71d0c19dfc63e8192f6d84e91c6ba674"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-ref8.ts",
+      "size": 21808,
+      "sha256": "043bd1bcc95bd1b9c1239e5eeb46c66806e9b1241d6b93a91daa811c54f7e6c6"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-script-driver.lua",
+      "size": 5230,
+      "sha256": "c914c6d08fb5122237727480dd55029865786067d7ef993583ca3ed430c0b018"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/README.md",
+      "size": 11956,
+      "sha256": "b8da8eefb05c989c27feacb101e06d6831524ae75340b6dc9bd3e6db10c69662"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/runtime/Cargo.lock",
+      "size": 18237,
+      "sha256": "4f925d0b3a6691c1de46f14717248a0e0c0646c0edf535dbd26dc16a5415481b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/runtime/Cargo.toml",
+      "size": 365,
+      "sha256": "59e27a9ce11afa3342315e859d4ce1c3ff9393db0b7913214d2930b52b0f15e2"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/runtime/src/lib.rs",
+      "size": 37317,
+      "sha256": "af0e0e9701745568c2d696300c28c33b2a9ccd2c5d3445dc2811c0e6ab1ae6d1"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/assets/avs3a_fd_tables.bin",
+      "size": 43968,
+      "sha256": "6b8e25a332edf722c81c494c85ab57d90f145d1524fd808e01333e1c9a6d39d5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/assets/avs3a_hoa_spatial_tables.bin",
+      "size": 6400,
+      "sha256": "641e93f65c86376815560119d6704064d33528ecddd331bab133f189164aec50"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/assets/avs3a_hyper_model.bin",
+      "size": 79930,
+      "sha256": "55d56a17dbfa22da21f2fa945ebe13824d246fe8b2669a63e0440316282ae068"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/assets/avs3a_mcr_rotations.bin",
+      "size": 18432,
+      "sha256": "9fe0ece1f78509f66847b9b31c60efed6a2185b5ee533e0b17e66cf3b5df61bc"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/assets/README.md",
+      "size": 3318,
+      "sha256": "1d8494301e4a019fa7c243c0d101cc36cf729c941cca62d63e8a99ce834c2eee"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/Cargo.lock",
+      "size": 4250,
+      "sha256": "2b337afb533a3fedad3eac9fbd970ab6b98a02d95e32277f06d39e7ecf6f143a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/Cargo.toml",
+      "size": 992,
+      "sha256": "d8c42d31615e932792c1be1cea97511aa53cfca639bc9d531b273d1fd7b49296"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/LICENSE",
+      "size": 1084,
+      "sha256": "495526e8638b4b92616a2862408a636ec8a5b719e99c2e697d212fed3cb1841e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/README.md",
+      "size": 6186,
+      "sha256": "8b24d65bcb764ae9d20462ebe6d4712ca13201e05c1e678c75a054e1d7e46ae7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/bin/avs3a-decode.rs",
+      "size": 8257,
+      "sha256": "f6848ce2cd289d37a086896a78973a3d7e3cb538f11f1d3f40ef5a9ccd11738b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/bin/avs3a-inspect.rs",
+      "size": 11909,
+      "sha256": "4022d3e1bec08c2fda6e768b6d0684f3b166813104bcdf94777be5e68cb25eaf"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/bin/avs3a-model-inspect.rs",
+      "size": 5619,
+      "sha256": "e49b9802bb276057de5e27689d102348c141ae096ec7389fd0c79cf4abba88c5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/bin/avs3a-mono-decode.rs",
+      "size": 4445,
+      "sha256": "b5fe0b31e3d500e822de3128c2da178a3f354c42b22182512658fb2d41cbd5a9"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/bin/avs3a-wav-compare.rs",
+      "size": 15554,
+      "sha256": "065f7a80a41a26329d968cd62187398e405d2a84703f7b85b7a7cf574a9c272d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/bitstream.rs",
+      "size": 8898,
+      "sha256": "a86050707f573df8624a42457622aadc4d5614236c15c43de7e37b9a733f3f86"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/builtin_decoder.rs",
+      "size": 7874,
+      "sha256": "dec303654d4138629ad20118536631ed9a1c0ec116208a3596a57c812bf2fc01"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/builtin_model.rs",
+      "size": 4087,
+      "sha256": "39e3ad04cd41c1855592c94b71056c51dcec78eaf1e3670b2c72171fa40299ac"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/bwe.rs",
+      "size": 16361,
+      "sha256": "239347d333ba0ed0c75700f9e79c8ea454d7548aa5421dd3a8d1f54c568fd8e4"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/cnn.rs",
+      "size": 35499,
+      "sha256": "401aaa0018f4462c0cd8d15a86efc1914b22a9a646444727e3368005aebe1714"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/core_side.rs",
+      "size": 52791,
+      "sha256": "c228e1d5dbe2236ceab7e7fc8580125f938bcc013b2edf6bf4c562f35762ec37"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/decoder.rs",
+      "size": 16454,
+      "sha256": "3a9f1b0eb66bea8003ca435d85d756c7be5543b703e8f1f918adc9db4fe6cbee"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/error.rs",
+      "size": 14354,
+      "sha256": "5055cff17e88b3e0ec7b7d3d55dfb7f56a6f3d7faf2aaaec1eab9b3ce74d1ddc"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/fd_shaping.rs",
+      "size": 18044,
+      "sha256": "27a3e8ef30a56aefaa5f24757dea0e806aa160d4f46fcb6a12b2c69e84e5d258"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/feature_scale_tables.rs",
+      "size": 5202,
+      "sha256": "4da25be18b4432e8368e22c3f26aff570cf449fe9c4e87de38a26eacd2372e84"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/header.rs",
+      "size": 25570,
+      "sha256": "a8a891090fc9a3c78e9195b5626440c4571c71f558c34e6bf3456e864c0e678d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/hoa_backend.rs",
+      "size": 6976,
+      "sha256": "5a037304a4ede3a3188abac7c2162edd71fda9a5e092de58111ea8802efbbc3f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/hoa_core.rs",
+      "size": 19833,
+      "sha256": "7906ea3b726e6252ebe1e51c916ef9f4b68944092d291fd573d5d96cafa9a87c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/hoa_side.rs",
+      "size": 52458,
+      "sha256": "0ea48a294b5feac8680d258bc5e829d8bb914eff89cc120fa4cf826be8bdd278"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/hoa_synthesis.rs",
+      "size": 29977,
+      "sha256": "a1ee58fdb0b9b053865d015cad7dc7fef65d7de48d813f02840809669f0b16ee"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/imdct.rs",
+      "size": 9585,
+      "sha256": "103312b0d7f411dfe2d5c7995bc77e2b7e7a6075fae5a6b25a64909fea71bab6"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/latent.rs",
+      "size": 18664,
+      "sha256": "d1d55e39a1dc882b8afe3948cad298812303a8767c9b31ed6d1bec1dc8a20fde"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/lib.rs",
+      "size": 12282,
+      "sha256": "536e47347b87a1388772ffdae67fac586de7c60945dd5425ce9ed4319d085a00"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mc_backend.rs",
+      "size": 6906,
+      "sha256": "042e134bf9aef6f9c9234fb35e78413a2452d9d2940773a74bbf50143918a24d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mc_core.rs",
+      "size": 21849,
+      "sha256": "8d630533249693132c2ae20a691c8480266f8d9d439c5fa73eed42d6c0b9f690"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mc_side.rs",
+      "size": 50517,
+      "sha256": "bc679206713114c916fbe055a8b4c7bf5a6514a29b063497d9d3f8637be328c0"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mcr.rs",
+      "size": 11730,
+      "sha256": "4a8e5c3c9be2cf92d031f54484518286a9790130aa76eef95192cf40b20935ed"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mdct.rs",
+      "size": 11736,
+      "sha256": "95b29a482bcabc34ea03ac3efa774a2449b5c2f1d4e248d666c54be3184d439a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mdct_synthesis.rs",
+      "size": 15161,
+      "sha256": "28557ff70e8c19e612c1a7add050702732dd53450164a1dad0e753216ef0b84c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/metadata.rs",
+      "size": 71788,
+      "sha256": "98086d40af59e42518d2fff9582e23534604082d4ab2cd5690a52f643abf583a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/metadata_values.rs",
+      "size": 11394,
+      "sha256": "e4bfe3929d8b2a9614aa8ab34be2c537b3f5c8d928420c11afa0cc9298c0bf74"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mix_backend.rs",
+      "size": 7100,
+      "sha256": "2f808e97be990562fcc5bedc947ae70a29965fb7485f921f289da8ce57ab4453"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/model.rs",
+      "size": 35773,
+      "sha256": "c0c5ec33d5bca872e56cfb4ea0ebabecc2a525a5b866e04d9bec42ae44a229e3"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mono_backend.rs",
+      "size": 6646,
+      "sha256": "af7d3e7041d66f7bcffddd9badbf1a6bc717f297d14725bb7fc822dda816864e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mono_core.rs",
+      "size": 14435,
+      "sha256": "d886dff6e8443dfc2cd05311cd0dd457ec6c4eb648f1b242e6137e814d328349"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/mp4.rs",
+      "size": 62697,
+      "sha256": "37de12f9dbe5b28824ef2cd0d18cad75e4e821f4d8482e785583f49b6d451d61"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/neural_qc.rs",
+      "size": 36247,
+      "sha256": "c783ff29aea8fb3c2384f67ad9b9ccd627eaf886b082683380b07101e60e2d01"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/random.rs",
+      "size": 5979,
+      "sha256": "65c011bdb80992738a55bd8e8a5833e5a1ed0bb8c95fd934af28b5a7c0416b6c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/range_coder.rs",
+      "size": 20609,
+      "sha256": "d0be53185397e25982a76c63b3354c7925cecb35d5658a63bfd01d1bc7589c05"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/spectrum.rs",
+      "size": 10123,
+      "sha256": "1d05211c12ff06abc4c500450e9bf607a6f8fafeb6c7b9e1032a0526f64c1053"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/stereo_backend.rs",
+      "size": 5923,
+      "sha256": "8ffdb5954dd32d6a3486c33eeac7e04995b3bb71dded939a37410df5ce817c0a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/stereo_core.rs",
+      "size": 30556,
+      "sha256": "eb54816f6b03f1e0441ad753959c562e6a1b9e18cb380ff9d04a394d66c53eb7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/stereo_side.rs",
+      "size": 35083,
+      "sha256": "9af48fb745b02a65e547afcab0880fc383e2dc9e3068d027178f7140bed748e3"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/stream.rs",
+      "size": 11407,
+      "sha256": "8687afc78a20ce879d14d9224dd043446c52d8ba7d71b3ee437471c14c0b8d07"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/tns.rs",
+      "size": 8449,
+      "sha256": "3a16395aaed055a25f03b76b49ffe9591f1143fab36ca8741ccc05e0899ee1ca"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/avs3a/src/wav.rs",
+      "size": 7803,
+      "sha256": "832c8b2d480c928b9cafab2a3e689bf32ae370844887c0a4966539327b59e02a"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/generate_fixtures.py",
+      "size": 36930,
+      "sha256": "98c3d991a70c05ce971c838cbc83a1b88f52885ed5c383a04446e5369b5f1e60"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_compose_fel.txt",
+      "size": 694,
+      "sha256": "ee55525fb06cd86f8460a57a136002f8e8c3c3b94bb5b78b5f1ed7fa17ad3480"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_gui_profile5.txt",
+      "size": 667,
+      "sha256": "91c83805b881f7c26ceb70e8543ab38b527dbb67b29c9fe01447c380672a9b38"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_gui_profile7_fel_peak300.txt",
+      "size": 668,
+      "sha256": "6a8e62343c20892549a938e9be0a052a6fe4a590376859c29dcb4354f18004d0"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_gui_profile81_bgra.txt",
+      "size": 667,
+      "sha256": "d4b474fb4df6db3c19d95f838261415eeafe63ad0c3c8b720cded3f216f75185"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_gui_profile81_rgba.txt",
+      "size": 667,
+      "sha256": "d4b474fb4df6db3c19d95f838261415eeafe63ad0c3c8b720cded3f216f75185"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_gui_reject_inplace.txt",
+      "size": 9,
+      "sha256": "965ffba58ba64de5cbcee716e9029060c78218d447261828f6908842e8c06482"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_gui_reject_packet_count.txt",
+      "size": 9,
+      "sha256": "965ffba58ba64de5cbcee716e9029060c78218d447261828f6908842e8c06482"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_reject_profile.txt",
+      "size": 9,
+      "sha256": "7a8a0d4bcecf862977277d7eb88fac152dfd9190d026009a50336079a3509928"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_reshape_bgra8.txt",
+      "size": 693,
+      "sha256": "8d25508ca16a4d2c41a2adeb44eb03143df96a23c21f5a8632dbe5a05778a456"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_reshape_rgba8.txt",
+      "size": 693,
+      "sha256": "8d25508ca16a4d2c41a2adeb44eb03143df96a23c21f5a8632dbe5a05778a456"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/gpu_reshape_topleft.txt",
+      "size": 693,
+      "sha256": "db0215c366bae54dc67a1e4be45ff9013e404368e1657b693d479186bc99ce7e"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/metadata_cmv40.txt",
+      "size": 563,
+      "sha256": "d2729ed7deebf58cdd2867bd9a327ef99f3bd427c8db2f44b9feacdbe76be6d9"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/metadata_l5.txt",
+      "size": 39,
+      "sha256": "44f68f5749863659f778d714bb28360e125587fd1715b864b67bf6c0cffbdf24"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/metadata_profile81.txt",
+      "size": 497,
+      "sha256": "cf82339acb3979cc39b32035f1932b85f7525579b887fdd7f98dfedf44553aa8"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/ref/metadata_scene.txt",
+      "size": 28,
+      "sha256": "0114c971937cfc6841364a2f83d1b79f2f75e9c1f2ab467e07f82f04205a39ae"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/samples/gui_8x8.hex",
+      "size": 513,
+      "sha256": "cd512801d29bd849c9d0b68bea0280294fde48e0e73e1527a2b03950b2b2d61c"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/samples/p010_8x8.hex",
+      "size": 385,
+      "sha256": "3db886c24608e0edf9c3998159f5b2a623bfe3a38ef72c00f7cbb307b21c57b1"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/samples/p010_el_4x4.hex",
+      "size": 97,
+      "sha256": "709260764a5fdd59502034b8d010a27021b209a29a45da4d127964f597baec72"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/samples/profile5.hex",
+      "size": 10985,
+      "sha256": "30c52a56bb69ffc141fffe51f311d245f997c83b6344e2e4c96b0c6bc03a428d"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/samples/profile7_fel.hex",
+      "size": 10985,
+      "sha256": "5c79edd46e87313e02c164dc3113f960d82f74fb990323d0d4cec2f81bed2721"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/samples/profile81.hex",
+      "size": 10985,
+      "sha256": "0a70152d103bc1d81408307dedaee6de009207bc85a9b920ab614197ee6297f6"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/samples/profile81_l5.hex",
+      "size": 11137,
+      "sha256": "9ba1e4b92865539c6d19051ab774d07525e327ff050d3ca39907f7feeae448ec"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/fate/tvled_fate.cpp",
+      "size": 24577,
+      "sha256": "e857baf400b68951f6edd0a2f5262cb194e260272e5121bdd7f4baf21a60d010"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/README.md",
+      "size": 10354,
+      "sha256": "2e3ce5db6e2b9fb48961ae48f0023c7d2a02065aabd30184dc967442f18b4849"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/shaders/dovi_gui_ps.hlsl",
+      "size": 2489,
+      "sha256": "11da674d9588a9220b40db3aa487ab32cdbe853c2e296ce3ae7485b6e2667482"
+    },
+    {
+      "path": "tools/core-build/overlays/tvled/THIRD_PARTY_NOTICES.md",
+      "size": 2183,
+      "sha256": "c60e97c9d1315e57ec457499f8a56214e3548ec1dd16a8ad22884e5d86838137"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/fate/ref/vst3-3bandeq-flat",
+      "size": 65,
+      "sha256": "986c95edec870be48c3269f3b8b56858333fe2e99f0d56a71ad9708304464ca9"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/fate/ref/vst3-bypass",
+      "size": 65,
+      "sha256": "4bfe0c16f6fa778d30fc849669037395c053562bb5827c334f46990f22a6a92c"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/fate/ref/vst3-editor",
+      "size": 83,
+      "sha256": "15e163579f6086bf6e0245f9c153808594d219fc3258fff6807467ab571125ef"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/fate/samples/vst3-editor.lua",
+      "size": 2166,
+      "sha256": "0d7d95922ee043ac2362528820a5fe1931c45ccc152ab31aca6083e5b893aa22"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/fate/samples/vst3-input.wav",
+      "size": 96092,
+      "sha256": "990df254fe72fe28c01580f5e5438712f9eb00897dbe0e6370e6413bc7e89c2e"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/fate/samples/vst3.json",
+      "size": 1351,
+      "sha256": "a14dd760e0ca6c5ee4ad497fdb8cab92c19190a576c312b7339de71246a1fe25"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/fate/vst3.mak",
+      "size": 2351,
+      "sha256": "5785b8374c537fb3fa57827f12dce9fbac43048b794a8918b9e7121fc7737c1d"
+    },
+    {
+      "path": "tools/core-build/overlays/vst3/README.md",
+      "size": 13184,
+      "sha256": "7fa5fc374d09a7b4d08613ec1584b5f4078cfe3de1edd1e1e681673f682aa2a2"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/mvc.mak",
+      "size": 2117,
+      "sha256": "eee16a2166d7e6895f69f41e5eff4bb11a73662b45277e00b6ae7aec3583ba30"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-2d",
+      "size": 301,
+      "sha256": "c615d4bb469c1ad7b7c26aa99c1b447a2ac328fe0834d3d532e9eccdec501680"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-auto-mkv",
+      "size": 324,
+      "sha256": "774eda92405f5b5b08b320f32ed3e5d5002be7a6a9bc3fb7b6466eb58b89d557"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-auto-raw",
+      "size": 324,
+      "sha256": "774eda92405f5b5b08b320f32ed3e5d5002be7a6a9bc3fb7b6466eb58b89d557"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-auto-ts",
+      "size": 324,
+      "sha256": "774eda92405f5b5b08b320f32ed3e5d5002be7a6a9bc3fb7b6466eb58b89d557"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-h264-2d",
+      "size": 118,
+      "sha256": "62bd132c77e8bda49bf441a492ae71177760bf422e5b7a531054477ad8559086"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-ordering",
+      "size": 268,
+      "sha256": "be2992bb89631dac2166f22dc003e59d1beef3dc7a09ecc6ba6b71ca5f83489e"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-pair",
+      "size": 324,
+      "sha256": "774eda92405f5b5b08b320f32ed3e5d5002be7a6a9bc3fb7b6466eb58b89d557"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/ref/mvc-tab",
+      "size": 313,
+      "sha256": "3b08e71a4d5be2db03a4438043628cf4ab3696e6dc56b672c1d03deefad9d59a"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/samples/h264_2d.264",
+      "size": 8059,
+      "sha256": "f00c782ac4037bf0129cdb032e56738bc04aa9364aac2fadc9fd73332063fb69"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/samples/mvc-pair.ts",
+      "size": 61664,
+      "sha256": "9c0ed8850e73cc90b330777c09c9e979067f19be7baf8b5202e6b0d81081537e"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/samples/mvc-test.mkv",
+      "size": 58223,
+      "sha256": "687eefd83a9cfa236125882c0d651e00db4c7ad03cd64b78932d650fe6583ace"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/samples/mvc-test.ts",
+      "size": 60912,
+      "sha256": "6615bfa8fb718f265aa5646f3acddb2f0c2e8c114e7caf88037c1c80782510d4"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/samples/mvc_display_ordering.264",
+      "size": 6453,
+      "sha256": "b7453358329aa8f19316434783e63eb64272539ff5fcf44a0b67a2bad4013f65"
+    },
+    {
+      "path": "tools/core-build/overlays/mvc/fate/samples/MVCDS-4.264",
+      "size": 57572,
+      "sha256": "b131f20cf93055fc4880c0ad7774e5a38790cfcde79cf29ebdf969f3c1201660"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-ref8-binaural-hrtf.pcm",
+      "size": 32768,
+      "sha256": "c92f7bde1ece575f84a168766e2690aba5788a45d5d571730f0e804e855feee8"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/BINAURAL.md",
+      "size": 30171,
+      "sha256": "db3ac29028dcea7dad77d2ff381f6a92a601187f42ffe94c57068a193353ef17"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/bridge_api/abi-baseline.txt",
+      "size": 21703,
+      "sha256": "c17db6cc9e1164a6eabd6198244977bb84e4e8cd29f90797815d94d5a0523e7d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/bridge_api/Cargo.toml",
+      "size": 172,
+      "sha256": "801f6642c21ba76e9bb4c98d8d7b1068db8826e337ee8c842c21b4ac5d5bedba"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/bridge_api/src/labels.rs",
+      "size": 12295,
+      "sha256": "814955fc03776ba1d07ecfed088e313d6f5921c628b67544f445ebf3a5d6cb36"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/bridge_api/src/lib.rs",
+      "size": 24620,
+      "sha256": "9debdc0f19cd9ff5c6bf0e9ef8872d52b8396dc9e387414de4675a4451d6f213"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/bridge_api/tests/abi_baseline.rs",
+      "size": 12584,
+      "sha256": "87a07f450318de29ac0da44bb95c85b05d6eecaad04ccf65429364e04fdb071a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/bridge_api/tests/doc_listings.rs",
+      "size": 6320,
+      "sha256": "0935f8fc3602c89a25ec5e9d1dddf63587995b8d127a197cb9b489a716a578b5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/Cargo.toml",
+      "size": 576,
+      "sha256": "e4ed1f372318e4f2cc38882980a7c25cbac4fb0c57e544fb620da05fb54e0680"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/LICENSE",
+      "size": 34674,
+      "sha256": "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/omniphony_geometry/Cargo.toml",
+      "size": 770,
+      "sha256": "37f73da55504e38d3c7b4134b3771422593d60b1513ae0053a00d1b58d81737d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/omniphony_geometry/src/lib.rs",
+      "size": 59307,
+      "sha256": "2939548c8b723dc13105ca665a9829c30a01e1d4470eb6fdabbd329dbaa51140"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/osc-contract/Cargo.lock",
+      "size": 166,
+      "sha256": "6d9f815c65892686503b8f0cf131c2d53fec8796292db11c37a91bb225c95569"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/osc-contract/Cargo.toml",
+      "size": 369,
+      "sha256": "9e74f1ae5c0deceefcfea54daf304c3064d83c68455b7e8b7a24c31187e05c01"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/osc-contract/src/lib.rs",
+      "size": 61728,
+      "sha256": "010e0c30f9321c5df27b1eec975d8621b79f9a49e81fee4ae3b0f3a6e189a2a0"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/osc-contract/src/nesting.rs",
+      "size": 11521,
+      "sha256": "e0746a1a87e61f826a6331be6f2ca08da1e04a347ba28a460305c269fbb903f1"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/osc-contract/src/shapes.rs",
+      "size": 5722,
+      "sha256": "b563b4fb8b5e4bb6584dd9273f5cd8d7fec7f2149066ad8f42911b12ed81801d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/osc-contract/src/stream.rs",
+      "size": 3043,
+      "sha256": "aac859684a5e963e6bf56705e99f0e3684a88e5d68327ac6bac4cd26f73dabeb"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/benches/render_frame.rs",
+      "size": 15880,
+      "sha256": "50e48b99cd42bfd5ae137a4cae79593ad2302de1703795f85a6f530a508e9f94"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/build.rs",
+      "size": 8729,
+      "sha256": "ed6c7abca9da717b24ec5f9b276bf6c247aa826e103a35aae5779422ae91792d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/Cargo.toml",
+      "size": 1665,
+      "sha256": "e7728c557b7e0f842c6aaadcec8a4f53587caf89579ac950ce3a5eb6086f4c3e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/examples/brir_probe.rs",
+      "size": 5039,
+      "sha256": "9d8ffb69b3f1ba1c6d26e781de003cd1f134778481280bff940d56b0fbfb9ca3"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/examples/dump_options_schema.rs",
+      "size": 360,
+      "sha256": "1d744a165f0d40311d70acb4e41dc6f31ffa974f8ca04275d99a3c357c22aaad"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/examples/gain_modes.rs",
+      "size": 5956,
+      "sha256": "0d1d796a15de58f33e45b71dc5331945cee5d8560fa58a550419f13e9e8ecf69"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/backend_conformance.rs",
+      "size": 20604,
+      "sha256": "244807f643f1cd1d7a88437a07737de768fa85213ce21e7e862d56ad87523d9f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/backend_files.rs",
+      "size": 7842,
+      "sha256": "3ce1885db34f5553b917bc955520e77b5b8e2e386a71105bce284e98e61a9aed"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/backend_params.rs",
+      "size": 14643,
+      "sha256": "9a8de89fdf4ff3eae3f0a1932b187917b40f970f87338fe5598d01571164c705"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/backend_registry.rs",
+      "size": 84757,
+      "sha256": "83b8db2b6eef22723fcd7a120fa8e57688461d4f42e4efbe7868581aec12a761"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/background_pool.rs",
+      "size": 7241,
+      "sha256": "15eb96fa94e05b4e6cfff65bf4758c71adbdee90bfcac9fc449fc2a9cd30ca96"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/band_gaintable.rs",
+      "size": 20221,
+      "sha256": "606e0a1527a62dc52eb7373a2147ecb8b104642bdb8650847a5ebfd858c3cc86"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/brir.rs",
+      "size": 67391,
+      "sha256": "36e31eb57b63e9d26c662686aa806c27332745e149fdd0997f5e2fa137c08bc1"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/brir_stage.rs",
+      "size": 72078,
+      "sha256": "067ce191cdf6af3e502c70a0fd2e5d3c56801292f5ce6136d4a53b1e2e878e8b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/convolver.rs",
+      "size": 28793,
+      "sha256": "ba409531868bc543ee34b0d18b2a8c3c01918ac302d8a2a8479f770905dc06bb"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/data/saf_kemar.bin",
+      "size": 862772,
+      "sha256": "655e8e6dfa6fea8cc6be558605b03122049b42784fee4db9984db62885842ee4"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/data/saf_kemar.LICENSE",
+      "size": 1141,
+      "sha256": "b05abc283640f01d6fe56b0cb6f4e31377da183409ac87bf7888295d402485af"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/diffuse_field.rs",
+      "size": 15457,
+      "sha256": "9d6c53e6930ab72c6cb31950234a867db0a20fcb251b46b2cd63c936183afa30"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/head_pose.rs",
+      "size": 11587,
+      "sha256": "6832c1e95e30941a1293d3858060b571b3d449d824fe863513ff607407a1972a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/hrir.rs",
+      "size": 53939,
+      "sha256": "a6d36a45f9e0d2444d4abbcf871cf17041f429e7e4dd9629daab33f9b91a07b4"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/itd.rs",
+      "size": 7334,
+      "sha256": "1f9bc0a0168d097c4b8a7d8802514d45cdecbb6a4f83d667cf2839a9eb3774c3"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/measured.rs",
+      "size": 66240,
+      "sha256": "bf14e1f5cdaa3dda024cf3be410dfcdbb7b9a6dc029dd409c7b6beb57fcdd285"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/mod.rs",
+      "size": 110509,
+      "sha256": "417ce432499faf02a485a59f9f0df0d841017c81243260d8960d0bf337180549"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/prtf.rs",
+      "size": 32510,
+      "sha256": "b2badfdc7718e3ef1b681ee665d17ac45e80a76d1b415b21ae3fcdd3d937fc2a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/reflections.rs",
+      "size": 30130,
+      "sha256": "a660779d9139e7c002c560d35ff52522e61d313d0ee311ba25b1d67230fa83ae"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/reverb.rs",
+      "size": 43581,
+      "sha256": "6e6fa0df67dcdbb1f54c4bed160c121698ff113f3c20a1ed653abf6e5fbbc79e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/tracking.rs",
+      "size": 21475,
+      "sha256": "4bff45280150e257f4932820a04baaa25ace51727ba19192eaff225a65c63d23"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/binaural/validation.rs",
+      "size": 17794,
+      "sha256": "ffd2f325e1e937c1282a40908d4766dfe79582b0c23f876f6cef432ac604e383"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/config/unknown_values.rs",
+      "size": 6565,
+      "sha256": "a90ff181ae3bf9ecd4b204f9956b6cf5ce5cdae2ba105a6330d53d39b754b6fb"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/config.rs",
+      "size": 125359,
+      "sha256": "84ae9ceddc9b03d3f53046b6927a1e76786ed75bd192040949d5c0ffea54b01b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/config_fields.rs",
+      "size": 21860,
+      "sha256": "1da0a65509c73862fe1238d3b214dd9132ffc94c01e51735b7073b504a9794bf"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/crossover/bands.rs",
+      "size": 7349,
+      "sha256": "9d2ec8556cc9de84e0259d4ecb50675f81d73bb32ea0723bbd8a5ae85ea421a9"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/crossover/bank.rs",
+      "size": 8745,
+      "sha256": "ff47652a8003e17e4aad31a9a1a62a9b94f3afc08cf2e10e57f42f985f887c70"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/crossover/filter.rs",
+      "size": 25078,
+      "sha256": "46d1a1841cc2490c94987a7f22d99abf2a8d4a26b55eea6d772dd52d3a47ca29"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/crossover/fir.rs",
+      "size": 30336,
+      "sha256": "f5c11e5bc60bfb83ebf7a75f865406076ffc6fd07a0377d849ab011cc069c978"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/crossover/mod.rs",
+      "size": 329,
+      "sha256": "50fe2170e795df9dc31baf48c2c4a577eb891a0529174fd2459b9a31fea55866"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/crossover/validation.rs",
+      "size": 4383,
+      "sha256": "7b9e21da266fa3257d456a5631869958137dfdc169f5d0382f679dc2c86a6dae"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/delay_line.rs",
+      "size": 10050,
+      "sha256": "e1cf9acb2307b83448193dfc43745571c99a6158dab083e7875b91bd75750568"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/dsp/db.rs",
+      "size": 788,
+      "sha256": "202d017b793cc26e5e355660e7f7c3f8945155f11377fdf881ce6b6ed60fbc7d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/dsp/iir.rs",
+      "size": 6884,
+      "sha256": "54583c0ac0b8b96feeb21ae93bf48a98bb2629fc7ffc47d89ac6eafda7d306b5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/dsp/mod.rs",
+      "size": 2666,
+      "sha256": "3b5595039a79bf39aa428d5a4a619629ef669a5c2e67e0c1ceec4b9def51af97"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/evaluation_grid.rs",
+      "size": 30693,
+      "sha256": "817e249693e08f09e46410c73ff1bc93354e7886da6fca2397e994bd9132f6d9"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/lib.rs",
+      "size": 670,
+      "sha256": "a87518243f31f07489f0c32993af145689937cbc75454bba6d167dafcb2e025e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/live_cell.rs",
+      "size": 10852,
+      "sha256": "7af4a3bad38a2e4bcb67c9d7d1e60663a5bb54eeff22cdd3b62d2a5afa0831e3"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/live_params.rs",
+      "size": 129009,
+      "sha256": "021bbbe82382b56485ec9b308cb0cdbe71aca3a8c49f22499bac784a6c9c34ad"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/metering.rs",
+      "size": 18104,
+      "sha256": "5b3d04efd05a14eba99b02496f6b02051e95856f4f9f9f7ceb63e3425bbb5738"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/object_test/clip.rs",
+      "size": 23499,
+      "sha256": "b15106b9237df09c43bc741f28ee206ce3381dff44c952dc304a2538cef46b3c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/object_test/mod.rs",
+      "size": 31843,
+      "sha256": "4de0dd30324bfacf1782defaf837111de095804aac60dfcf168a4953f7939bc6"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/object_test/signal.rs",
+      "size": 16471,
+      "sha256": "276216f8ce8a38545b750e4c57fab590a0f969615dfa75e8ca792689d912280d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/options/declared.rs",
+      "size": 30439,
+      "sha256": "03db3d196fc6be30ae5fffa8b7458e614ac9979f2b98175216b1ea732939454d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/options/doc_table.rs",
+      "size": 5863,
+      "sha256": "bc55b322aa32665381d4d7795e9715d2cabf6fe569a050d18a8485c6bd136d38"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/options.rs",
+      "size": 157636,
+      "sha256": "9fce8791aa4137f28a035612751cacffbd5181bf88760edbfee66c24c58b5689"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/partitioned_conv/nonuniform.rs",
+      "size": 31126,
+      "sha256": "ec3a7fb79c7a94289eac732016f88794c3a822a262218ac879998974f48c8104"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/partitioned_conv.rs",
+      "size": 30526,
+      "sha256": "c2ece7ac8aafab67e984cb08512a07af62370534b7adb37793d14fdd6849be8b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/placement.rs",
+      "size": 27127,
+      "sha256": "cefe24445e017ef53818a52138d7c903ad75fd1f6af58f2c9cb18adc3a3807ef"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/plugin.rs",
+      "size": 16565,
+      "sha256": "589b2557a65ae3dc15ea9df7911f15829442bc31dedc2e6df7bd3b6025e71559"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/ramp_strategy/mod.rs",
+      "size": 5733,
+      "sha256": "9af3139179ad674c81471432b406da7deb50ba8cb40034680b8a2ee22b8e4610"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/ramp_strategy/position.rs",
+      "size": 1996,
+      "sha256": "1bfb10dad66b6d60d9befafac904f9924cb6d4721ed74dd25d5908f957a01f83"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/band_gains.rs",
+      "size": 4636,
+      "sha256": "eb1ba050b5a85d580e08fbbf3e50c1ec926503b609e9903ed2255b702bd9be9e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/barycenter_backend.rs",
+      "size": 52790,
+      "sha256": "f61533af6e827f0ad1005d2de1abf8faa9a844e9923f00d69e835bf03f48f509"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/degenerate_vbap_backend.rs",
+      "size": 14810,
+      "sha256": "44abc67341423bb32f0e1f498bc24a79320a59538c841dc0cba1d114b8253b4c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/distance_attenuation.rs",
+      "size": 6221,
+      "sha256": "fdfeae4764204178491f8b860df350a45caff61b9a5e90f8e8375121b2872e9e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/distance_diffuse.rs",
+      "size": 13621,
+      "sha256": "0e7f5d7f8ca492d139dfdf832d1280bbf0c44a4d75ebbe5bd439324f6107dda1"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/evaluation_artifact.rs",
+      "size": 23238,
+      "sha256": "e0c326a4ff3719dd23646939135b8539f4e17585bcf8c5793c30bc90f512c8ff"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/experimental_distance_backend.rs",
+      "size": 8659,
+      "sha256": "59bd74e921161dfae78a02d3dda042933974a0775d5cd1cd2c471e5c82451c0e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/gain_scratch.rs",
+      "size": 2296,
+      "sha256": "7a35a69e6e1379fbb0d8c2d3a5525bd9b1b61f61e7502129241f95124bdddbda"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/hybrid_backend.rs",
+      "size": 17753,
+      "sha256": "f3e5042543d5f20b8a8286983fe963cdf40e3e248e168aefb519c8ed263f5985"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/neighbour_hint.rs",
+      "size": 10493,
+      "sha256": "bae8dfcdad9d312439333a63b4675920b572144a07da208a7ada30e7f24284ae"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/room_transform.rs",
+      "size": 559,
+      "sha256": "e77e3d739d6f5e3e49d1f7cae80d51f966dede624fc42b904444df0735e80ffd"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/size_to_spread.rs",
+      "size": 5494,
+      "sha256": "3f4eaa974f2871c1e25df2e95c8682a3a87e67bb3f76ad9beb8f6c87330d4d8d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/vbap_backend.rs",
+      "size": 6739,
+      "sha256": "488b556c3e2ba6ca96f9d145b3d6dcb5fc0d8a8f44b267e97c741de1f0ddfeb4"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend/volumetric_backend.rs",
+      "size": 52849,
+      "sha256": "167a1f3046108315450fccd5ce878bf18ac5a0e21b70bc276a90475495fe35c6"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/render_backend.rs",
+      "size": 117447,
+      "sha256": "97199e38ffa61a1fbf52eca355ede7a252e751afa1c3925d4dfccd0d1b4fb51f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/runtime_env.rs",
+      "size": 5413,
+      "sha256": "43d1f3fc278be7fb81a92f5938d5fd6551c115f515609f506e9e8dc45e0fd4e7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/cascade.rs",
+      "size": 11949,
+      "sha256": "7c4d145e9ca64304135d377038f78efac23c9fbbee2c9eb3f3101f1c1cd267c6"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/components.rs",
+      "size": 19663,
+      "sha256": "52f8ead23764875fb1ee5b3092901b239068cc0a93b3b61e78644fa8bd331236"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/construction.rs",
+      "size": 28447,
+      "sha256": "199e6dc32cc81f62b41a15e5e793c2f957d51def8c3b84c72154575a8a2f3920"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/golden_tests.rs",
+      "size": 7789,
+      "sha256": "7e3edf9fd12cc28faf17a1c5c039c3a59c9ebcb6d581e7ad9026b70367d49f63"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/grid_request_tests.rs",
+      "size": 10849,
+      "sha256": "52ec6f45bd0d258fc58677a9c3eeeb6e435e9cf89f4c10e90be74aa1c9c4014a"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/layout_follower.rs",
+      "size": 8327,
+      "sha256": "977a2a8c219fd16570ea1a83fbb846c502ff565175cbec3fb12f895ac8dc33b3"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/mod.rs",
+      "size": 78475,
+      "sha256": "a5a4760ce5f90ff4faed9a688fc1cf9bef8f472eabe4cd1c0aa8f9e07547fe5d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/perf_gate.rs",
+      "size": 13444,
+      "sha256": "d007469ee0d0ab627e6526089a22969d03b6598c01828eed4f45083e7a1b21c7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/speaker_stage/band_worker.rs",
+      "size": 8950,
+      "sha256": "007fc115d4fac03e24d60f5a908fce8eecfd08a9f8401e0f5d58f358329408e7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/speaker_stage/tests.rs",
+      "size": 50362,
+      "sha256": "c80a5b5b9d3af2fc0916553923addbbbe21da67d4182a5e76fc713114b971aed"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/speaker_stage.rs",
+      "size": 104730,
+      "sha256": "032d02eac8debd50e57edeeb3552b70096799c412f426624445e5d8db85695df"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_renderer/tests.rs",
+      "size": 165708,
+      "sha256": "4637c775ddab86e8710bc80b029836d5c2d2c735a9660f5c7c848903a8ee7320"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/convhull.rs",
+      "size": 14287,
+      "sha256": "153782176faecea51580c4ec86cc2c7c3c48ba3ec03350e2fab8b0673b10a432"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/coords.rs",
+      "size": 549,
+      "sha256": "7e237dcdaa4b2d5ab35216bbad3b12955fa76bd4c4da8904929d7ef45073ac20"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/distance.rs",
+      "size": 10862,
+      "sha256": "f836e093f3273884f393c748cd547698b364c3e5a9451261c3f01f8f368b0331"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/mod.rs",
+      "size": 586,
+      "sha256": "71f34eda510f6475d860bdfcd910c97bb2e3e4da65358513b24cad677c329e21"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/panner/native_backend.rs",
+      "size": 34498,
+      "sha256": "d7e0748fb3456187c28338059115b6666427ff1adacac5d35bc150bebfdb25c5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/panner/native_validation.rs",
+      "size": 9361,
+      "sha256": "a18cf2d9d5e50eaf8491658f3c11f0324b775e4c4b34436d0d6dc8b2401e93a7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/panner/runtime.rs",
+      "size": 7437,
+      "sha256": "be9437faf1a93bd103fa3b3fe979e665bbe6fa9161c7cf27b91772294d12e346"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/panner/saf_backend.rs",
+      "size": 5298,
+      "sha256": "8b4c0262c4f5986d3d8f2f8d201480c52ae6170ef1136623b31f04d2e88d2e2b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/panner/tests.rs",
+      "size": 8147,
+      "sha256": "3a7de8b04104743e528e39e09e3d5393d1d34d855a80a226f2f2e952c4616e8c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/panner.rs",
+      "size": 6238,
+      "sha256": "26a7d0468ba70baf9c62273b4115834bd02c9b6ea08ef691fce6714a30fc6f05"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/quickhull.rs",
+      "size": 19477,
+      "sha256": "61d866df01f3fd8b3e1d20e5ab0c298387d9749a8d0953a5982dc9a9fde85698"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/spatial_vbap/vbap_native.rs",
+      "size": 54399,
+      "sha256": "086078d017d7bc4a5ac6ee177899b4499b1b697afe831215abe6c55af9cf2fe7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/speaker_layout.rs",
+      "size": 45873,
+      "sha256": "cc1d5b983d84702575f61f6048d9c4d002fd7ad097eb53d353cbfe9948c82c2e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/speaker_test.rs",
+      "size": 10585,
+      "sha256": "61a6996afb889bd6739c6e1702907f9e2b0f2053f72c94e7a91bec4f35db856e"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/src/test_support.rs",
+      "size": 5183,
+      "sha256": "44efc04f3a929bb2d25527782d3198819bb49ba2295e9a275653ea5514a0780c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/meter_alloc.rs",
+      "size": 2355,
+      "sha256": "38b23f6a6f3af60f91bf40c81b37aeea307c35077ba9d2b76746a9e005826889"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/nonuniform_conv_alloc.rs",
+      "size": 3441,
+      "sha256": "db455ef3ae590b634b2998785aa026f196af6a1640741493a7b256e8ed506b04"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/render_frame_alloc.rs",
+      "size": 15811,
+      "sha256": "9c5b926dc917cf8286647234ebf1aa33286edc3e80b1ee042e730b0ade83e08c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/chunked_multispeaker_brir.sofa",
+      "size": 106867,
+      "sha256": "1629b04fd44a5499712232f5e32908d77b5bb2f77a74d2e622a032a66522a28d"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/gen_room_corners.py",
+      "size": 8750,
+      "sha256": "9afd862ebc2745bf0598758f659131a7eaa283f7a241959ca8719ef77f87d56f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-130.sofa",
+      "size": 104124,
+      "sha256": "96341fdf0cdca90f46bb79ede3ad1b1f4e045c2dfde08af0b7b57b3ac0e4e1bd"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-132.sofa",
+      "size": 104124,
+      "sha256": "998bf558f97ade3a3790798e1ab1d5562a0b30eeb7c82cf237e49057808283f8"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-135.sofa",
+      "size": 91409,
+      "sha256": "0d437a611bf38368755c7e644d765d2fe4e7a19ea8829c6b42bddb86a82db010"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-136.sofa",
+      "size": 91409,
+      "sha256": "006e26d95d8e72ba8ffd95a67457495990d273631e4cf4112463d23156ec8a1f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-137.sofa",
+      "size": 91409,
+      "sha256": "3893257b56dbaba4fc1ccb2c2191ffe41cc5cd58e7ddd431ffd13f0497330b90"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-138.sofa",
+      "size": 91409,
+      "sha256": "7096d1863d895249047ac62dc31af52ca969254972ef2271de9592bf8ab03be1"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-156.sofa",
+      "size": 91409,
+      "sha256": "bf8f8364cf58d3b2ae3ab6ccc6b9d174c6999c766b5f12a1f0318bc72773642f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-163.sofa",
+      "size": 40384,
+      "sha256": "adaa9114692d629ab84ec052bbe53ec6f29da6ddd2f33e1cc590ffba88500f5b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-167a.sofa",
+      "size": 91409,
+      "sha256": "17c82fd4eba63136f6fefa83f91cfb51c36e222fc07a12a01aaab4b95417cbe5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-167b.sofa",
+      "size": 91409,
+      "sha256": "51aa9f2d439948aeaf7ad8985f358301a335f114a351025af291bba33ff574e3"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-168.sofa",
+      "size": 91409,
+      "sha256": "ce95221cd63cf8104c02209f2c20aa019ce27651e86b973cb145e227047751f2"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-171.sofa",
+      "size": 91409,
+      "sha256": "f4271bb7217b9183b8f23dbeaa23f3ea14e6fe6b6170ca1c12525f6d2e52567f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-173.sofa",
+      "size": 40384,
+      "sha256": "eab5096a3197a1ff7a69ff015157b91333d29dcaf96e71afb112916f53e7279c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-75.sofa",
+      "size": 91409,
+      "sha256": "a522fb1004836081613a447f5c41e572d7538f3348d4595672b1c2d9d98753de"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-76.sofa",
+      "size": 91409,
+      "sha256": "2f0d35e4432c0373c715ee9b4d33d81c19d9c9ac5bcdb41ff1046426d20d9f88"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-82.sofa",
+      "size": 91409,
+      "sha256": "a3225572279f76a3eedb39540547d9471a8502f7b7cdd9dcaaeec04637687fef"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-83.sofa",
+      "size": 91409,
+      "sha256": "121ba453d723c1c38f74fbc67350e00a415a44f3da57c13d0af85103402a763f"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-84.sofa",
+      "size": 91409,
+      "sha256": "fc5f38c5912decbfdb02b1e04cf465066e0e3414290c980db87630f844897cbf"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/malformed/fail-issue-96.sofa",
+      "size": 91409,
+      "sha256": "92ce6d23e64fe8d314445ef9a4b02311f0841c4ec2887738dddaa8a1fec1bb95"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/Pulse.sofa",
+      "size": 150898,
+      "sha256": "1c94bb5fa3a99f407c4cf5c335d82d6decbac2a63941afabdb4ed8d6096bfdd4"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/README.md",
+      "size": 4895,
+      "sha256": "5d25995322203d369d3b1b8c1e69984225ff30c2af1adaa7f139ab62c0ef62c4"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/room_corners_cartesian.sofa",
+      "size": 113067,
+      "sha256": "2a644d04e3c600c8c2e84876a3c73dc460cba4790f8c985e149757c2ad4ff19c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/room_corners_global_metadata.sofa",
+      "size": 113059,
+      "sha256": "e08a5e92ce9b71d7f3759db51d66d06d02424f21328482c868a0708b9fba05c5"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/room_corners_offset_listener.sofa",
+      "size": 113085,
+      "sha256": "85fdc99273427277ca154029d2b448055df69b4176edb11fe3cb77d6bb06b0b8"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/room_corners_own_metadata.sofa",
+      "size": 113059,
+      "sha256": "8f79c3668b0582e23c5208aed99582c2b4310090d999ceeb3911c3d0bbc491df"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/room_corners_spherical.sofa",
+      "size": 113067,
+      "sha256": "0153e15f694290af8280001fcc403948cca543f47544dc66fe1c0199784f5c6c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/room_corners_unsupported_unit.sofa",
+      "size": 113067,
+      "sha256": "ff73fc39e47ad4333c3dd438a2be3a637d28959e6face08cbbb1cc6d9588d894"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/sofasonix_netcdf4.sofa",
+      "size": 20189,
+      "sha256": "61228d8948f86d5e2879e6f6e2c589e2940fbb208ab581f7aff689179a45a10c"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/tester.sofa",
+      "size": 91409,
+      "sha256": "38abbb518e4e43ec2efbd4765e763e764776f18ae0e0181f3684bff644d9c58b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa/tester2.sofa",
+      "size": 104124,
+      "sha256": "0908e2377ea9d09db0c1abdbd1d06b5745cf9e6ff83e589d52ecaee803f7d813"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tests/sofa_files.rs",
+      "size": 10403,
+      "sha256": "3fcf66753e311b833fb3051dd5166a399ea26996f6932d182f7877886f24ba07"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/vendor/omniphony/renderer/tools/gen_saf_hrir.py",
+      "size": 3094,
+      "sha256": "09db40dbafe2fce41b5bc679606b3f354927e0ac0b749d23a04770bf5ce40fb7"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/runtime/src/scene.rs",
+      "size": 8977,
+      "sha256": "759a31f46cdb8c7021d13fca6ba3afd7bca43ba5691d0e334269e591641bfaef"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/MOTION.md",
+      "size": 3558,
+      "sha256": "17fdfbf334ef80ce8ec6680ebd3839fe0d3beab81f254cdf3d9c31f6b0368ecb"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-motion-hoa-directions.csv",
+      "size": 28931,
+      "sha256": "a52ff93912cde556909168582a470444b79c09540c89c1b562b1e029f7429899"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-motion-mixed-positions.csv",
+      "size": 9516,
+      "sha256": "d2e0d4b7d89bb6acabf21770231c1d55db634559e617cab7b5929b72a6d0ab26"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/ref/av3a-motion-reference.json",
+      "size": 8103,
+      "sha256": "80d263ab854f76382aeaa3dd66119a5bc6f8986382558ec2f34b68dff70a20c2"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-motion-hoa1.av3a",
+      "size": 48128,
+      "sha256": "c71854cce29345f0412117cd7a1629cd5658e3cd5c0b37916f8422ea6a5ceffe"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-motion-hoa2.av3a",
+      "size": 96256,
+      "sha256": "9616851a17fe75b9dae4cc36fa92a9e65878263ae9c49f60973a60d70547d4c0"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-motion-hoa3.av3a",
+      "size": 128404,
+      "sha256": "9be15c8bb79483b12969fb06616a66b545f92fd4b7ad97f253eb03e44992979b"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/samples/av3a-motion-mixed.av3a",
+      "size": 107348,
+      "sha256": "f8bd523ec7123cb9f9110425d60c9d328d368a007d74c46be182df43a72c6d17"
+    },
+    {
+      "path": "tools/core-build/overlays/av3a/fate/MOTION.md",
+      "size": 3558,
+      "sha256": "17fdfbf334ef80ce8ec6680ebd3839fe0d3beab81f254cdf3d9c31f6b0368ecb"
     }
-  ]
+  ],
+  "ffmpeg_runtime": "runtimes/ffmpeg",
+  "ffmpeg_runtime_manifest_sha256": "0caaaf7da42f4ded3136f8c8244fcdc09d709958cfffe0c472ed04dc7a3b6b64",
+  "ffmpeg_commit": "0fdbea2f6333392a917d3e8b54635cfdc1174a00",
+  "omniphony": {
+    "renderer": "0.7.0",
+    "abi": "0.12",
+    "bridge": "0.9.0",
+    "files": {
+      "binaural.yaml": "a1e0cff932406479317946d038c50c3fa92a620e9f640e53acdbdea1d04f0629",
+      "harletty_dolby_bridge.dll": "b2c207dae8beea1bce7a5daed17d3b77a22e3711053fc06c5f4bd8910173eb54",
+      "harletty_dts_bridge.dll": "c71bc53b153ff46a330e57f1620d264a89b25c0dab0a15014b1730bb1fad37bd",
+      "harletty_iamf_bridge.dll": "bffa8ca01c6f2748b4f13a72287a1dc15f0a763f1092afaaa4e1436e19462532",
+      "licenses/LICENSE.GPL3.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "licenses/LICENSE.harletty-bridge.txt": "0b137648922ebbb5e5d1188ec08b5e2e7873e7eab282d039d8db740cba5bd805",
+      "licenses/LICENSE.libopus.txt": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+      "licenses/LICENSE.orender-HRTF.txt": "b05abc283640f01d6fe56b0cb6f4e31377da183409ac87bf7888295d402485af",
+      "licenses/omniphony-build.json": "3a25f9f19c7cf97034c79a70103a6b6692cc25205299591385a05045d023e3d1",
+      "licenses/全景声组件来源.txt": "8c889234169c3eb403297ee1512f201e951d55765ab4f2d23bf1a8a0deeb3506",
+      "orender.dll": "d6e9308feeeb9f8b435f325993e098fd231782db8bf465b6b727dbb76e07872a",
+      "speakers.yaml": "e4661cbb712e769d6d20cf3764ea1309d30de4e560754a51eb3d55d039408547"
+    }
+  }
 }

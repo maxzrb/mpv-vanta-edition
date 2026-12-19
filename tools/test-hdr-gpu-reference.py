@@ -32,12 +32,12 @@ def fixture(name,colors,transfer):
         raw+=struct.pack('<'+'H'*len(values),*values)
     input_file=OUT/(name+'.yuv');input_file.write_bytes(raw*48)
     media=OUT/(name+'.mkv')
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
         '-f','rawvideo','-pixel_format','yuv444p16le','-video_size','256x256','-framerate','24',
         '-color_range','tv','-colorspace','bt2020nc','-color_primaries','bt2020','-color_trc',transfer,
         '-i',str(input_file),'-c:v','ffv1','-color_range','tv','-colorspace','bt2020nc',
         '-color_primaries','bt2020','-color_trc',transfer,str(media)],check=True,timeout=20)
-    actual=subprocess.check_output([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
+    actual=subprocess.check_output([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
         '-i',str(media),'-frames:v','1','-pix_fmt','yuv444p16le','-f','rawvideo','-'],timeout=20)
     assert actual==raw,'夹具回读与原始样本不同'
     decoded=[]

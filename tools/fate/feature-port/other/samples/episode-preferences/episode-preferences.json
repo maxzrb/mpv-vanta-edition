@@ -1,0 +1,11 @@
+{
+  "description": "同季两集固定样例，第二集反转轨道顺序并移除章节",
+  "duration": 20,
+  "season": 1,
+  "episodes": [
+    "Show.S01E01.mkv",
+    "Show.S01E02.mkv"
+  ],
+  "expected_audio_language": "ja",
+  "expected_subtitle_variant": "hans"
+}

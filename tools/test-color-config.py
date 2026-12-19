@@ -59,7 +59,7 @@ def fixture(name,bits,matrix,full,wide,frames=48,transfer='iec61966-2-1'):
     raw_path=OUT/(name+'.yuv')
     raw_path.write_bytes(raw*frames)
     media=OUT/(name+'.mkv')
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
                     '-f','rawvideo','-pixel_format','yuv444p' if bits==8 else f'yuv444p{bits}le',
                     '-video_size','256x256','-framerate','24',
                     '-color_range','pc' if full else 'tv',
@@ -71,7 +71,7 @@ def fixture(name,bits,matrix,full,wide,frames=48,transfer='iec61966-2-1'):
                     '-color_primaries','bt2020' if wide else 'bt709',
                     '-color_trc',transfer,str(media)],check=True,timeout=20)
     # 回读同范围的实际编码样本；避免夹具生成时先改范围而误归因于播放器。
-    decoded=subprocess.check_output([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
+    decoded=subprocess.check_output([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error',
         '-i',str(media),'-frames:v','1','-color_range','pc' if full else 'tv',
         '-pix_fmt','yuv444p' if bits==8 else f'yuv444p{bits}le','-f','rawvideo','-'],timeout=20)
     assert decoded==raw,'夹具编码／回读改变了样本'

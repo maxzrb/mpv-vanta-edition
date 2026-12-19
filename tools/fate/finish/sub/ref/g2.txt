@@ -1,0 +1,12 @@
+g2-smart-off: attached=0 guessed=0
+g2-smart-on: attached=1 guessed=1 reason=episode
+g2-auto-dual: primary=hans secondary=eng role=plain active=true
+g2-english-primary: primary=eng secondary=hans active=true
+g2-bilingual-primary: primary=bilingual secondary=none active=false
+g2-swap: primary=hans secondary=eng primary_delay=-0.15 secondary_delay=0.25 message=已互换主 / 副字幕
+g2-layout: layout=bottom-above primary_pos=100 secondary_pos=88 secondary_scale=0.78
+g2-style: soft_gray_hidden=true native_visible=true
+g2-reload: message=已重载外挂字幕：Show - 02.chs.srt
+g2-toggle-auto: auto_dual=false
+g2-menu: type=subtitle_matcher items=13
+g2-same-name: attached=2 guessed=0 paths=Same.S01E02.eng.srt|Same.S01E02.zh-Hant.ass

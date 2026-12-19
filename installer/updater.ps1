@@ -326,7 +326,7 @@ function Check-GetFFmpeg() {
 
 function Upgrade-Mpv {
     if (Test-Path -LiteralPath 'portable_config/.vanta-version' -PathType Leaf) {
-        Write-Host 'Vanta 定制核心随整合包更新，本次仅检查独立工具。'
+        Write-Host 'Vanta 核心与 FFmpeg Shared Runtime 随整合包更新，本次仅检查独立工具。'
         return
     }
     $need_download = $false
@@ -580,9 +580,17 @@ try {
     # Sourceforge only support TLS 1.2
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $global:progressPreference = 'silentlyContinue'
-    Upgrade-Mpv
+    # Vanta 核心和 FFmpeg Shared Runtime 随完整基础包一起更新。
+    $managed = (Test-Path -LiteralPath (Join-Path $PSScriptRoot '../mpv-core.dll')) -or
+               (Test-Path -LiteralPath (Join-Path $PSScriptRoot '../runtimes/ffmpeg')) -or
+               (Test-Path -LiteralPath (Join-Path $PSScriptRoot '../portable_config/.vanta-version'))
+    if ($managed) {
+        Write-Host 'Vanta 核心与 FFmpeg Runtime 请使用完整 01 Base 更新。本更新器只检查独立工具。'
+    } else {
+        Upgrade-Mpv
+    }
     Upgrade-Ytplugin
-    Upgrade-FFmpeg
+    if (-not $managed) { Upgrade-FFmpeg }
     Write-Host "Operation completed" -ForegroundColor Magenta
 }
 catch [System.Exception] {

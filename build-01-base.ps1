@@ -100,6 +100,12 @@ function Invoke-CopyConfig {
         $exPath = Join-Path $configDest $exclude
         if (Test-Path $exPath) { Remove-Item -Recurse -Force $exPath }
     }
+    # 逐屏校准和 MVC 输出属于基础播放功能，独立安装也要保留这两个着色器。
+    foreach ($relative in @("shaders/color/display-tune.glsl", "shaders/vision-3d-output.glsl")) {
+        $target = Join-Path $configDest $relative
+        $null = New-Item -ItemType Directory -Force (Split-Path -Parent $target)
+        Copy-Item -LiteralPath (Join-Path $configSrc $relative) -Destination $target -Force -ErrorAction Stop
+    }
     # 备份目录两级约定：
     # - 项目根 backup/ = 用户级备份，不进公开包（也不在 portable_config 复制范围内）
     # - portable_config 下各 backup/（如 backup、script-opts/backup、scripts/backup）= 开发级备份，
@@ -158,13 +164,22 @@ Write-Host "       Vanta 标记: .vanta-version = $Version" -ForegroundColor Gra
 
 # MPV core
 Write-Host "       Copying mpv core..." -ForegroundColor Gray
-foreach ($entry in @("mpv.exe", "mpv.com")) {
+foreach ($entry in @("mpv.exe", "mpv.com", "mpv-core.dll")) {
     Copy-Item -LiteralPath (Join-Path $RootDir $entry) -Destination $BaseBuild
 }
 
-# 随包自带的检测专用 ffmpeg（起播徽章后瞻用；gyan.dev essentials_build 全解码精简版）
-Write-Host "       Copying bundled ffmpeg (lookahead detection)..." -ForegroundColor Gray
-Invoke-CopyTo $BaseBuild @("ffmpeg")
+# 动态 MPV 核心与唯一 FFmpeg 运行库。
+Write-Host "       Copying dynamic MPV core and FFmpeg runtime..." -ForegroundColor Gray
+Invoke-CopyTo $BaseBuild @("runtimes/ffmpeg", "runtimes/omniphony")
+# 只复制锁定的独立桥接库，避免把运行时产生的用户数据带入基础包。
+$lockedCore = (Get-Content -LiteralPath (Join-Path $BaseBuild 'portable_config/components.lock.json') -Raw -Encoding UTF8 | ConvertFrom-Json).core
+foreach ($bridge in 'av3a/av3a_decoder.dll', 'tvled/tvled_bridge.dll', 'vst3/vst3_host.dll') {
+    $relativePath = "runtimes/$bridge"
+    if ($relativePath -notin $lockedCore.files.path) { throw "核心清单缺少 $relativePath" }
+    Invoke-CopyTo $BaseBuild @($relativePath)
+}
+& (Join-Path $RootDir 'tools/core-build/scripts/Test-FFmpegRuntime.ps1') -RuntimeRoot (Join-Path $BaseBuild 'runtimes/ffmpeg')
+& (Join-Path $RootDir 'tools/core-build/scripts/Test-OmniphonyRuntime.ps1') -RuntimeRoot (Join-Path $BaseBuild 'runtimes/omniphony')
 
 # 在线视频解析器（与 mpv.exe 同目录时由 ytdl_hook 自动发现）
 Copy-IfExists "yt-dlp.exe" $BaseBuild
@@ -224,6 +239,12 @@ if (-not (Test-Path (Join-Path $BaseBuild "README.MD"))) {
 }
 
 Remove-GeneratedArtifacts $BaseBuild
+foreach ($entry in $lockedCore.files) {
+    $copied = Join-Path $BaseBuild $entry.path
+    if ((Get-FileHash -LiteralPath $copied -Algorithm SHA256).Hash -ne $entry.sha256) {
+        throw "基础包核心文件校验失败：$($entry.path)"
+    }
+}
 Invoke-Pack $BaseName $BaseBuild "Base (core player + runtime + config)"
 
 # ============================================================

@@ -1,0 +1,19 @@
+[package]
+name = "av3a_runtime"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "av3a_decoder"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+avs3a = { path = "../vendor/avs3a" }
+omniphony_renderer = { package = "renderer", path = "../vendor/omniphony/renderer" }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "unwind"

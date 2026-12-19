@@ -10,7 +10,7 @@ POSITION=5
 
 def main():
     raw=OUT/'op-color-frame.yuv'
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-threads','1',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-threads','1',
                     '-ss',str(POSITION),'-i',str(SOURCE),'-frames:v','1','-pix_fmt','yuv444p12le','-f','rawvideo',str(raw)],check=True,timeout=120)
     decoded=raw.read_bytes();plane_size=3840*2160*2
     assert len(decoded)==plane_size*3

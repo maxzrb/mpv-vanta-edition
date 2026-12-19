@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "serial": 2,
+  "slots": [
+    {
+      "file": "@MVERB@",
+      "bypass": true,
+      "id": 1
+    },
+    {
+      "file": "@MVERB@",
+      "bypass": false,
+      "id": 2
+    }
+  ]
+}

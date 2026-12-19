@@ -1,0 +1,110 @@
+{
+  "description": "跨进程续播、历史与书签的固定输入定义，媒体复用仓库现有样片",
+  "media": {
+    "episode_a": "tools/fate/finish/sub/samples/media/Show.S01E01.mkv",
+    "episode_b": "tools/fate/finish/sub/samples/media/Show.S01E02.mkv"
+  },
+  "cases": {
+    "resume-special-path": {
+      "kind": "resume_special_path",
+      "description": "含方括号空格、空格、&、% 和 # 的路径跨进程自动续播",
+      "source": "episode_a",
+      "relative_path": "媒体 [中字] & 100% #1/剧集 [01] & 100% #终版.mkv",
+      "history_overrides": {
+        "startup_idle_behavior": "resume"
+      },
+      "seek_to": 15.0
+    },
+    "history-same-name": {
+      "kind": "history_same_name",
+      "description": "跨目录同名文件写入历史后，从历史列表选择较早条目",
+      "sources": [
+        "episode_a",
+        "episode_b"
+      ],
+      "relative_paths": [
+        "甲区 (历史) & #1/同名片段.mkv",
+        "乙区 (历史) & #2/同名片段.mkv"
+      ],
+      "seek_positions": [
+        12.0,
+        18.0
+      ],
+      "history_overrides": {
+        "open_list_keybind": "[ [\"F8\", \"all\"] ]"
+      },
+      "list_key": "F8",
+      "quickselect": "2"
+    },
+    "bookmark-special-path": {
+      "kind": "bookmark_special_path",
+      "description": "特殊符号路径跨进程保存、恢复书签，并优先恢复较新书签",
+      "source": "episode_a",
+      "relative_path": "书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv",
+      "bookmark_overrides": {
+        "bookmark_save_keybind": "[\"F6\"]"
+      },
+      "save_key": "F6",
+      "save_positions": [
+        15.0,
+        5.0
+      ]
+    },
+    "bookmark-same-name": {
+      "kind": "bookmark_same_name",
+      "description": "跨目录同名文件分别收藏后，从书签列表选择较早条目",
+      "sources": [
+        "episode_a",
+        "episode_b"
+      ],
+      "relative_paths": [
+        "合集A (书签) & 100%/同名影片.mkv",
+        "合集B (书签) & 200%/同名影片.mkv"
+      ],
+      "save_positions": [
+        10.0,
+        18.0
+      ],
+      "bookmark_overrides": {
+        "bookmark_save_keybind": "[\"F6\"]",
+        "open_list_keybind": "[ [\"F9\", \"all\"] ]"
+      },
+      "save_key": "F6",
+      "list_key": "F9",
+      "quickselect": "2"
+    },
+    "bookmark-busy-brief": {
+      "kind": "bookmark_busy",
+      "description": "短暂占用后自动写入",
+      "source": "episode_a",
+      "relative_path": "书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv",
+      "bookmark_overrides": {
+        "bookmark_save_keybind": "[\"F6\"]"
+      },
+      "save_key": "F6",
+      "lock": "brief"
+    },
+    "bookmark-busy-persistent": {
+      "kind": "bookmark_busy",
+      "description": "持续占用保留原记录，释放后手动保存",
+      "source": "episode_a",
+      "relative_path": "书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv",
+      "bookmark_overrides": {
+        "bookmark_save_keybind": "[\"F6\"]"
+      },
+      "save_key": "F6",
+      "lock": "persistent"
+    },
+    "bookmark-busy-concurrent": {
+      "kind": "bookmark_busy",
+      "description": "检测外部追加并保留外部记录",
+      "source": "episode_a",
+      "relative_path": "书签 [合集] + 100% #2/影片 [08] & 100% #终版.mkv",
+      "bookmark_overrides": {
+        "bookmark_save_keybind": "[\"F6\"]"
+      },
+      "save_key": "F6",
+      "lock": "concurrent"
+    }
+  }
+}

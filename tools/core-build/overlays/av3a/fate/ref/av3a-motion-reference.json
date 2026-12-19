@@ -1,0 +1,318 @@
+{
+  "schema": 1,
+  "description": "AV3A motion FATE expectations derived only from the authored input directions. No decoded output energy is stored as reference.",
+  "sample_rate": 48000,
+  "encoded_frames": 94,
+  "samples_per_frame": 1024,
+  "decoded_samples": 96256,
+  "minimum_side_advantage_db": 1.0,
+  "outputs": {
+    "speakers": {
+      "channels": 12,
+      "layout": "7.1.4",
+      "left_channels": [
+        0,
+        4,
+        6,
+        8,
+        10
+      ],
+      "right_channels": [
+        1,
+        5,
+        7,
+        9,
+        11
+      ],
+      "lfe_channel": 3
+    },
+    "binaural": {
+      "channels": 2,
+      "left_channels": [
+        0
+      ],
+      "right_channels": [
+        1
+      ]
+    }
+  },
+  "reference_files": {
+    "av3a-motion-mixed-positions.csv": "d2e0d4b7d89bb6acabf21770231c1d55db634559e617cab7b5929b72a6d0ab26",
+    "av3a-motion-hoa-directions.csv": "a52ff93912cde556909168582a470444b79c09540c89c1b562b1e029f7429899"
+  },
+  "cases": {
+    "mixed": {
+      "sample": "av3a-motion-mixed.av3a",
+      "sample_size": 107348,
+      "sample_sha256": "f8bd523ec7123cb9f9110425d60c9d328d368a007d74c46be182df43a72c6d17",
+      "profile": "Mixed",
+      "direction_convention": "AVS3 metadata azimuth: positive left (ACN 1 / Y also positive left)",
+      "reference_origin": "input trajectory, not decoded output measurement",
+      "lfe_must_be_silent": false,
+      "windows": [
+        {
+          "frame_start": 0,
+          "frame_end": 24,
+          "azimuth_range_deg": [
+            -120.0,
+            -60.705882
+          ],
+          "azimuth_mean_deg": -90.352941,
+          "elevation_range_deg": [
+            37.142857,
+            37.142857
+          ],
+          "expected_side": "right"
+        },
+        {
+          "frame_start": 24,
+          "frame_end": 47,
+          "azimuth_range_deg": [
+            -57.882353,
+            -1.411765
+          ],
+          "azimuth_mean_deg": -29.70844,
+          "elevation_range_deg": [
+            37.142857,
+            37.142857
+          ],
+          "expected_side": "right"
+        },
+        {
+          "frame_start": 47,
+          "frame_end": 71,
+          "azimuth_range_deg": [
+            1.411765,
+            60.705882
+          ],
+          "azimuth_mean_deg": 31.0,
+          "elevation_range_deg": [
+            37.142857,
+            37.142857
+          ],
+          "expected_side": "left"
+        },
+        {
+          "frame_start": 71,
+          "frame_end": 94,
+          "azimuth_range_deg": [
+            63.529412,
+            120.0
+          ],
+          "azimuth_mean_deg": 91.641944,
+          "elevation_range_deg": [
+            37.142857,
+            37.142857
+          ],
+          "expected_side": "left"
+        }
+      ],
+      "object_tone_hz": 880,
+      "trajectory_reference": "av3a-motion-mixed-positions.csv"
+    },
+    "hoa1": {
+      "sample": "av3a-motion-hoa1.av3a",
+      "sample_size": 48128,
+      "sample_sha256": "c71854cce29345f0412117cd7a1629cd5658e3cd5c0b37916f8422ea6a5ceffe",
+      "profile": "Hoa1",
+      "direction_convention": "ACN 1 / Y positive left",
+      "reference_origin": "input trajectory, not decoded output measurement",
+      "lfe_must_be_silent": true,
+      "windows": [
+        {
+          "frame_start": 0,
+          "frame_end": 24,
+          "azimuth_range_deg": [
+            -117.44,
+            0.32
+          ],
+          "azimuth_mean_deg": -58.56,
+          "elevation_range_deg": [
+            15.213333,
+            25.04
+          ],
+          "expected_side": "right"
+        },
+        {
+          "frame_start": 24,
+          "frame_end": 47,
+          "azimuth_range_deg": [
+            5.44,
+            118.08
+          ],
+          "azimuth_mean_deg": 61.76,
+          "elevation_range_deg": [
+            25.68,
+            39.76
+          ],
+          "expected_side": "left"
+        },
+        {
+          "frame_start": 47,
+          "frame_end": 71,
+          "azimuth_range_deg": [
+            -0.96,
+            116.8
+          ],
+          "azimuth_mean_deg": 57.92,
+          "elevation_range_deg": [
+            24.92,
+            39.6
+          ],
+          "expected_side": "left"
+        },
+        {
+          "frame_start": 71,
+          "frame_end": 94,
+          "azimuth_range_deg": [
+            -118.72,
+            -6.08
+          ],
+          "azimuth_mean_deg": -62.4,
+          "elevation_range_deg": [
+            15.106667,
+            24.493333
+          ],
+          "expected_side": "right"
+        }
+      ],
+      "direction_reference": "av3a-motion-hoa-directions.csv"
+    },
+    "hoa2": {
+      "sample": "av3a-motion-hoa2.av3a",
+      "sample_size": 96256,
+      "sample_sha256": "9616851a17fe75b9dae4cc36fa92a9e65878263ae9c49f60973a60d70547d4c0",
+      "profile": "Hoa2",
+      "direction_convention": "ACN 1 / Y positive left",
+      "reference_origin": "input trajectory, not decoded output measurement",
+      "lfe_must_be_silent": true,
+      "windows": [
+        {
+          "frame_start": 0,
+          "frame_end": 24,
+          "azimuth_range_deg": [
+            -117.44,
+            0.32
+          ],
+          "azimuth_mean_deg": -58.56,
+          "elevation_range_deg": [
+            15.213333,
+            25.04
+          ],
+          "expected_side": "right"
+        },
+        {
+          "frame_start": 24,
+          "frame_end": 47,
+          "azimuth_range_deg": [
+            5.44,
+            118.08
+          ],
+          "azimuth_mean_deg": 61.76,
+          "elevation_range_deg": [
+            25.68,
+            39.76
+          ],
+          "expected_side": "left"
+        },
+        {
+          "frame_start": 47,
+          "frame_end": 71,
+          "azimuth_range_deg": [
+            -0.96,
+            116.8
+          ],
+          "azimuth_mean_deg": 57.92,
+          "elevation_range_deg": [
+            24.92,
+            39.6
+          ],
+          "expected_side": "left"
+        },
+        {
+          "frame_start": 71,
+          "frame_end": 94,
+          "azimuth_range_deg": [
+            -118.72,
+            -6.08
+          ],
+          "azimuth_mean_deg": -62.4,
+          "elevation_range_deg": [
+            15.106667,
+            24.493333
+          ],
+          "expected_side": "right"
+        }
+      ],
+      "direction_reference": "av3a-motion-hoa-directions.csv"
+    },
+    "hoa3": {
+      "sample": "av3a-motion-hoa3.av3a",
+      "sample_size": 128404,
+      "sample_sha256": "9be15c8bb79483b12969fb06616a66b545f92fd4b7ad97f253eb03e44992979b",
+      "profile": "Hoa3",
+      "direction_convention": "ACN 1 / Y positive left",
+      "reference_origin": "input trajectory, not decoded output measurement",
+      "lfe_must_be_silent": true,
+      "windows": [
+        {
+          "frame_start": 0,
+          "frame_end": 24,
+          "azimuth_range_deg": [
+            -117.44,
+            0.32
+          ],
+          "azimuth_mean_deg": -58.56,
+          "elevation_range_deg": [
+            15.213333,
+            25.04
+          ],
+          "expected_side": "right"
+        },
+        {
+          "frame_start": 24,
+          "frame_end": 47,
+          "azimuth_range_deg": [
+            5.44,
+            118.08
+          ],
+          "azimuth_mean_deg": 61.76,
+          "elevation_range_deg": [
+            25.68,
+            39.76
+          ],
+          "expected_side": "left"
+        },
+        {
+          "frame_start": 47,
+          "frame_end": 71,
+          "azimuth_range_deg": [
+            -0.96,
+            116.8
+          ],
+          "azimuth_mean_deg": 57.92,
+          "elevation_range_deg": [
+            24.92,
+            39.6
+          ],
+          "expected_side": "left"
+        },
+        {
+          "frame_start": 71,
+          "frame_end": 94,
+          "azimuth_range_deg": [
+            -118.72,
+            -6.08
+          ],
+          "azimuth_mean_deg": -62.4,
+          "elevation_range_deg": [
+            15.106667,
+            24.493333
+          ],
+          "expected_side": "right"
+        }
+      ],
+      "direction_reference": "av3a-motion-hoa-directions.csv"
+    }
+  }
+}

@@ -75,9 +75,9 @@ def subtitles(source, infer, args):
 
 
 def recognize_range(args, infer, start, stop=None):
-    ffmpeg = Path(sys.executable).parent.parent / 'ffmpeg' / 'ffmpeg.exe'
+    ffmpeg = HOME.parent / 'runtimes/ffmpeg/ffmpeg.exe'
     if not ffmpeg.is_file():
-        ffmpeg = HOME.parent / 'ffmpeg' / 'ffmpeg.exe'
+        raise FileNotFoundError(f'缺少随包 FFmpeg 工具 {ffmpeg}')
     command = [str(ffmpeg), '-nostdin', '-hide_banner', '-loglevel', 'error',
                '-copyts', '-start_at_zero']
     if start: command.extend(['-ss', str(start / RATE)])

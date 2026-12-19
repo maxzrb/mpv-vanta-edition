@@ -1,0 +1,8 @@
+tone-iamf: frames=48000 rate=48000 channels=2
+tone-mp4: frames=48000 rate=48000 channels=2
+tone-pcm: identical
+multi-pcm: frames=240000 channels=2
+multi-opus4: frames=24000 channels=2
+multi-opus16: frames=24000 channels=2
+seek-quarter-half: frames=24000 start_ms=250
+seek-tail: frames=4800 start_ms=900

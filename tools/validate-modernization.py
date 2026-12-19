@@ -75,8 +75,59 @@ class GPUCounter:
         self.pdh.PdhCloseQuery(self.query)
 
 
+def isolated_player_job(desktop, cwd, args):
+    """仅在指定测试桌面允许启动，并限制播放器及其子进程的桌面操作。"""
+    import re
+    import win32api
+    import win32con
+    import win32job as job
+    import win32service as service
+
+    current = service.GetThreadDesktop(win32api.GetCurrentThreadId())
+    active = service.OpenInputDesktop(0, False, win32con.DESKTOP_READOBJECTS)
+    try:
+        if (not re.fullmatch(r'(?:Vanta(?:Layout|Resume|Sound)?|FateChapters)_[0-9a-f]{32}', desktop)
+                or service.GetUserObjectInformation(current, 2) != desktop
+                or service.GetUserObjectInformation(active, 2).casefold() == desktop.casefold()):
+            raise RuntimeError('播放器只能在指定的非活动测试桌面启动')
+    finally:
+        active.CloseDesktop()
+    config = Path(cwd).resolve(strict=True)
+    if not config.is_relative_to((ROOT / 'tmp').resolve()) or '--config-dir=' + str(cwd) not in args:
+        raise RuntimeError('需要独立测试配置')
+    for script in ('simple-mpv-webui', 'mpv-torrserver.lua'):
+        if (config / 'scripts' / script).exists():
+            raise RuntimeError('测试配置含联网入口 ' + script)
+    if not {'--no-ytdl', '--ao=null', '--input-media-keys=no', '--focus-on=never'}.issubset(args):
+        raise RuntimeError('缺少本地隔离参数')
+    # 退出或工作进程中断时，同时关闭本实例全部辅助进程。
+    handle = job.CreateJobObject(None, 'VantaJob_' + uuid.uuid4().hex)
+    limits = job.QueryInformationJobObject(handle, job.JobObjectExtendedLimitInformation)
+    limits['BasicLimitInformation']['LimitFlags'] |= job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    job.SetInformationJobObject(handle, job.JobObjectExtendedLimitInformation, limits)
+    flags = (job.JOB_OBJECT_UILIMIT_DESKTOP | job.JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
+             job.JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | job.JOB_OBJECT_UILIMIT_EXITWINDOWS |
+             job.JOB_OBJECT_UILIMIT_READCLIPBOARD | job.JOB_OBJECT_UILIMIT_WRITECLIPBOARD)
+    job.SetInformationJobObject(handle, job.JobObjectBasicUIRestrictions, {'UIRestrictionsClass': flags})
+    return handle
+
+
 class Player:
-    def __init__(self, args, name, before_resume=None, executable=None, *, cwd=None, env=None):
+    def __init__(self, args, name, before_resume=None, executable=None, *, cwd=None, env=None, desktop=None):
+        self.desktop_job = None
+        if desktop is not None:
+            import win32job
+            if before_resume is not None:
+                raise ValueError('独立桌面已接管启动前检查')
+            self.desktop_job = isolated_player_job(desktop, cwd, args)
+            args = ['--media-controls=no', '--show-in-taskbar=no', '--taskbar-progress=no',
+                    '--stop-screensaver=no', '--input-terminal=no', *args]
+
+            def before_resume(process):
+                win32job.AssignProcessToJobObject(self.desktop_job, int(process._handle))
+                if not win32job.IsProcessInJob(int(process._handle), self.desktop_job):
+                    raise RuntimeError('播放器进程未进入隔离作业')
+
         self.pipe_name = r'\\.\pipe\vanta-test-' + uuid.uuid4().hex
         self.log = OUT / (name + '.log')
         self.process = subprocess.Popen([str(executable or ROOT / 'mpv.exe'), *args,
@@ -85,7 +136,7 @@ class Player:
                                          '--ontop=no', '--save-position-on-quit=no', '--save-watch-history=no'],
                                         cwd=cwd or ROOT, env=env,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        creationflags=4 if before_resume else 0)
+                                        creationflags=(4 if before_resume else 0) | (subprocess.CREATE_NO_WINDOW if desktop is not None else 0))
         if before_resume:
             try:
                 before_resume(self.process)
@@ -163,6 +214,9 @@ class Player:
             self.process.kill()
             self.process.wait()
         self.pipe.close()
+        if self.desktop_job is not None:
+            self.desktop_job.Close()
+            self.desktop_job = None
 
 
 def color_tests():
@@ -178,7 +232,7 @@ def color_tests():
         params = 'log-level=error:colorprim=' + encoder_colors[prim] + ':transfer=' + encoder_colors[transfer] + ':colormatrix=' + matrix
         if name == 'hdr10':
             params += ':master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400'
-        subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+        subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                         '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-t', '6',
                         '-pix_fmt', fmt, '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '20', '-x265-params', params, '-color_primaries', prim, '-color_trc', transfer,
                         '-colorspace', matrix, '-color_range', 'tv', str(media)], check=True, timeout=60)

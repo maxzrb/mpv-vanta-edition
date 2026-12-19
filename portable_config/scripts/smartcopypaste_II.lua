@@ -129,7 +129,7 @@ local o = {
 	text_cursor_color = 'ffbf7f', --Highlight color in BGR hexadecimal
 	text_cursor_scale = 50, --Font size for highlighted text in list
 	text_cursor_border = 0.7, --Black border size for highlighted text in list
-	text_highlight_pre_text = '✅ ', --Pre text for highlighted multi-select item
+	text_highlight_pre_text = '● ', --Pre text for highlighted multi-select item
 	search_color_typing = 'ffffaa', --Search color when in typing mode
 	search_color_not_typing = '56ffaa', --Search color when not in typing mode and it is active	
 	header_color = '56ffaa', --Header color in BGR hexadecimal
@@ -146,7 +146,7 @@ local o = {
 	header_filter_after_text = ']', --Text to be shown after filter in the header, when using %afterfilter%
 	header_search_pre_text = '\\h\\N\\N[Search=', --Text to be shown before search in the header, when using %presearch%
 	header_search_after_text = '..]', --Text to be shown after search in the header, when using %aftersearch%
-	header_highlight_pre_text = '✅', --Text to be shown before total highlighted items of displayed list in the header
+	header_highlight_pre_text = '●', --Text to be shown before total highlighted items of displayed list in the header
 	header_highlight_after_text = '', --Text to be shown after total highlighted items of displayed list in the header
 	header_list_duration_pre_text = ' 🕒 ', --Text to be shown before playback total duration of displayed list in the header
 	header_list_duration_after_text = '', --Text to be shown after playback total duration of displayed list in the header

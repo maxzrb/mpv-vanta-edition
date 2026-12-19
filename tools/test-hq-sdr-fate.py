@@ -29,7 +29,7 @@ def fixture(name, transfer, blocks, primaries='bt2020', levels='tv'):
                       + struct.pack('<H', 32768) * (size * size * 2))
     source, media = OUT / (name + '.yuv'), OUT / (name + '.mkv')
     source.write_bytes(b''.join(frames))
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'rawvideo', '-pixel_format', 'yuv444p16le', '-video_size', f'{size}x{size}',
                     '-framerate', str(SAMPLE['fps']), '-color_range', levels, '-colorspace', matrix,
                     '-color_primaries', primaries, '-color_trc', transfer, '-i', str(source),

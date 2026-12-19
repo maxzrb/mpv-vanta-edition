@@ -1,0 +1,10 @@
+--- a/meson.build
++++ b/meson.build
+@@ -274,6 +274,7 @@
+     'video/out/gpu_next/context.c',
+     'video/out/gpu_next/libmpv_gpu_next.c',
+     'video/out/gpu_next/video.c',
++    'video/out/gpu_next/tvled_mpv.c',
+     'video/out/gpu_next/cb1/cb1_hdr10_expert.c',
+     'video/out/gpu_next/cb1/cb1_dv_enhanced.c',
+     'video/out/gpu_next/cb1/dvbridge_creative.c',

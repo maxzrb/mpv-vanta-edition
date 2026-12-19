@@ -18,7 +18,7 @@ STATIC_HDR = runpy.run_path(str(ROOT / 'tools/test-hq-3fp-static-hdr-fate.py'))
 def sdr_fixtures():
     OUT.mkdir(parents=True, exist_ok=True)
     hdr_tiles = STATIC_HDR['SAMPLE']['color_tiles_yuv10']
-    ffmpeg = [str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
+    ffmpeg = [str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
     for case in SAMPLE['sdr_sources']:
         name, depth = case['name'], case['depth']
         fmt = f'yuv444p{depth}le'
@@ -84,7 +84,7 @@ def registered_sei(header, fields):
 
 
 def hdr10plus_fixtures(base):
-    ffmpeg = [str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
+    ffmpeg = [str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
     active = SAMPLE['hdr10plus_active']
     cases = [('hdr10plus-static', hdr10plus_sei(None), base), ('hdr10plus-invalid-knee', hdr10plus_sei(active), base)]
     for count in (1, 2, 3):

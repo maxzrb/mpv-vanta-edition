@@ -1,0 +1,15 @@
+default=未启用,disabled,false,false,auto,disabled,false,0,ewa_lanczossharp,false
+ai_missing=fsrcnnx,0,nil,fallback,runtime-unavailable
+rules_only=fsrcnnx,false,false,已添加
+adaptive_superres_off=standby,superres-disabled,false,false,high,fsrcnnx,false
+adaptive_master_on=active,fsrcnnx,true,true,fsrcnnx,true,ewa_lanczossharp,spline36,catmull_rom
+adaptive_superres_off_rules_resume=standby,superres-disabled,false,false,fsrcnnx,true,false
+adaptive_superres_on_again=active,true,true,fsrcnnx,true
+adaptive_master_off_release=standby,off,true,false,nil,false,false,ewa_lanczossharp
+adaptive_master_reapply=active,fsrcnnx,fsrcnnx,true
+manual_takeover=manual,artcnn,false,true
+manual_preserved=artcnn,true,false
+ai_auto_warming=warmup,rife-trt,tensorrt,warming,true,false
+ai_auto_active=active,ready,rife-trt,true,false,true
+ai_guard_fallback=fallback,runtime-overload,true,native,nil,false,false
+ai_warmup_timeout=failed,failed,false,nil

@@ -1,0 +1,7 @@
+g3-saved: phase=saved kind=local relative=subtitles/Remembered.zh-Hans.srt restored=false
+g3-restored: phase=restored primary_external=true restored=true available=true
+g3-missing: phase=missing available=false primary_external=false
+g3-restore-current: phase=restored primary_external=true
+g3-forgotten: phase=cleared ref_removed=true
+g3-after-forget-load: phase=idle primary_external=false
+g3-internal-memory: lang=en title=English

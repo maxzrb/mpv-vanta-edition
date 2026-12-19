@@ -28,7 +28,7 @@ def prepare_4k():
     if target.exists():return target
     source=OUT/'grid-9-iec61966-2-1.mkv';assert source.exists()
     print('生成4K HEVC10固定图案，编码单线程',flush=True)
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','-1',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','-1',
         '-threads','1','-i',str(source),'-vf','scale=3840:2160:flags=neighbor:in_range=pc:out_range=tv,format=yuv420p10le',
         '-frames:v','720','-c:v','libx265','-preset','ultrafast','-crf','16','-threads','1',
         '-x265-params','pools=none:frame-threads=1:wpp=0:log-level=error',
@@ -40,7 +40,7 @@ def prepare_4k():
 def prepare_grid():
     source=OUT/'grid-9-iec61966-2-1.mkv';target=OUT/'gamut-grid-long.mkv'
     if not target.exists():
-        subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','-1',
+        subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','-1',
             '-i',str(source),'-t','30','-map','0:v:0','-c','copy',str(target)],check=True,timeout=30)
     return target
 
@@ -53,7 +53,7 @@ def real_media(case):
     # 原片20秒；流拷贝延长测试副本，保留编码整数值，避免测量窗口跨播放器EOF。
     target=OUT/'independent-hevc60-long.mkv'
     if not target.exists():
-        subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','2',
+        subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-stream_loop','2',
             '-i',str(matches[0]),'-t','60','-map','0:v:0','-c','copy',str(target)],check=True,timeout=45)
     return target
 

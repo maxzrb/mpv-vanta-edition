@@ -1,0 +1,333 @@
+diff --git a/video/out/gpu_next/cb1/dvbridge_creative.c b/video/out/gpu_next/cb1/dvbridge_creative.c
+index 365dcf9..f8e5b30 100644
+--- a/video/out/gpu_next/cb1/dvbridge_creative.c
++++ b/video/out/gpu_next/cb1/dvbridge_creative.c
+@@ -55,7 +55,7 @@ static unsigned wire_word(const uint8_t *wire)
+ static bool cm4_controls(const AVDOVIDmData *e,struct dvbridge_cm4_controls *out)
+ {
+     uint8_t wire[32];
+-    if(dvbridge_cm4_wire(8,e->dvbridge_original_bytes,e->dvbridge_original_length,wire)<0 ||
++    if(dvbridge_cm4_wire(8,cb1_ext(e)->packed,cb1_ext(e)->length,wire)<0 ||
+        e->l8.target_display_index!=wire[0])return false;
+     const unsigned parsed[]={e->l8.trim_slope,e->l8.trim_offset,e->l8.trim_power,
+         e->l8.trim_chroma_weight,e->l8.trim_saturation_gain,e->l8.ms_weight};
+@@ -64,7 +64,7 @@ static bool cm4_controls(const AVDOVIDmData *e,struct dvbridge_cm4_controls *out
+         out->primary[i]=wire_word(wire+1+i*2);
+         if(parsed[i]!=out->primary[i])return false;
+     }
+-    unsigned length=e->dvbridge_original_length;
++    unsigned length=cb1_ext(e)->length;
+     if(length>=12){
+         out->present_fields|=DVBRIDGE_CM4_MID_CONTRAST;
+         out->mid_contrast=wire_word(wire+13);
+@@ -121,7 +121,7 @@ static bool cm4_preset(unsigned index,struct dvbridge_cm4_target *out)
+ static int cm4_custom_target(const AVDOVIDmData *e,struct dvbridge_cm4_target *out)
+ {
+     uint8_t wire[32];struct dvbridge_cm4_target preset;
+-    if(dvbridge_cm4_wire(10,e->dvbridge_original_bytes,e->dvbridge_original_length,wire)<0)
++    if(dvbridge_cm4_wire(10,cb1_ext(e)->packed,cb1_ext(e)->length,wire)<0)
+         return -1;
+     unsigned index=wire[0],maximum=wire_word(wire+1),minimum=wire_word(wire+3),primary=wire[5];
+     if(index!=e->l10.target_display_index || maximum!=e->l10.target_max_pq ||
+@@ -592,7 +592,7 @@ static void write_l8_words(AVDOVIDmData *e,const unsigned words[5])
+     e->l8.trim_chroma_weight=words[3];e->l8.trim_saturation_gain=words[4];
+     for(int i=0;i<5;i++)for(unsigned bit=0;bit<12;bit++){
+         unsigned pos=8+12*i+bit;uint8_t mask=1u<<(7-pos%8);
+-        e->dvbridge_original_bytes[pos/8]=(e->dvbridge_original_bytes[pos/8]&~mask) |
++        ((struct cb1_block *)e)->packed[pos/8]=(cb1_ext(e)->packed[pos/8]&~mask) |
+             (((words[i]>>(11-bit))&1)?mask:0);
+     }
+ }
+@@ -674,8 +674,8 @@ enum dvbridge_creative_status dvbridge_creative_resolve(struct dvbridge_creative
+         if(e->level==3 || (e->level>=8 && e->level<=11) || e->level==254)p.cm4=true;
+         if(e->level==3 || (e->level>=8 && e->level<=11) || e->level==254){
+             uint8_t wire[32];
+-            if(e->dvbridge_raw_magic!=0x41424456 ||
+-               dvbridge_cm4_wire(e->level,e->dvbridge_original_bytes,e->dvbridge_original_length,wire)<0)
++            if(m->ext_block_size!=sizeof(struct cb1_block) ||
++               dvbridge_cm4_wire(e->level,cb1_ext(e)->packed,cb1_ext(e)->length,wire)<0)
+                 return out->status;
+             if(e->level==3){
+                 unsigned values[3]={e->l3.min_pq_offset,e->l3.max_pq_offset,e->l3.avg_pq_offset};
+@@ -697,7 +697,7 @@ enum dvbridge_creative_status dvbridge_creative_resolve(struct dvbridge_creative
+     }
+     if(p.cm4 && !cm4_targets(m,&p))return out->status;
+     if(l9){
+-        unsigned index=l9->dvbridge_original_bytes[0];
++        unsigned index=cb1_ext(l9)->packed[0];
+         if(index!=l9->l9.source_primary_index)return out->status;
+         if(index<3){
+             static const enum pl_color_primaries prim[]={PL_COLOR_PRIM_DISPLAY_P3,
+@@ -710,7 +710,7 @@ enum dvbridge_creative_status dvbridge_creative_resolve(struct dvbridge_creative
+             struct pl_cie_xy *xy[]={&p.mastering_primaries.red,&p.mastering_primaries.green,
+                 &p.mastering_primaries.blue,&p.mastering_primaries.white};
+             for(int i=0;i<4;i++){
+-                const uint8_t *raw=l9->dvbridge_original_bytes+1+i*4;
++                const uint8_t *raw=cb1_ext(l9)->packed+1+i*4;
+                 unsigned x=(unsigned)raw[0]<<8|raw[1],y=(unsigned)raw[2]<<8|raw[3];
+                 int sx=x>=32768?(int)x-65536:(int)x,sy=y>=32768?(int)y-65536:(int)y;
+                 if(policy->mode==DVBRIDGE_MODE_HDR10_EXPERT &&
+diff --git a/video/out/gpu_next/cb1/dvbridge_metadata.h b/video/out/gpu_next/cb1/dvbridge_metadata.h
+index 21c3e9e..ba85a1b 100644
+--- a/video/out/gpu_next/cb1/dvbridge_metadata.h
++++ b/video/out/gpu_next/cb1/dvbridge_metadata.h
+@@ -256,10 +256,10 @@ static inline bool dvbridge_dv_metadata_output(struct dvbridge_dv *state,const A
+             words=4;memcpy(values,margins,4*sizeof(*margins));break;
+         case 6:continue;
+         case 3:case 4:case 8:case 9:case 10:case 11:case 254:{
+-            if(data->dvbridge_raw_magic!=0x41424456)return false;
+-            int length=dvbridge_cm4_wire(data->level,data->dvbridge_original_bytes,data->dvbridge_original_length,bytes);
++            if(metadata->ext_block_size!=sizeof(struct cb1_block))return false;
++            int length=dvbridge_cm4_wire(data->level,cb1_ext(data)->packed,cb1_ext(data)->length,bytes);
+             if(length<0){
+-                fprintf(stderr,"DVBRIDGE_CM4_REJECT level=%d length=%u\n",data->level,data->dvbridge_original_length);
++                fprintf(stderr,"DVBRIDGE_CM4_REJECT level=%d length=%u\n",data->level,cb1_ext(data)->length);
+                 return false;
+             }
+             if(!cb1_wire_append(state,data->level,bytes,(unsigned)length))return false;
+diff --git a/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h b/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h
+index 244997a..23c1c2e 100644
+--- a/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h
++++ b/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h
+@@ -10,6 +10,18 @@
+ #include <stdbool.h>
+ #include <string.h>
+ 
++// 原始扩展数据仅存在于播放器的逐帧副本中，不向 FFmpeg 的结构追加字段。
++struct cb1_block {
++    AVDOVIDmData data;
++    unsigned length;
++    uint8_t packed[32];
++};
++
++static inline const struct cb1_block *cb1_ext(const AVDOVIDmData *data)
++{
++    return (const struct cb1_block *)data;
++}
++
+ /* Expand packed fields to byte/word transport fields. The destination holds
+  * 32 bytes. Failure returns -1; no destination content is valid after failure. */
+ static int dvbridge_cm4_wire(unsigned level, const uint8_t *raw, size_t length, uint8_t out[32])
+diff --git a/video/out/gpu_next/cb1/runtime_metadata.h b/video/out/gpu_next/cb1/runtime_metadata.h
+new file mode 100644
+index 0000000..6168db8
+--- /dev/null
++++ b/video/out/gpu_next/cb1/runtime_metadata.h
+@@ -0,0 +1,162 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef CB1_RUNTIME_METADATA_H
++#define CB1_RUNTIME_METADATA_H
++#include <libavutil/buffer.h>
++#include <libdovi/rpu_parser.h>
++#include "dvbridge_metadata_bounds.h"
++#include "mpv_dvbridge_cm4.h"
++
++// 只在本次 HDR10 映射中使用，原帧的 AVBufferRef 始终由解码器持有。
++struct cb1_metadata {
++    AVDOVIMetadata meta;
++    AVDOVIRpuDataHeader header;
++    AVDOVIDataMapping mapping;
++    AVDOVIColorMetadata color;
++    struct cb1_block blocks[AV_DOVI_MAX_EXT_BLOCKS];
++};
++
++static inline void cb1_pack12(uint8_t *dst, const uint16_t *values, int count)
++{
++    for (int i = 0; i < count; i++) {
++        unsigned j = i * 12 / 8;
++        if (i & 1) {
++            dst[j] |= values[i] >> 8;
++            dst[j + 1] = values[i];
++        } else {
++            dst[j] = values[i] >> 4;
++            dst[j + 1] = values[i] << 4;
++        }
++    }
++}
++
++static inline void cb1_primaries(uint8_t *dst, const uint16_t xy[8])
++{
++    for (int i = 0; i < 8; i++) {
++        dst[i * 2] = xy[i] >> 8;
++        dst[i * 2 + 1] = xy[i];
++    }
++}
++
++// libavutil 只给出解析值，值为 0 无法区分可选字段是否存在。
++// 由 libdovi 独立读取同一帧的 RPU，按显示目标匹配，保留长度及原始量化值。
++static bool cb1_pack_block(struct cb1_block *b, const DoviDmData *dm)
++{
++    uint8_t *p = b->packed;
++    switch (b->data.level) {
++    case 3: {
++        const DoviExtMetadataBlockLevel3 *a = dm->level3;
++        if (!a) return false;
++        cb1_pack12(p, (uint16_t[]){a->min_pq_offset, a->max_pq_offset, a->avg_pq_offset}, 3);
++        b->length = 5;
++        return true;
++    }
++    case 4:
++        if (!dm->level4) return false;
++        cb1_pack12(p, (uint16_t[]){dm->level4->anchor_pq, dm->level4->anchor_power}, 2);
++        b->length = 3;
++        return true;
++    case 8:
++        for (size_t i = 0; i < dm->level8.len; i++) {
++            const DoviExtMetadataBlockLevel8 *a = dm->level8.list[i];
++            if (a->target_display_index != b->data.l8.target_display_index) continue;
++            if (a->length > sizeof(b->packed)) return false;
++            b->length = a->length;
++            p[0] = a->target_display_index;
++            cb1_pack12(p + 1, (uint16_t[]){a->trim_slope, a->trim_offset, a->trim_power,
++                a->trim_chroma_weight, a->trim_saturation_gain, a->ms_weight,
++                a->target_mid_contrast, a->clip_trim}, b->length == 10 ? 6 : b->length == 12 ? 7 : 8);
++            if (b->length >= 19)
++                memcpy(p + 13, (uint8_t[]){a->saturation_vector_field0, a->saturation_vector_field1,
++                    a->saturation_vector_field2, a->saturation_vector_field3,
++                    a->saturation_vector_field4, a->saturation_vector_field5}, 6);
++            if (b->length >= 25)
++                memcpy(p + 19, (uint8_t[]){a->hue_vector_field0, a->hue_vector_field1,
++                    a->hue_vector_field2, a->hue_vector_field3,
++                    a->hue_vector_field4, a->hue_vector_field5}, 6);
++            return true;
++        }
++        return false;
++    case 9: {
++        const DoviExtMetadataBlockLevel9 *a = dm->level9;
++        if (!a || a->length > sizeof(b->packed)) return false;
++        b->length = a->length;
++        p[0] = a->source_primary_index;
++        if (b->length == 17)
++            cb1_primaries(p + 1, (uint16_t[]){a->source_primary_red_x, a->source_primary_red_y,
++                a->source_primary_green_x, a->source_primary_green_y, a->source_primary_blue_x,
++                a->source_primary_blue_y, a->source_primary_white_x, a->source_primary_white_y});
++        return true;
++    }
++    case 10:
++        for (size_t i = 0; i < dm->level10.len; i++) {
++            const DoviExtMetadataBlockLevel10 *a = dm->level10.list[i];
++            if (a->target_display_index != b->data.l10.target_display_index) continue;
++            if (a->length > sizeof(b->packed)) return false;
++            b->length = a->length;
++            p[0] = a->target_display_index;
++            cb1_pack12(p + 1, (uint16_t[]){a->target_max_pq, a->target_min_pq}, 2);
++            p[4] = a->target_primary_index;
++            if (b->length == 21)
++                cb1_primaries(p + 5, (uint16_t[]){a->target_primary_red_x, a->target_primary_red_y,
++                    a->target_primary_green_x, a->target_primary_green_y, a->target_primary_blue_x,
++                    a->target_primary_blue_y, a->target_primary_white_x, a->target_primary_white_y});
++            return true;
++        }
++        return false;
++    case 11:
++        if (!dm->level11) return false;
++        b->length = 4;
++        p[0] = dm->level11->content_type;
++        p[1] = dm->level11->whitepoint << 4 | dm->level11->reference_mode_flag << 3;
++        p[2] = dm->level11->reserved_byte2;
++        p[3] = dm->level11->reserved_byte3;
++        return true;
++    case 254:
++        if (!dm->level254) return false;
++        b->length = 2;
++        p[0] = dm->level254->dm_mode;
++        p[1] = dm->level254->dm_version_index;
++        return true;
++    default:
++        return true;
++    }
++}
++
++static bool cb1_copy_metadata(struct cb1_metadata *out, const AVBufferRef *buf,
++                              const AVBufferRef *raw)
++{
++    if (!dvbridge_metadata_bounds(buf->data, buf->size)) return false;
++    const AVDOVIMetadata *m = (const AVDOVIMetadata *)buf->data;
++    memset(out, 0, sizeof(*out));
++    out->meta = (AVDOVIMetadata){
++        .header_offset = offsetof(struct cb1_metadata, header),
++        .mapping_offset = offsetof(struct cb1_metadata, mapping),
++        .color_offset = offsetof(struct cb1_metadata, color),
++        .ext_block_offset = offsetof(struct cb1_metadata, blocks),
++        .ext_block_size = sizeof(struct cb1_block),
++        .num_ext_blocks = m->num_ext_blocks,
++    };
++    out->header = *av_dovi_get_header(m);
++    out->mapping = *av_dovi_get_mapping(m);
++    out->color = *av_dovi_get_color(m);
++    bool need_rpu = false;
++    for (int i = 0; i < m->num_ext_blocks; i++) {
++        out->blocks[i].data = *av_dovi_get_ext(m, i);
++        unsigned level = out->blocks[i].data.level;
++        need_rpu |= level == 3 || (level >= 8 && level <= 11) || level == 254;
++    }
++    if (!need_rpu) return true;
++    if (!raw || !raw->size) return false;
++    DoviRpuOpaque *rpu = raw->data[0] == 0xb5
++        ? dovi_parse_itu_t35_dovi_metadata_obu(raw->data, raw->size)
++        : dovi_parse_unspec62_nalu(raw->data, raw->size);
++    if (!rpu) return false;
++    const DoviVdrDmData *vdr = dovi_rpu_get_vdr_dm_data(rpu);
++    bool ok = vdr != NULL;
++    for (int i = 0; ok && i < m->num_ext_blocks; i++)
++        ok = cb1_pack_block(&out->blocks[i], &vdr->dm_data);
++    if (vdr) dovi_rpu_free_vdr_dm_data(vdr);
++    dovi_rpu_free(rpu);
++    return ok;
++}
++#endif
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index c5c3e10..6e780f5 100644
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -32,6 +32,7 @@
+ #include <libplacebo/utils/libav.h>
+ #include <libplacebo/utils/frame_queue.h>
+ #include "cb1/cb1_hdr10_expert.h"
++#include "cb1/runtime_metadata.h"
+ 
+ #include "video.h"
+ #include "context.h"
+@@ -1902,10 +1903,10 @@ void mppl_video_skip_frame(struct mppl_video *p, struct vo_frame *frame)
+ 
+ // Render a frame to a target. hint is the color space requested for the
+ // target when hinting is in use, NULL otherwise.
+-static const AVBufferRef *cb1_frame_metadata(const struct mp_image *mpi)
++static const AVBufferRef *cb1_side_data(const struct mp_image *mpi, int type)
+ {
+     for (int i = 0; i < mpi->num_ff_side_data; i++) {
+-        if (mpi->ff_side_data[i].type == AV_FRAME_DATA_DOVI_METADATA)
++        if (mpi->ff_side_data[i].type == type)
+             return mpi->ff_side_data[i].buf;
+     }
+     return NULL;
+@@ -2263,11 +2264,14 @@ static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image
+ 
+     const struct mp_image *mpi = image->user_data;
+     const struct mp_image *el = image->enhancement_layer ? mpi->enhancement_layer : NULL;
+-    const AVBufferRef *metadata = cb1_frame_metadata(mpi);
++    const struct mp_image *source = mpi;
++    const AVBufferRef *metadata = cb1_side_data(source, AV_FRAME_DATA_DOVI_METADATA);
+     // 双轨原盘的 RPU 可以跟随增强层。仅在 BL 已继承同一个映射时读取。
+     frame_plan->rpu_source = metadata && !mpi->params.rpu_from_el ? "base" : "enhancement";
+-    if (!metadata && el && mpi->dovi && el->dovi && mpi->dovi->data == el->dovi->data)
+-        metadata = cb1_frame_metadata(el);
++    if (!metadata && el && mpi->dovi && el->dovi && mpi->dovi->data == el->dovi->data) {
++        source = el;
++        metadata = cb1_side_data(source, AV_FRAME_DATA_DOVI_METADATA);
++    }
+     if (!metadata) {
+         frame_plan->fallback = "no-rpu";
+         return false;
+@@ -2307,7 +2311,10 @@ static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image
+                .panel = DVBRIDGE_PANEL_OLED, .gamut = DVBRIDGE_GAMUT_BT2020},
+         .expert_black_nits = target->color.hdr.min_luma,
+     };
+-    if (!cb1_hdr10_expert_prepare(plan, &policy, metadata->data, metadata->size, el != NULL)) {
++    struct cb1_metadata local;
++    const AVBufferRef *rpu = cb1_side_data(source, AV_FRAME_DATA_DOVI_RPU_BUFFER);
++    if (!cb1_copy_metadata(&local, metadata, rpu) ||
++        !cb1_hdr10_expert_prepare(plan, &policy, &local, sizeof(local), el != NULL)) {
+         MP_TRACE(p, "CB1 Expert metadata or output profile rejected; using standard mapping\n");
+         return false;
+     }

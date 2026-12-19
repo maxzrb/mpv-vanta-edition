@@ -22,13 +22,13 @@ def fixture():
         frames.append(y+struct.pack('<H',32768)*(256*256*2))
         encoded.append([[(v-4096)/(219*256)]*3 for v in codes])
     raw=b''.join(frames);path=OUT/'hdr-temporal.mkv';source=OUT/'hdr-temporal.yuv';source.write_bytes(raw)
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y',
         '-f','rawvideo','-pixel_format','yuv444p16le','-video_size','256x256','-framerate','24',
         '-color_range','tv','-colorspace','bt2020nc','-color_primaries','bt2020','-color_trc','smpte2084',
         '-i',str(source),'-c:v','ffv1','-threads','1','-pix_fmt','yuv444p16le',
         '-color_range','tv','-colorspace','bt2020nc','-color_primaries','bt2020','-color_trc','smpte2084',str(path)],
         check=True,timeout=30)
-    decoded=subprocess.check_output([str(ROOT/'ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-threads','1',
+    decoded=subprocess.check_output([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-threads','1',
         '-i',str(path),'-pix_fmt','yuv444p16le','-f','rawvideo','-'],timeout=20)
     assert decoded==raw
     return path,encoded,frames,hashlib.sha256(raw).hexdigest()

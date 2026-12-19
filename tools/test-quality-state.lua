@@ -21,7 +21,11 @@ function mp.enable_messages() end
 function mp.command_native_async() error('普通流程不得启动子进程') end
 function mp.add_timeout(_,fn) local t={fn=fn};function t:kill() self.stopped=true end;timers[#timers+1]=t;return t end
 function mp.register_script_message(k,f) messages[k]=f end
-function mp.register_event(k,f) events[k]=f end
+-- mpv 同一事件允许多个监听者，按注册顺序依次调用。
+function mp.register_event(k,f)
+    local previous=events[k]
+    events[k]=previous and function(...) previous(...);f(...) end or f
+end
 function mp.observe_property() end
 package.loaded.mp=mp;package.loaded['mp.msg']={error=function() end}
 package.loaded['mp.utils']={format_json=function() return '{}' end}
@@ -61,10 +65,11 @@ messages['quality-reset']();messages['quality-select']('rife-dml');initialized()
 messages['quality-select']('uai-dml');initialized(2)
 assert(status().active.memc=='rife-dml' and #props.vf==3,'上游变化须自动保留补帧')
 messages['quality-select']('artcnn')
-assert(#props.vf==3 and #props['glsl-shaders']==1,'Shader 与 VF 组合')
-messages['quality-select']('ccd');initialized(3)
-assert(#props.vf==4 and props.vf[2].label=='quality-denoise' and props.vf[4].label=='quality-memc')
-messages['quality-disable']('shader-upscale');assert(#props.vf==4)
+assert(#props.vf==2 and props.vf[2].label=='quality-memc' and #props['glsl-shaders']==1
+    and status().active.upscale==nil,'着色器替换脚本超分，补帧保留')
+messages['quality-select']('ccd');initialized(2)
+assert(#props.vf==3 and props.vf[2].label=='quality-denoise' and props.vf[3].label=='quality-memc')
+messages['quality-disable']('shader-upscale');assert(#props.vf==3 and #props['glsl-shaders']==0)
 messages['quality-select']('rife-dml-426');messages['quality-cancel']()
 assert(status().active.memc=='rife-dml','取消恢复上次有效链')
 messages['quality-select']('rife-dml-426');error_frame('真实模型加载失败')

@@ -1,0 +1,4 @@
+history_entries=1
+history_path=媒体 [中字] & 100% #1/剧集 [01] & 100% #终版.mkv
+resume_path=媒体 [中字] & 100% #1/剧集 [01] & 100% #终版.mkv
+resume_position=5s

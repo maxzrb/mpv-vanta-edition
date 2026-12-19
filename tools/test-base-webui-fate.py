@@ -80,6 +80,18 @@ def stage_base(prefix='run-'):
                        check=True, timeout=120)
     for name in (*SAMPLE['modules'], 'mpv.exe', 'mpv.com'):
         assert (stage / name).is_file(), name
+    assert (stage / 'mpv-core.dll').is_file()
+    for shader in ('color/display-tune.glsl', 'vision-3d-output.glsl'):
+        relative = Path('portable_config/shaders') / shader
+        assert (stage / relative).read_bytes() == (ROOT / relative).read_bytes(), relative
+    for relative in ('av3a/av3a_decoder.dll', 'tvled/tvled_bridge.dll', 'vst3/vst3_host.dll'):
+        assert (stage / 'runtimes' / relative).is_file(), relative
+    for relative in ('orender.dll', 'harletty_dolby_bridge.dll', 'harletty_dts_bridge.dll',
+                     'harletty_iamf_bridge.dll', 'binaural.yaml', 'speakers.yaml', 'licenses/omniphony-build.json'):
+        assert (stage / 'runtimes/omniphony' / relative).is_file(), relative
+    for relative in ('ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe', 'sdk/lib/pkgconfig',
+                     'runtime/ffmpeg', 'reports/ffmpeg-buildconf.txt'):
+        assert (stage / 'runtimes/ffmpeg' / relative).exists(), relative
     return work, stage, cwd, powershell
 
 
@@ -87,13 +99,18 @@ def main():
     work, stage, cwd, powershell = stage_base()
     lines = ['01 Base core and LuaSocket runtime present']
     env = clean_environment(work)
+    trap = cwd / 'ffmpeg-path-trap'
+    trap.mkdir()
+    for name in ('ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe'):
+        (trap / name).write_bytes(b'PATH decoy')
+    env['PATH'] = os.pathsep.join((str(trap), env['PATH']))
     version = subprocess.check_output([str(stage / 'mpv.com'), '--version'],
                                       cwd=cwd, env=env, timeout=15)
     assert version.lstrip().startswith(b'mpv ') and b'FFmpeg version:' in version, version
     lines.append('mpv.com version PASS')
 
     media = cwd / 'base-webui-sample.mkv'
-    subprocess.run([str(stage / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error',
+    subprocess.run([str(stage / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error',
                     '-f', 'lavfi', '-i', SAMPLE['video'], '-f', 'lavfi', '-i', SAMPLE['audio'],
                     '-t', str(SAMPLE['seconds']), '-c:v', 'libx264', '-threads:v', '2',
                     '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(media)],

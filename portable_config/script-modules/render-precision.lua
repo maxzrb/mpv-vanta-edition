@@ -50,18 +50,26 @@ function M.format(params)
     return precision .. ' [' .. (format ~= '' and format or '未知') .. ']'
 end
 
-function M.handoff(decoder, output, filters)
-    decoder = decoder or 'no'
-    if decoder == 'no' or decoder == '' then return '软件解码，图像在系统内存' end
-    if decoder:match('%-copy$') then return decoder .. '：硬解后复制到系统内存' end
+function M.decode_mode(hwdec, decoder)
+    if not hwdec or hwdec == '' then return '未知（解码器尚未初始化）' end
+    if hwdec ~= 'no' then return '硬件解码（' .. hwdec .. '）' end
+    if not decoder or decoder == '' then return '软件解码' end
+    -- 只简写当前轨道的实际解码器名，例如 libdav1d 显示为 dav1d。
+    return '软件解码（' .. decoder:gsub('^lib', '') .. '）'
+end
+
+function M.handoff(hwdec, output, filters, decoder)
+    if not hwdec or hwdec == '' then return M.decode_mode(hwdec, decoder) end
+    if hwdec == 'no' then return M.decode_mode(hwdec, decoder) .. '，图像在系统内存' end
+    if hwdec:match('%-copy$') then return hwdec .. '：硬解后复制到系统内存' end
     local format = type(output)=='table' and output.pixelformat or nil
-    if hardware_formats[format] then return decoder .. '：主输出保持 GPU 表面' end
+    if hardware_formats[format] then return hwdec .. '：主输出保持 GPU 表面' end
     for _,filter in ipairs(filters or {}) do
         if filter.enabled ~= false and filter.name == 'vapoursynth' and format then
-            return decoder .. '：硬解后下载帧供 VS 处理，再上传渲染'
+            return hwdec .. '：硬解后下载帧供 VS 处理，再上传渲染'
         end
     end
-    return decoder .. '：输出格式 ' .. (format or '未知')
+    return hwdec .. '：输出格式 ' .. (format or '未知')
 end
 
 return M

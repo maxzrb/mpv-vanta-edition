@@ -1,0 +1,141 @@
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -271,6 +271,7 @@
+ 
+     int retry_counter;
+ 
++    struct ia_mix *ia;
+     struct demux_packet *pending_pkt;
+ 
+     AVDictionary *av_opts;
+@@ -640,6 +641,8 @@
+     talloc_free(tmp);
+ }
+ 
++static bool ia_wanted(struct ia_mix *m, int n);
++
+ static void select_tracks(struct demuxer *demuxer, int start)
+ {
+     lavf_priv_t *priv = demuxer->priv;
+@@ -654,6 +657,7 @@
+             if (el && demux_stream_is_selected(el))
+                 selected = true;
+         }
++        selected |= ia_wanted(priv->ia, n);
+         st->discard = selected ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+     }
+ }
+@@ -1306,6 +1310,14 @@
+ }
+ #endif
+ 
++#include "iamf.inc"
++static bool ia_wanted(struct ia_mix *m, int n)
++{
++    for (; m; m = m->next)
++        if (n < m->count && m->indices[n] && demux_stream_should_read(m->sh)) return true;
++    return false;
++}
++
+ // IAMF audio element sub-streams carry raw coded data for individual spatial
+ // audio layers. They are not independently decodable; the mix presentations
+ // represent the actual user-selectable tracks.
+@@ -1413,14 +1425,7 @@
+             handle_iamf_audio_element_group(demuxer, stg);
+             break;
+         case AV_STREAM_GROUP_PARAMS_IAMF_MIX_PRESENTATION: {
+-            // Full playback requires routing sub-streams through an IAMF
+-            // decoder context; log for now and let element streams handle
+-            // suppression.
+-            AVDictionaryEntry *t =
+-                stg->metadata
+-                ? av_dict_get(stg->metadata, "title", NULL, 0) : NULL;
+-            MP_VERBOSE(demuxer, "IAMF mix presentation group %u: \"%s\"\n",
+-                       stg->index, t ? t->value : "(untitled)");
++            ia_open(demuxer, stg);
+             break;
+         }
+ #if LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(61, 6, 100)
+@@ -1686,6 +1691,8 @@
+ 
+     demuxer->is_network |= priv->format_hack.is_network;
+     demuxer->seekable &= !priv->format_hack.no_seek;
++    // 裸 IAMF 没有字节索引，通用按码率跳转会落到 OBU 内部。
++    if (priv->ia && !strcmp(avfc->iformat->name, "iamf")) demuxer->seekable = false;
+ 
+     // We initially prefer track durations over container durations because they
+     // have a higher degree of precision over the container duration which are
+@@ -1792,6 +1799,13 @@
+     struct stream_info *info = priv->streams[pkt->stream_index];
+     struct sh_stream *stream = info->sh;
+     AVStream *st = priv->avfc->streams[pkt->stream_index];
++
++    for (struct ia_mix *m = priv->ia; m; m = m->next) {
++        if (ia_packet(demux, m, pkt, st, mp_pkt)) {
++            av_packet_free(&pkt);
++            return true;
++        }
++    }
+ 
+     // Keep BL packets flowing to feed the Dolby Vision splitter when its
+     // virtual EL is selected, even if the BL itself isn't selected. The
+@@ -1884,6 +1898,7 @@
+ static void reset_dovi_split_state(demuxer_t *demuxer)
+ {
+     lavf_priv_t *priv = demuxer->priv;
++    for (struct ia_mix *m = priv->ia; m; m = m->next) ia_drop(m);
+     TA_FREEP(&priv->pending_pkt);
+     for (int n = 0; n < priv->num_streams; n++) {
+         if (priv->streams[n] && priv->streams[n]->dovi_split)
+@@ -2011,6 +2026,11 @@
+     if (priv) {
+         // This will be a dangling pointer; but see below.
+         AVIOContext *leaking = priv->avfc ? priv->avfc->pb : NULL;
++        while (priv->ia) {
++            struct ia_mix *m = priv->ia;
++            priv->ia = m->next;
++            ia_free(m);
++        }
+         avformat_close_input(&priv->avfc);
+         // The ffmpeg garbage breaks its own API yet again: hls.c will call
+         // io_open on the main playlist, but never calls io_close. This happens
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -480,7 +480,8 @@
+         struct mp_decoder_list *full = talloc_zero(NULL, struct mp_decoder_list);
+         driver->add_decoders(full);
+         // 仅显式选择时加入候选，初始化失败后继续原有的 FFmpeg 解码。
+-        if (driver == &ad_lavc && user_list && strcmp(user_list, "orender") == 0)
++        if (driver == &ad_lavc && ((user_list && !strcmp(user_list, "orender")) ||
++            (p->codec->codec && !strcmp(p->codec->codec, "iamf"))))
+             ad_orender.add_decoders(full);
+         const char *codec = p->codec->codec;
+         if (codec && strcmp(codec, "null") == 0)
+--- a/filters/user_filters.c
++++ b/filters/user_filters.c
+@@ -29,6 +29,7 @@
+ }
+ 
+ // --af option
++extern const struct mp_user_filter_entry af_vst3;
+ 
+ const struct mp_user_filter_entry *af_list[] = {
+     &af_lavfi,
+@@ -37,6 +38,7 @@
+     &af_scaletempo2,
+     &af_lavfi_tempo,
+     &af_format,
++    &af_vst3,
+ #if HAVE_RUBBERBAND
+     &af_rubberband,
+ #endif
+--- a/meson.build
++++ b/meson.build
+@@ -67,6 +67,7 @@
+     'audio/decode/ad_spdif.c',
+     'audio/filter/af_drop.c',
+     'audio/filter/af_format.c',
++    'audio/filter/af_vst3.c',
+     'audio/filter/af_lavcac3enc.c',
+     'audio/filter/af_lavfi_tempo.c',
+     'audio/filter/af_scaletempo.c',

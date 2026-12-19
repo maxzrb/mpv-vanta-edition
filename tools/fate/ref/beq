@@ -1,0 +1,22 @@
+norm idx=0 t=12 Strong tmdb=429351 mv=-1.5 nf=6
+norm idx=1 t=12 Strong tmdb=429351 mv=-3.5 nf=6
+norm idx=2 t=12 Strong tmdb=429351 mv=0 nf=9
+norm idx=3 t=1917 tmdb=530915 mv=0.5 nf=3
+norm idx=4 t=1917 tmdb=530915 mv=2.5 nf=3
+norm idx=5 t=Dune tmdb=438631 mv=-4.5 nf=3
+norm idx=6 t=Dune tmdb=438631 mv=4.5 nf=3
+norm idx=7 t=Dune tmdb=438631 mv=4.5 nf=9
+norm idx=8 t=Dune tmdb=438631 mv=0 nf=7
+curve name=12s-a51 peak=24.40 trim=24.40 preamp=-24.40 nbiquad=6 vol=1
+resp name=12s-a51 f20=8.94 f40=-0.00 f80=-0.09 f120=-0.07
+curve name=dune-atmos peak=13.20 trim=13.20 preamp=-13.20 nbiquad=3 vol=1
+resp name=dune-atmos f20=7.53 f40=0.01 f80=-0.01 f120=-0.01
+curve name=dune-ddp-hpf peak=13.62 trim=7.62 preamp=-7.62 nbiquad=3 vol=1
+resp name=dune-ddp-hpf f20=7.75 f40=-0.01 f80=-0.02 f120=-0.02
+curve name=1917-atmos-96k peak=13.94 trim=13.94 preamp=-13.94 nbiquad=3 vol=1
+resp name=1917-atmos-96k f20=3.78 f40=-0.03 f80=-0.04 f120=-0.03
+match name=12s-71 author=aron7awol audio=DTS-HD MA 7.1 match=exact
+match name=12s-51 author=aron7awol audio=DTS-HD MA 5.1 match=exact
+match name=1917-dd author=aron7awol audio=DD+ match=exact
+match name=1917-atmos author=aron7awol audio=Atmos match=exact
+match name=dune-ddpatmos author=aron7awol audio=DD+ Atmos match=exact

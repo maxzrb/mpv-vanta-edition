@@ -5,6 +5,8 @@
 
 local mp = require('mp')
 local utils = require('mp.utils')
+local script_dir = mp.get_script_directory() or utils.split_path(debug.getinfo(1, 'S').source:gsub('^@', ''))
+local runtime = dofile(utils.join_path(script_dir, '../../script-modules/ffmpeg-runtime.lua'))
 local mpopt = require('mp.options')
 local menu = require('menu')
 local sub = require('subtitle')
@@ -18,7 +20,6 @@ local track_selector
 local config = {
     -- Change the following lines if the locations of executables differ from the defaults
     -- If set to empty, the path will be guessed.
-    ffmpeg_path = "",
     ffsubsync_path = "",
     alass_path = "",
 
@@ -140,6 +141,14 @@ end
 
 local function start_sync(action)
     cancel_sync()
+    local ffmpeg, ffprobe = runtime.tool('ffmpeg'), runtime.tool('ffprobe')
+    if not ffmpeg or not ffprobe then return notify('缺少 FFmpeg 运行库', 'error', 3) end
+    -- 只给同步子进程指定工具，不改变播放器或系统环境。
+    config.ffmpeg_path, config.ffprobe_path = ffmpeg, ffprobe
+    local env = {'ALASS_FFMPEG_PATH=' .. ffmpeg, 'ALASS_FFPROBE_PATH=' .. ffprobe}
+    for _, val in ipairs(utils.get_env_list()) do
+        if not val:upper():match('^ALASS_FF[%w_]+_PATH=') then env[#env + 1] = val end
+    end
     serial = serial + 1
     local job = {path=mp.get_property('path'), sid=mp.get_property('sid'), files={}, serial=serial}
     active = job
@@ -157,7 +166,7 @@ local function start_sync(action)
             if not ok then notify(tostring(args), 'error', 4) end
             return
         end
-        job.request = mp.command_native_async({name='subprocess',args=args,playback_only=true}, function(success,result)
+        job.request = mp.command_native_async({name='subprocess',args=args,env=env,playback_only=true}, function(success,result)
             job.request = nil
             advance(success and result or {status=-1})
         end)
@@ -254,7 +263,7 @@ local function extract_to_file(subtitle_track)
     notify("提取内封字幕...", nil, 3)
 
     local ret = subprocess {
-        config.ffmpeg_path,
+        runtime.tool('ffmpeg'),
         "-hide_banner",
         "-nostdin",
         "-y",
@@ -304,7 +313,7 @@ local function sync_subtitles(ref_sub_path)
 
     local ret
     if engine_name == "ffsubsync" then
-        local args = { config.ffsubsync_path, reference_file_path, "-i", subtitle_path, "-o", retimed_subtitle_path }
+        local args = { config.ffsubsync_path, reference_file_path, "--ffmpeg-path", runtime.dir, "-i", subtitle_path, "-o", retimed_subtitle_path }
         if not ref_sub_path then
             table.insert(args, '--reference-stream')
             local _,audio = get_active_track('audio')
@@ -598,7 +607,9 @@ end
 -- Initialize the addon
 
 local function init()
-    for _, executable in pairs { 'ffmpeg', 'ffsubsync', 'alass' } do
+    config.ffmpeg_path = runtime.tool('ffmpeg') or ''
+    config.ffprobe_path = runtime.tool('ffprobe') or ''
+    for _, executable in pairs { 'ffsubsync', 'alass' } do
         local config_key = executable .. '_path'
         config[config_key] = is_empty(config[config_key]) and find_executable(executable) or config[config_key]
     end

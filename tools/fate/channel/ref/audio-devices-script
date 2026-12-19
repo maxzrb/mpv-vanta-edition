@@ -1,0 +1,8 @@
+state preset-714-16 profile=714-16 active=true slots=16 device=null/test map=fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr-na-na-na-na error=-
+state preset-916-wave profile=916-wave active=true slots=16 device=null/test map=fl-fr-fc-lfe-bl-br-flc-frc-sl-sr-tfl-tfr-tbl-tbr-tsl-tsr error=-
+state preset-916-host profile=916-host active=true slots=16 device=null/test map=fl-fr-fc-lfe-bl-br-sl-sr-flc-frc-tfl-tfr-tsl-tsr-tbl-tbr error=-
+state preset-222-wave profile=222-wave active=true slots=24 device=null/test map=fl-fr-fc-lfe-bl-br-flc-frc-bc-sl-sr-tc-tfl-tfc-tfr-tbl-tbc-tbr-lfe2-tsl-tsr-bfc-bfl-bfr error=-
+state custom-reorder profile=custom active=true slots=5 device=null/test map=na-tfl-fr-fl-na error=-
+state invalid-duplicate profile=custom active=true slots=5 device=null/test map=na-tfl-fr-fl-na error=自定义声道映射无效：扬声器重复：fl
+menu page=channel-map title=设备声道映射 custom_active=true custom_hint=5 槽 · 有效 3 · 静音 2
+state auto profile=auto active=false slots=0 device=- map=- error=-

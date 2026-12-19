@@ -1,5 +1,7 @@
 local msg = require "mp.msg"
 local utils = require "mp.utils"
+local script_dir = mp.get_script_directory() or utils.split_path(debug.getinfo(1, 'S').source:gsub('^@', ''))
+local runtime = dofile(utils.join_path(script_dir, '../script-modules/ffmpeg-runtime.lua'))
 local options = require "mp.options"
 
 local cut_pos = nil
@@ -8,7 +10,6 @@ local ext_map = {
     ["mpegts"] = "ts",
 }
 local o = {
-    ffmpeg_path = "ffmpeg",
     target_dir = "~~/cutfragments",
     overwrite = false, -- whether to overwrite exist files
     vcodec = "copy",
@@ -124,7 +125,9 @@ local function cut(shift, endpos)
         inpath = temp_video_file
     end
 
-    local cmds = Command:new(o.ffmpeg_path)
+    local ffmpeg = runtime.tool('ffmpeg')
+    if not ffmpeg then return mp.osd_message('缺少 FFmpeg 运行库') end
+    local cmds = Command:new(ffmpeg)
         :arg("-v", "warning")
         :arg(o.overwrite and "-y" or "-n")
         :arg("-stats")

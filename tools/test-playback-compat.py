@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 module = runpy.run_path(str(ROOT / 'tools/validate-modernization.py'))
 Player, OUT = module['Player'], module['OUT']
 media = OUT / 'compat-hevc10.mkv'
-subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                 '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
                 '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '12',
                 '-pix_fmt', 'yuv420p10le', '-c:v', 'libx265', '-preset', 'ultrafast',

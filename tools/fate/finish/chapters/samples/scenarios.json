@@ -1,0 +1,46 @@
+{
+  "intro-outro": {
+    "sample": "tools/fate/samples/episode-preferences/Show.S01E01.mkv",
+    "focus": "单集章节推断、自动跳过片头片尾、回看片头后不重复跳过"
+  },
+  "chapter-navigation": {
+    "sample": "tools/fate/finish/sub/samples/media/Show.S01E01.mkv",
+    "focus": "uosc 章节菜单跳转、PGDWN/PGUP 章节往返"
+  },
+  "queue-seasons": {
+    "staged": [
+      {
+        "source": "tools/fate/samples/episode-preferences/Show.S01E01.mkv",
+        "name": "Show.S01E01.mkv"
+      },
+      {
+        "source": "tools/fate/samples/episode-preferences/Show.S01E02.mkv",
+        "name": "Show.S01E02.mkv"
+      },
+      {
+        "source": "tools/fate/samples/episode-preferences/Show.S01E01.mkv",
+        "name": "Show.S02E01.mkv"
+      }
+    ],
+    "initial": "Show.S01E01.mkv",
+    "playlists": {
+      "same-season.m3u8": [
+        "Show.S01E01.mkv",
+        "Show.S01E02.mkv"
+      ],
+      "cross-season.m3u8": [
+        "Show.S01E01.mkv",
+        "Show.S02E01.mkv"
+      ]
+    },
+    "focus": "同季队列恢复手动选轨，跨季队列不串用上一季偏好"
+  },
+  "manual-track-priority": {
+    "sample": "tools/fate/samples/episode-preferences/Show.S01E01.mkv",
+    "episodes": [
+      "tools/fate/samples/episode-preferences/Show.S01E01.mkv",
+      "tools/fate/samples/episode-preferences/Show.S01E02.mkv"
+    ],
+    "focus": "手动音轨、字幕、关闭字幕与默认语言顺序的内存优先级"
+  }
+}

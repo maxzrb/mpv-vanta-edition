@@ -136,7 +136,7 @@ local o = {
 	text_cursor_color = 'ffbf7f', --Text color of current cursor position in BGR hexadecimal
 	text_cursor_scale = 50, --Font size for text of current cursor position in list
 	text_cursor_border = 0.7, --Black border size for text of current cursor position in list
-	text_highlight_pre_text = '✅ ', --Pre text for highlighted multi-select item
+	text_highlight_pre_text = '● ', --Pre text for highlighted multi-select item
 	search_color_typing = '00bfff', --Search color when in typing mode
 	search_color_not_typing = 'ffffaa', --Search color when not in typing mode and it is active
 	header_color = 'ffffaa', --Header color in BGR hexadecimal
@@ -146,7 +146,7 @@ local o = {
 		--header_text variables: %cursor%, %total%, %highlight%, %filter%, %search%, %duration%, %length%, %remaining%.
 		--Variables explanation: %cursor%: the number of cursor position. %total%: total amount in current list. %highlight%: total number of highlighted items.  %filter%: shows the filter name, %search%: shows the typed search. %duration%: the total reached playback time of all displayed items. %length%: the total time length of the file for all displayed items. %remaining% the remaining playback time of file for all the displayed items.
 	header_variables=[[
-	[ ["0_highlight", "✅"], ["0_filter", " [Filter: "], ["1_filter", "]"], ["0_sort", " \\{"], ["1_sort", "}"], ["0_search", "\\h\\N\\N[Search="], ["1_search", "..]"] ]
+	[ ["0_highlight", "●"], ["0_filter", " [Filter: "], ["1_filter", "]"], ["0_sort", " \\{"], ["1_sort", "}"], ["0_search", "\\h\\N\\N[Search="], ["1_search", "..]"] ]
 	]], --User defined variables that only displays if the related variable is triggered.
 		--#_filter, #_sort, #_highlight, #_search, #_duration, #_length%, #_remaining. (# represents the possibility of creating many variables using different numbers. e.g.: "0_filter", "1_filter")
 	header_sort_hide_text = 'added-asc',--Sort method that is hidden from header when using %sort% variable

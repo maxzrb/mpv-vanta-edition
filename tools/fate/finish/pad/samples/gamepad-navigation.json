@@ -1,0 +1,479 @@
+{
+  "schema": 1,
+  "core": {
+    "defaults_fields": [
+      "player.play_pause",
+      "player.back",
+      "player.info",
+      "player.playlist",
+      "player.prev",
+      "player.next",
+      "player.jump_back",
+      "player.jump_forward",
+      "player.fullscreen",
+      "player.menu",
+      "player.seek_back",
+      "player.seek_forward",
+      "player.volume_up",
+      "player.volume_down",
+      "player.mute",
+      "nav.confirm",
+      "nav.back",
+      "nav.tab_prev",
+      "nav.tab_next",
+      "nav.page_up",
+      "nav.page_down",
+      "nav.search",
+      "nav.context"
+    ],
+    "capabilities": [
+      {
+        "name": "unsupported",
+        "present": false,
+        "input_gamepad": false,
+        "enabled": true,
+        "enable_setting": true
+      },
+      {
+        "name": "option-disabled",
+        "present": true,
+        "input_gamepad": false,
+        "enabled": true,
+        "enable_setting": false
+      },
+      {
+        "name": "enable-failed",
+        "present": true,
+        "input_gamepad": false,
+        "enabled": true,
+        "enable_setting": true
+      },
+      {
+        "name": "active",
+        "present": true,
+        "input_gamepad": true,
+        "enabled": true,
+        "enable_setting": true
+      },
+      {
+        "name": "script-disabled",
+        "present": true,
+        "input_gamepad": true,
+        "enabled": false,
+        "enable_setting": true
+      }
+    ],
+    "mappings": [
+      {
+        "name": "conflict",
+        "raw": {
+          "play_pause": "b"
+        },
+        "fields": [
+          "player.play_pause",
+          "player.back"
+        ]
+      },
+      {
+        "name": "invalid",
+        "raw": {
+          "play_pause": "nonsense"
+        },
+        "fields": [
+          "player.play_pause",
+          "player.back"
+        ]
+      },
+      {
+        "name": "nav-direction-invalid",
+        "raw": {
+          "nav_confirm": "dpad_up"
+        },
+        "fields": [
+          "nav.confirm"
+        ]
+      }
+    ],
+    "resolve": [
+      {
+        "name": "play-a-default",
+        "raw": {},
+        "button": "a",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "play-dpad-left",
+        "raw": {},
+        "button": "dpad_left",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "play-lstick-left",
+        "raw": {},
+        "button": "lstick_left",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "play-rstick-up",
+        "raw": {},
+        "button": "rstick_up",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "play-rs-mute",
+        "raw": {},
+        "button": "rs",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "play-unbound-ls",
+        "raw": {},
+        "button": "ls",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "play-repeat-menu",
+        "raw": {},
+        "button": "start",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": true
+      },
+      {
+        "name": "play-start-menu",
+        "raw": {},
+        "button": "start",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "play-repeat-seek",
+        "raw": {},
+        "button": "dpad_left",
+        "ctx": {
+          "mode": "play"
+        },
+        "held": true
+      },
+      {
+        "name": "ui-up",
+        "raw": {},
+        "button": "dpad_up",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-stick-right",
+        "raw": {},
+        "button": "lstick_right",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-a",
+        "raw": {},
+        "button": "a",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-b",
+        "raw": {},
+        "button": "b",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-lt",
+        "raw": {},
+        "button": "lt",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-lt-held",
+        "raw": {},
+        "button": "lt",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": true
+      },
+      {
+        "name": "ui-a-held",
+        "raw": {},
+        "button": "a",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": true
+      },
+      {
+        "name": "ui-y",
+        "raw": {},
+        "button": "y",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-x",
+        "raw": {},
+        "button": "x",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-start-open",
+        "raw": {},
+        "button": "start",
+        "ctx": {
+          "mode": "ui",
+          "context": "play"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-start-close",
+        "raw": {},
+        "button": "start",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-disabled",
+        "raw": {
+          "enabled": "no"
+        },
+        "button": "a",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu"
+        },
+        "held": false
+      },
+      {
+        "name": "ui-inactive",
+        "raw": {},
+        "button": "a",
+        "ctx": {
+          "mode": "ui",
+          "context": "uosc-menu",
+          "active": false
+        },
+        "held": false
+      }
+    ]
+  },
+  "runtime": {
+    "menu": {
+      "type": "pad_fate_probe",
+      "title": "手柄导航回归",
+      "items": [
+        {
+          "title": "第一项",
+          "value": [
+            "show-text",
+            "first"
+          ]
+        },
+        {
+          "title": "切换暂停",
+          "value": [
+            "cycle",
+            "pause"
+          ]
+        }
+      ]
+    },
+    "steps": [
+      {
+        "name": "initial",
+        "op": "snapshot"
+      },
+      {
+        "name": "entry-open",
+        "op": "message",
+        "target": "gamepad_navigation",
+        "args": [
+          "menu"
+        ],
+        "wait_menu": "gamepad_navigation"
+      },
+      {
+        "name": "entry-close",
+        "op": "key",
+        "key": "GAMEPAD_ACTION_RIGHT",
+        "button": "b",
+        "wait_state": true,
+        "wait_menu_clear": true
+      },
+      {
+        "name": "set-volume",
+        "op": "set",
+        "property": "volume",
+        "value": 50
+      },
+      {
+        "name": "play-volume-up",
+        "op": "key",
+        "key": "GAMEPAD_DPAD_UP",
+        "button": "dpad_up",
+        "wait_state": true,
+        "observe": "volume"
+      },
+      {
+        "name": "virtual-volume-down",
+        "op": "message",
+        "target": "gamepad_navigation",
+        "args": [
+          "press",
+          "dpad_down"
+        ],
+        "wait_virtual_button": "dpad_down",
+        "observe": "volume"
+      },
+      {
+        "name": "set-pause-false",
+        "op": "set",
+        "property": "pause",
+        "value": false
+      },
+      {
+        "name": "play-pause",
+        "op": "key",
+        "key": "GAMEPAD_ACTION_DOWN",
+        "button": "a",
+        "wait_state": true,
+        "observe": "pause"
+      },
+      {
+        "name": "set-pause-true",
+        "op": "set",
+        "property": "pause",
+        "value": true
+      },
+      {
+        "name": "controlled-open",
+        "op": "open-uosc-menu",
+        "wait_menu": "pad_fate_probe",
+        "snapshot": true
+      },
+      {
+        "name": "menu-down",
+        "op": "key",
+        "key": "GAMEPAD_DPAD_DOWN",
+        "button": "dpad_down",
+        "wait_state": true,
+        "observe": "pause"
+      },
+      {
+        "name": "menu-confirm",
+        "op": "key",
+        "key": "GAMEPAD_ACTION_DOWN",
+        "button": "a",
+        "wait_state": true,
+        "wait_menu_clear": true,
+        "observe": "pause"
+      },
+      {
+        "name": "controlled-reopen-back",
+        "op": "open-uosc-menu",
+        "wait_menu": "pad_fate_probe"
+      },
+      {
+        "name": "menu-back",
+        "op": "key",
+        "key": "GAMEPAD_ACTION_RIGHT",
+        "button": "b",
+        "wait_state": true,
+        "wait_menu_clear": true
+      },
+      {
+        "name": "controlled-reopen-start",
+        "op": "open-uosc-menu",
+        "wait_menu": "pad_fate_probe"
+      },
+      {
+        "name": "menu-start-close",
+        "op": "key",
+        "key": "GAMEPAD_START",
+        "button": "start",
+        "wait_state": true,
+        "wait_menu_clear": true
+      },
+      {
+        "name": "play-jump-back",
+        "op": "key",
+        "key": "GAMEPAD_LEFT_TRIGGER",
+        "button": "lt",
+        "wait_state": true
+      },
+      {
+        "name": "play-info",
+        "op": "key",
+        "key": "GAMEPAD_ACTION_LEFT",
+        "button": "x",
+        "wait_state": true
+      },
+      {
+        "name": "play-mute",
+        "op": "key",
+        "key": "GAMEPAD_RIGHT_STICK",
+        "button": "rs",
+        "wait_state": true,
+        "observe": "mute"
+      }
+    ],
+    "disabled": {
+      "script_opt": "gamepad_navigation-enabled=no",
+      "virtual_button": "a"
+    }
+  }
+}

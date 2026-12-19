@@ -1,0 +1,9 @@
+g6-inferred: ranges=intro|outro
+g6-existing-menu: type=episode_preferences items=7
+g6-edit-cancel: entered_paused=true pause_restored_to_running=true
+g6-edit-confirm: intro=0.25-6.25 outro=17.50-24.02 explicit=true
+g6-skip-now: can_undo=true kind=intro
+g6-undo: can_undo=false position_restored=true
+g6-remove-range: remaining=outro
+g6-clear: stays_empty=true
+g6-toggle-auto: auto_skip=false

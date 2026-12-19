@@ -1,0 +1,14 @@
+default_rules=false same off false false
+script_to_shader=false true nil nscale
+shader_to_script=true false uai-dml nil
+script_three_d_pause=false 待机
+script_three_d_resume=true uai-dml
+rule_respects_script=true false nil
+three_d_pause=false 待机
+three_d_resume=true 已添加
+tunnel_pause=false 待机
+tunnel_resume=true 已添加
+profile_only_dv=false 待机
+profile_cleared=true 已添加
+network_folder=smb://server/share/anime true nscale-fast
+invalid_rules_sanitized=same off

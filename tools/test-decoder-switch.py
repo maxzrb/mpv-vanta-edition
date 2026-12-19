@@ -14,7 +14,7 @@ CONFIG = OUT/'config'
 MEDIA = OUT/'media'
 parser = argparse.ArgumentParser()
 parser.add_argument('--output', type=Path,
-                    default=ROOT/'docs/modernization/decoder-switch-safety-20261101.json')
+                    default=OUT/'result.json')
 REPORT = parser.parse_args().output
 Player = runpy.run_path(str(ROOT/'tools/validate-modernization.py'))['Player']
 create_full_config = runpy.run_path(str(ROOT/'tools/isolated-config.py'))['create_config']
@@ -78,7 +78,7 @@ def lua_errors(text):
 def generate(name, pix_fmt, encoder):
     target = MEDIA/(name+'.mkv')
     command = [
-        str(ROOT/'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+        str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
         '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-t', '8',
         '-pix_fmt', pix_fmt, *encoder, '-an', str(target),
     ]

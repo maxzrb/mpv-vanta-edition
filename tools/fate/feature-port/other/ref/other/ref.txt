@@ -1,0 +1,7 @@
+playlist-entries=2
+saved-sub-off=true
+saved-audio-off=true
+saved-sub-pos=88.00
+restored-sub-off=true
+restored-audio-off=true
+restored-sub-pos=88.00

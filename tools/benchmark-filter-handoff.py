@@ -148,7 +148,7 @@ def trial(media, preset, group, route, number, seconds, cycles):
 def extend(source, name):
     target = OUT/(name+'.mkv')
     # 复制压缩码流延长素材，稳态采样不跨短片循环，不重新编码原样本。
-    subprocess.run([str(ROOT/'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-stream_loop', '-1', '-i', str(source), '-t', '150', '-map', '0:v:0',
                     '-map', '0:a?', '-c', 'copy', str(target)], check=True, timeout=60)
     return target

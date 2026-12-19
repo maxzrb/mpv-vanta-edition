@@ -1,0 +1,5 @@
+history_entries=2
+history_paths=["甲区 (历史) & #1/同名片段.mkv", "乙区 (历史) & #2/同名片段.mkv"]
+menu_opened=yes
+selected_path=甲区 (历史) & #1/同名片段.mkv
+selected_position=2s

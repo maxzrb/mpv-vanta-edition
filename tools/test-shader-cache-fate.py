@@ -206,7 +206,7 @@ def main():
 
     # 固定灰色视频通过真实 GPU 编译缓存；清理后再次启动应重新生成。
     media = TASK / 'gray.mkv'
-    subprocess.run([str(ROOT / 'ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                     '-f', 'lavfi', '-i', 'color=c=gray:size=64x64:rate=24', '-t', '0.5',
                     '-c:v', 'ffv1', str(media)], check=True, capture_output=True)
     for backend in ['d3d11', 'vulkan']:

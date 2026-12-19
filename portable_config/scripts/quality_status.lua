@@ -141,8 +141,9 @@ local function show_color_status()
             :format(decode['catchup-switches'] or 0, decode['catchup-resyncs'] or 0))
     end
     table.insert(lines, '滤镜输出：' .. describe(mp.get_property_native('video-out-params')))
+    local video=mp.get_property_native('current-tracks/video',{}) or {}
     table.insert(lines, '解码与滤镜交接：' .. (precision_loaded and precision.handoff(
-        mp.get_property('hwdec-current','no'),mp.get_property_native('video-out-params'),filters) or '未知'))
+        mp.get_property('hwdec-current'),mp.get_property_native('video-out-params'),filters,video.decoder) or '未知'))
     table.insert(lines, '渲染目标：' .. describe(mp.get_property_native('video-target-params')))
     local swap = mp.get_property_native('display-swapchain')
     if swap then
@@ -151,7 +152,6 @@ local function show_color_status()
     local renderer = mp.get_property('current-vo','未知')
     table.insert(lines, '渲染器：' .. renderer)
     local target = mp.get_property_native('video-target-params', {}) or {}
-    local video=mp.get_property_native('current-tracks/video',{}) or {}
     if tonumber(video['dolby-vision-profile'])==7 then
         local passes=mp.get_property_native('vo-passes',{}) or {}
         local layer='等待渲染报告'
@@ -270,7 +270,8 @@ local function show_quality_status()
     local names={balanced='默认',['high-quality']='精细色度'}
     local lines={'当前启用项','状态：'..tostring(q.state or '未启用'),
         '色度重建：'..tostring(names[q.performance] or q.performance or '默认'),
-        '解码：'..tostring(mp.get_property('hwdec-current','no'))}
+        '解码：'..(precision_loaded and precision.decode_mode(
+            mp.get_property('hwdec-current'),mp.get_property('current-tracks/video/decoder')) or '未知')}
     local source=mp.get_property_number('container-fps')
     local output=mp.get_property_number('estimated-vf-fps')
     -- 清空滤镜后估计值会滞留数帧；没有滤镜时显示原始帧率。

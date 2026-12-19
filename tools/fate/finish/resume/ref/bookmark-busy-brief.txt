@@ -1,0 +1,4 @@
+lock=brief
+preserved=1
+entries=2
+errors=0

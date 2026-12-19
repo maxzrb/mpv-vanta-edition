@@ -218,6 +218,9 @@ local function selected_tracks()
 end
 
 local function trackselect()
+    if mp.get_property_native('user-data/episode-preferences/control/trackselect') then
+        return
+    end
     if options.smart_keep then
         -- observe specific current-tracks sub-properties
         local props = { 'current-tracks/video', 'current-tracks/audio', 'current-tracks/sub' }

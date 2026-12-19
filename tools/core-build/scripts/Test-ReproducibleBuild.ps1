@@ -23,6 +23,7 @@ if (Test-Path -LiteralPath (Join-Path $candidateDist 'dist') -PathType Container
     $candidateDist = Join-Path $candidateDist 'dist'
 }
 
+if ($baseDist -eq $candidateDist) { throw '请提供两个独立的构建目录' }
 $actualLines = foreach ($name in $sample.artifacts) {
     $basePath = Join-Path $baseDist $name
     $candidatePath = Join-Path $candidateDist $name
@@ -50,7 +51,7 @@ $actualPath = Join-Path $work 'actual.txt'
 [System.IO.File]::WriteAllText($actualPath, $actual, [System.Text.UTF8Encoding]::new($false))
 Write-Output $actual.TrimEnd()
 
-$referencePath = Join-Path $repoRoot 'tools/fate/ref/core-build-repro'
+$referencePath = Join-Path $repoRoot 'tools/fate/ref/core-build-dynamic-repro'
 if ($actual -match '(?m) FAIL$') {
     Write-Output "构建 A/B 本身不一致，拒绝更新参考，实际结果：$actualPath"
     exit 1
