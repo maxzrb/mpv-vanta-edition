@@ -113,6 +113,9 @@ function Invoke-CopyConfig {
     # 个人运行时状态（窗口记忆）不进公开包
     $stateFile = Join-Path $configDest "script-opts/window_state.conf"
     if (Test-Path $stateFile) { Remove-Item -Force $stateFile }
+    # 保留开发备份，排除本机诊断报告。
+    $report = Join-Path $configDest 'backup/dxdiag-tmp.txt'
+    if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report -Force -ErrorAction Stop }
 }
 
 function Copy-IfExists {

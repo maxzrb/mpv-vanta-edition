@@ -47,6 +47,9 @@ if (Test-Path $assetsPath) { Remove-Item -Recurse -Force $assetsPath }
     # 个人运行时状态（窗口记忆）不进公开包
     $stateFile = Join-Path $configDest 'script-opts/window_state.conf'
     if (Test-Path $stateFile) { Remove-Item -Force $stateFile }
+    # 保留开发备份，排除本机诊断报告。
+    $report = Join-Path $configDest 'backup/dxdiag-tmp.txt'
+    if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report -Force -ErrorAction Stop }
 
     # Vanta 安装标记由 01 Base 写入，04 Config 不得覆盖（防止 04 覆盖版本标记）
     $vantaMarker = Join-Path $configDest '.vanta-version'
