@@ -18,6 +18,8 @@ def stable(p, pipeline, mode=None):
 
 
 def capture_state(p):
+    # 解码器首帧就绪前 video-params 只有宽高，不能用于比对切换前后的源格式。
+    wait(p, 'video-params', lambda params: params and params.get('pixelformat') and params.get('gamma'))
     return {k: p.get(k) for k in ('user-data/color-target', 'video-params', 'video-target-params',
             'vid', 'pause', 'time-pos', 'scale', 'dscale', 'cscale', 'linear-downscaling', 'libplacebo-opts')}
 
@@ -99,8 +101,10 @@ def main():
                 else:
                     assert p.get('target-trc') == 'auto'
                     # 既有目标入口明确转入 HQ，避免“信任 ICC”选择被标准模式吞掉。
-                    p.command('script-message', 'color-select', 'sdr'); stable(p, 'hq')
-                    assert p.get('user-data/color-target')['requested'] == 'sdr'
+                    # 先切换主模式，再应用手动目标，等待同一份状态同时确认两者。
+                    p.command('script-message', 'color-select', 'sdr')
+                    wait(p, 'user-data/color-target', lambda s: s and s['pipeline'] == 'hq'
+                         and s['requested'] == 'sdr' and s['status'] == '可用')
                     p.command('script-message', 'color-pipeline', 'standard'); stable(p, 'standard')
                 results.append(dict(backend=backend, launch=launch, startup=start, final=capture_state(p)))
             finally:
@@ -109,7 +113,9 @@ def main():
             assert 'Lua error:' not in log
             assert 'Error parsing option' not in log
         saved = json.loads((config / 'files/color-pipeline-preferences.json').read_text(encoding='utf-8'))
-        assert saved == {'pipeline': 'standard'}
+        # 切回标准模式时也要保留 CB1 默认参数和防跳变设置。
+        assert saved == {'pipeline': 'standard', 'stability': True, 'custom': [],
+                         'cb1': {'output': 'auto', 'white': 100, 'peak': 0, 'black': -1}}, saved
     (OUT / 'modes-results.json').write_text(json.dumps(dict(passed=True, trials=results), ensure_ascii=False,
                                           indent=2) + '\n', encoding='utf-8', newline='\n')
     print('PASS 双后端全脚本：首次标准／HQ 与标准跨启动记忆／源参数与缩放不变／免重复重建／外部覆盖')
