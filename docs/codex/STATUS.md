@@ -44,6 +44,7 @@
 - [x] 私包含 14,800 个文件，含 `runtimes/av2` 三文件；包内安装器 SHA-256 与 `release/` 候选一致（`0c24b8bb…`）。
 - [x] 新解压的 01＋04 通过 d3d11／vulkan × compat-hevc10／hdr10／hlg 实际播放、模式往返、窗口变化与暂停恢复 6/6 PASS（`tmp/release-playback-pkg.json`），包内 `av2-runtime` 解码固定 AV2 样片通过。
 - [x] 03 与上一版为同一归档（字节一致），语音识别验收沿用该归档既有结果。
+- [x] VantaInstaller v0.3.19 与上一正式版本为同一二进制（SHA-256 `0c24b8bb…` 一致），其自包含启动验证沿用该版本既有结果；本轮未改动安装器源码。
 
 ### 6. 提交与标签
 
