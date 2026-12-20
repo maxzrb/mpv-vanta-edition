@@ -27,6 +27,24 @@
 - [x] 本次新增与修改文本文件均为 UTF-8 无 BOM；`tools/` 下为 LF，PowerShell 脚本沿用仓库既有 CRLF 约定。
 - [x] `git diff --check` 通过。
 
+### 4. 构建
+
+- [x] 01 Base、04 Config 重建（核心与清单变化）；02 Extras、03 Qwen 输入未变，按 4.1.1 原样复用；`build-full-private.ps1` 重建个人私包；安装器沿用 v0.3.19。
+- [x] 复用 02／03 时按 4.1.1 跳过总入口，改用 `build-01-base.ps1`、`build-04-config.ps1`、`build-full-private.ps1`，并在下文逐项核验。
+
+### 5. 构建后验证
+
+- [x] `7z t`：01 退出码 0，02 卷 1 退出码 0（同时校验卷 2），03 退出码 0，04 退出码 0，私包退出码 0。单独测试 02 卷 2 返回 2 属分卷非首卷的正常行为。
+- [x] 哈希：01 `1253e48b…`（421,092,916 字节）、02 卷 1 `ea74ab9d…`（1,992,294,400）、02 卷 2 `939094b3…`（1,220,891,116）、03 `a92449d4…`（1,942,954,173）、04 `7fba99f7…`（9,094,106）、安装器 `0c24b8bb…`（69,728,587）、私包 `c8f7b9e8…`（5,170,013,796）。02／03 与上一版字节完全一致。
+- [x] 门禁：01／04 均不含 `release/`、`build/`、`tmp/`、`.git/`、`__pycache__`、`.pyc`、`.log`；均不含项目根 `backup/`；01 不含 `window_state.conf`。
+- [x] 01 含 `portable_config/script-assets/`（731 项）与 `runtimes/av2/`（DLL、配置、COPYING）；04 不含 `script-assets` 与 `.vanta-version`。
+- [x] `.vanta-version`：包内提取为字节 `b'2.0.0'`（无 BOM、无换行、无前缀）；根目录本地副本一致。
+- [x] 旧流程第 5 节的 `ffmpeg/ffmpeg.exe` 条目自 v2.0.0 单核心架构起由 `runtimes/ffmpeg` 取代，用户上一版已豁免该条，本次沿用。
+- [x] 资产大小均低于 2 GiB；02 为两卷、03 为单文件。
+- [x] 私包含 14,800 个文件，含 `runtimes/av2` 三文件；包内安装器 SHA-256 与 `release/` 候选一致（`0c24b8bb…`）。
+- [x] 新解压的 01＋04 通过 d3d11／vulkan × compat-hevc10／hdr10／hlg 实际播放、模式往返、窗口变化与暂停恢复 6/6 PASS（`tmp/release-playback-pkg.json`），包内 `av2-runtime` 解码固定 AV2 样片通过。
+- [x] 03 与上一版为同一归档（字节一致），语音识别验收沿用该归档既有结果。
+
 ## AV2 解码性能评估与调优（2026-12-20）
 
 - [x] 定位瓶颈。3840×2080 10 bit 24 fps 样片实测，播放 CPU 的约 97% 在 dav2d 解码，D3D11 输出只额外占约 3%（9.11 核对 9.36 核），适配器相对命令行解码器只多约 5%，因此优化集中在解码运行库。
