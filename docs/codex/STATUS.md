@@ -45,6 +45,27 @@
 - [x] 新解压的 01＋04 通过 d3d11／vulkan × compat-hevc10／hdr10／hlg 实际播放、模式往返、窗口变化与暂停恢复 6/6 PASS（`tmp/release-playback-pkg.json`），包内 `av2-runtime` 解码固定 AV2 样片通过。
 - [x] 03 与上一版为同一归档（字节一致），语音识别验收沿用该归档既有结果。
 
+### 6. 提交与标签
+
+- [x] 提交顺序：功能 `e4b50ec` → 构建记录 `09e51f2`；标签 `v2.0.0` 指向 `09e51f2`。
+- [x] `git push origin master` 与 `git push origin v2.0.0` 通过（本机 127.0.0.1:7897 代理），`git ls-remote --tags origin v2.0.0` 返回 `a7c1ac2ce921f6fabe48c2e9269f081b9d9b585e`。
+
+### 7. GitHub Release
+
+- [x] 正式发布（`isDraft=false`、`isPrerelease=false`）：https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v2.0.0
+- [x] 上传 6 个公开资产，远端大小与本地逐项一致，无重复资产：01 421,092,916；02 卷 1 1,992,294,400；02 卷 2 1,220,891,116；03 1,942,954,173；04 9,094,106；安装器 69,728,587。
+- [x] 未上传 `mpv-full-private-v2.0.0.7z`。
+- [x] Release Note 只保留本次更新条目，逐行使用 `[新增]`／`[更改]`／`[移除]` 前缀，并写明“架构变化，推荐重新安装”。
+
+### 7.1 ModelScope 镜像
+
+- [x] 6 个公开资产已上传到数据集 `AerithDream/mpv-vanta-edition` 的 `v2.0.0/`，直链 HEAD 全部 `200 OK`，`content-length` 与本地逐项一致。
+
+### 8. 收尾
+
+- [x] 清理 `tmp/verify-pkg-v200`、`tmp/package-build` 等本次暂存；`release/` 保留本地产物与 `SHA256SUMS-v2.0.0.txt`。
+- [x] 工作树仅余既有未跟踪项 `$null` 与 `参考用优秀mpv/`，`master` 与 `origin/master` 同步。
+
 ## AV2 解码性能评估与调优（2026-12-20）
 
 - [x] 定位瓶颈。3840×2080 10 bit 24 fps 样片实测，播放 CPU 的约 97% 在 dav2d 解码，D3D11 输出只额外占约 3%（9.11 核对 9.36 核），适配器相对命令行解码器只多约 5%，因此优化集中在解码运行库。
