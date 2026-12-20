@@ -181,6 +181,12 @@ foreach ($bridge in 'av3a/av3a_decoder.dll', 'tvled/tvled_bridge.dll', 'vst3/vst
     if ($relativePath -notin $lockedCore.files.path) { throw "核心清单缺少 $relativePath" }
     Invoke-CopyTo $BaseBuild @($relativePath)
 }
+# 可选 AV2 解码运行库：独立目录，随基础包发布，删除后不影响其他功能。
+$av2Dll = Join-Path $RootDir 'runtimes/av2/av2_decoder.dll'
+if (-not (Test-Path -LiteralPath $av2Dll)) {
+    throw '缺少 runtimes/av2/av2_decoder.dll，基础包将不具备 AV2 解码能力'
+}
+Invoke-CopyTo $BaseBuild @("runtimes/av2")
 & (Join-Path $RootDir 'tools/core-build/scripts/Test-FFmpegRuntime.ps1') -RuntimeRoot (Join-Path $BaseBuild 'runtimes/ffmpeg')
 & (Join-Path $RootDir 'tools/core-build/scripts/Test-OmniphonyRuntime.ps1') -RuntimeRoot (Join-Path $BaseBuild 'runtimes/omniphony')
 

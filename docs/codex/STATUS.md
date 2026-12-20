@@ -1,5 +1,52 @@
 # STATUS.md — MPV 便携配置项目
 
+## v2.0.0 正式发布检查（2026-12-20）
+
+### 3.1 工作区与 Git 状态
+
+- [x] `git status --short --branch`：分支 `master`，领先 `origin/master` 5 个提交，基点 `51cea9d`。
+- [x] 经本机代理执行 `git ls-remote origin refs/heads/master`，远端仍为 `51cea9d`，无未合并改动（直连 github.com:443 被网络策略阻断，HTTPS 走 127.0.0.1:7897 代理）。
+- [x] 未跟踪的 `$null`（早期误创建的产物）与 `参考用优秀mpv/`（外部参考副本）不纳入提交，保持原样。
+- [x] 本轮改动按“功能提交 → 构建记录提交 → 发布结果提交”分组，未夹带无关修改。
+
+### 3.2 发布内容影响评估（大改动 Gate）
+
+- [x] 命中第 3.2 节：新增 `runtimes/av2` 运行库、更新 mpv 核心、修改 `compile-core.sh`／`manifest.json`／`build-01-base.ps1`，涉及核心运行时、构建脚本与基础包内容。
+- [x] 用户于 2026-12-20 明确要求“正式发布 2.0.0，合入 AV2 解码，不考虑公开分发许可问题，强制发布”，并要求 Release Note 注明架构变化、推荐重新安装；据此按用户决定豁免本 Gate，未修改《发布流程.md》。
+
+### 3.3 文档与记录检查
+
+- [x] `docs/codex/STATUS.md`、`version/工作进度.md`、`version/版本迭代记录.md` 已记录本次改动与验证。
+- [x] `README.MD` 已补充 AV2 解码说明，补丁数量由 22 更新为 23。
+
+### 3.4 功能验证
+
+- [x] AV2 标准 FATE 12/12 通过；用户 4K 10 bit 样片首组 161 帧、尾组 67 帧逐帧校验和与独立 AVM 参考一致；整片实时播放 111.08 秒、显示与解码掉帧均为 0。
+- [x] 完整配置真实播放：d3d11／vulkan × compat-hevc10／hdr10／hlg 共 6 组，标准与 HQ 模式往返、窗口尺寸变化、暂停恢复全部 PASS（`tmp/release-playback.json`）。
+- [x] Lua 211 个文件语法通过，Python 170 个文件语法通过，着色器引用与统计掉帧检查通过；`check-modernization.py` 末尾因缺少历史基线 `backup/modernization-20261004` 退出，属本机备份缺失，与本次改动无关。
+- [x] 本次新增与修改文本文件均为 UTF-8 无 BOM；`tools/` 下为 LF，PowerShell 脚本沿用仓库既有 CRLF 约定。
+- [x] `git diff --check` 通过。
+
+## AV2 解码性能评估与调优（2026-12-20）
+
+- [x] 定位瓶颈。3840×2080 10 bit 24 fps 样片实测，播放 CPU 的约 97% 在 dav2d 解码，D3D11 输出只额外占约 3%（9.11 核对 9.36 核），适配器相对命令行解码器只多约 5%，因此优化集中在解码运行库。
+- [x] 交付可调参数。`runtimes/av2/av2.conf` 支持 `threads`、`frame_delay`、`apply_grain`，缺省值等于原自动策略；文件缺失或键值非法时回退默认。构建脚本改为与核心一致的 `x86-64-v3` 基线，并一并输出配置文件。新 DLL 的 SHA-256 为 6E000B70E11D8E2CF957A741C131A71D3BEA2FAF6F54F17EA87F96A77D060137，配置为 24092029E69DDACDF46C8E87EC115C226DAE5484D92BF526E7A66A84DC17C2E1，旧 DLL 留在 backup/av2-20261220-142339。
+- [x] 收益量化。同段落 20 秒窗口三次采样取中位：旧 DLL 187.25 CPU 秒，新 DLL 182.08 CPU 秒，约低 2.8%，两侧均为 0 掉帧。整片实时播放 111.08 秒放完 110.17 秒内容，显示掉帧与解码掉帧均为 0，见 tmp/av2-perf/full-result.json。
+- [x] 线程实测（0–22 秒最重段落，D3D11，20 秒窗口）。自动 16 线程 9.11 核、380 ms/帧、0 掉帧；12 线程 8.29 核（少 9%）、346 ms/帧、无掉帧但落后实时约 3%；10 线程掉帧 5–8 次，跟不上。默认保持自动线程，配置文件注释写明取舍。
+- [x] 否决项均实测。`frame_delay` 2/4/6/8 差异 1% 内；LTO 无收益，PGO 约 2%，`-funroll-loops` 无收益，均未采用；关闭汇编慢 47%，证明热点已由 SIMD 覆盖；限定 12 个性能核线程慢 12%，限定 4 个能效核只剩 13.8 fps。
+- [x] 回归验证。AV2 FATE 12/12 通过；用户样片首组 161 帧与尾组 67 帧的逐帧校验和与独立 AVM 参考完全一致；`av2.conf` 删除后仍正常解码；精确跳转 0.1–5.5 秒，耗时与离上一个关键帧的距离成正比。
+- [x] 核心未改动，`portable_config/components.lock.json` 不变；本次仍为本地部署，不涉及打包发布。完整方法与数据见 tools/core-build/overlays/av2/README.md。
+
+## 可选 AV2 运行库本地部署（2026-12-20）
+
+- [x] 根目录已换用含 AV2 薄适配器的 mpv-core.dll，SHA-256 为 4238841e32c8b24171734817f855c257e93af35ee1c6301212892d3f595654e4。7 项核心锁校验通过。旧核心和锁文件保存在 backup/av2-20261220-142339/。已打开的旧进程继续使用原映像，重新启动后使用新核心。
+- [x] runtimes/av2 只含 COPYING 和 av2_decoder.dll，DLL 的 SHA-256 为 8e4ce456c68f64d2f239bfc160639e3bffbe4e25b4ddc7c30352e19706b8f4a2。独立脚本从固定 dav2d 源码重新构建得到相同哈希。清单 23 项补丁、459 项固定文件通过校验，重放补丁和覆盖层后 970 个源码文件按统一换行比较一致。
+- [x] 本地根目录 mpv.com 通过 AV2 FATE 12/12，覆盖 8/10 位、三种彩色采样、IVF、裸 OBU、AV02 MP4、V_AV2 和 VfW MKV、AAC 与 SubRip 共存、PQ、隐式帧时间戳和定位。参考像素来自 AOM AVM v1.0.0。复跑说明见 tools/core-build/overlays/av2/README.md，日志见 tmp/av2-root-fate.log。
+- [x] 用户 3840×2080、24 fps、10 位的 SVT-AV2 MKV 旧核心退出码 2。交付二进制空输出解出 2643 帧，耗时 88.54 秒，显示时间戳严格递增，最后两个压缩包间隔 167 毫秒。首尾两组共 228 帧逐帧校验与 AVM 相同。使用活动配置副本、关闭联网入口、空音频输出，独立桌面 D3D11 实时完整播放到 110.166667 秒，显示和解码丢帧计数均为 0。另两次短时跳转测试 D3D11、Vulkan 起播分别记录 1、3 帧显示丢帧，解码丢帧均为 0，55、4、108.3 秒定位和片尾排空通过。原片只有视频轨。日志见 tmp/av2-stage/ 下 full.log、gpu-d3d11.txt、gpu-vulkan.txt、root-d3d11.txt 和 *-pixels.log。
+- [x] 同进程 AV2 → H.264 → AV1 → HEVC → VP9 → AV2 验证按需卸载及重载。移走独立目录后解码器列表与旧核心一致。正常、缺件、接口不兼容三种环境下，四种普通视频共 24 帧与旧核心一致。缺件和错误接口下 AV2 单视频样例退出码均为 2。对应记录见 tmp/av2-stage/ 下 compat-*.log 和 optional-*.log。
+- [x] 根目录 Test-Core.ps1 和 9 项独立桌面播放场景通过，见 tmp/av2-core-test.log、tmp/av2-desktop-fate.log。实验性软件解码仍有早期草案样片不兼容，裸 OBU 只支持顺序播放。
+- [ ] 正式打包和发布涉及核心、可选目录及新增许可，触发《发布流程.md》3.2，待维护者决定发布流程如何处理。此次仅完成本地部署。
+
 ## v2.0.0 本地构建（2026-12-20）
 
 - [x] 3.1 构建前已执行 git status 和 git fetch origin，master 与 origin/master 在 51cea9d 同步。功能变更按项目目录整理为本地提交，排除参考播放器和根目录临时文件。原始清单见 tmp/release200/status-before.txt。

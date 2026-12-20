@@ -1,0 +1,146 @@
+--- a/meson.build
++++ b/meson.build
+@@ -101,6 +101,7 @@
+     'demux/cue.c',
+     'demux/cache.c',
+     'demux/demux.c',
++    'demux/demux_av2.c',
+     'demux/demux_av3a.c',
+     'demux/demux_cue.c',
+     'demux/demux_disc.c',
+@@ -227,6 +228,7 @@
+ 
+     ## Video
+     'video/csputils.c',
++    'video/decode/vd_av2.c',
+     'video/decode/vd_lavc.c',
+     'video/filter/refqueue.c',
+     'video/filter/vf_format.c',
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -55,6 +55,7 @@
+ extern const demuxer_desc_t demuxer_desc_cue;
+ extern const demuxer_desc_t demuxer_desc_rawaudio;
+ extern const demuxer_desc_t demuxer_desc_rawvideo;
++extern const demuxer_desc_t demuxer_desc_av2;
+ extern const demuxer_desc_t demuxer_desc_av3a;
+ extern const demuxer_desc_t demuxer_desc_mf;
+ extern const demuxer_desc_t demuxer_desc_matroska;
+@@ -78,6 +79,7 @@
+     &demuxer_desc_rawaudio,
+     &demuxer_desc_rawvideo,
+     &demuxer_desc_av3a,
++    &demuxer_desc_av2,
+     &demuxer_desc_matroska,
+ #if HAVE_LIBARCHIVE
+     &demuxer_desc_libarchive,
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -1628,6 +1628,7 @@
+     {"V_MPEGI/ISO/VVC",     "vvc"},
+     {"V_SNOW",              "snow"},
+     {"V_AV1",               "av1"},
++    {"V_AV2",               "av2"},
+     {"V_PNG",               "png"},
+     {"V_AVS2",              "avs2"},
+     {"V_AVS3",              "avs3"},
+@@ -1668,7 +1669,8 @@
+         mp_set_codec_from_tag(sh_v);
+         // The DTS are the PTS if the codec does not reorder frames.
+         const AVCodecDescriptor *desc = avcodec_descriptor_get(mp_codec_to_av_codec_id(sh_v->codec));
+-        track->block_dts = !desc || (desc->props & AV_CODEC_PROP_REORDER);
++        track->block_dts = desc ? (desc->props & AV_CODEC_PROP_REORDER)
++                                : !sh_v->codec || strcmp(sh_v->codec, "av2");
+     } else if (track->private_size >= RVPROPERTIES_SIZE
+                && (!strcmp(track->codec_id, "V_REAL/RV10")
+                 || !strcmp(track->codec_id, "V_REAL/RV20")
+--- a/demux/codec_tags.h
++++ b/demux/codec_tags.h
+@@ -23,6 +23,7 @@
+ 
+ struct mp_codec_params;
+ 
++bool mp_is_av2_tag(uint32_t tag);
+ void mp_set_codec_from_tag(struct mp_codec_params *c);
+ 
+ void mp_set_pcm_codec(struct mp_codec_params *c, bool sign, bool is_float,
+--- a/demux/codec_tags.c
++++ b/demux/codec_tags.c
+@@ -27,11 +27,18 @@
+ #include "common/av_common.h"
+ #include "misc/bstr.h"
+ 
++bool mp_is_av2_tag(uint32_t tag)
++{
++    return tag == MKTAG('A', 'V', '0', '2') || tag == MKTAG('a', 'v', '0', '2');
++}
++
+ static const char *lookup_tag(int type, uint32_t tag)
+ {
+     const struct AVCodecTag *av_tags[3] = {0};
+     switch (type) {
+     case STREAM_VIDEO: {
++        if (mp_is_av2_tag(tag))
++            return "av2";
+         av_tags[0] = avformat_get_riff_video_tags();
+         av_tags[1] = avformat_get_mov_video_tags();
+         break;
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -55,6 +55,7 @@
+ #include "demux.h"
+ #include "dovi_split.h"
+ #include "stheader.h"
++#include "codec_tags.h"
+ #include "options/m_config.h"
+ #include "options/m_option.h"
+ #include "options/options.h"
+@@ -1077,6 +1078,10 @@
+     if (sh) {
+         sh->ff_index = st->index;
+         mp_codec_info_from_avcodecpar(codec, sh->codec);
++        if (codec->codec_type == AVMEDIA_TYPE_VIDEO && mp_is_av2_tag(codec->codec_tag)) {
++            sh->codec->codec = "av2";
++            sh->codec->codec_desc = "Alliance for Open Media AV2";
++        }
+         if (av3a_track) {
+             sh->codec->codec = talloc_strdup(sh->codec, "av3a");
+             sh->codec->codec_desc = talloc_strdup(sh->codec, "AV3A / Audio Vivid");
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -129,6 +129,7 @@
+     void (*add_decoders)(struct mp_decoder_list *list);
+ };
+ 
++extern const struct mp_decoder_fns vd_av2;
+ extern const struct mp_decoder_fns vd_lavc;
+ extern const struct mp_decoder_fns vd_edge264mvc;
+ extern const struct mp_decoder_fns ad_lavc;
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -417,6 +417,7 @@
+ {
+     struct mp_decoder_list *list = talloc_zero(NULL, struct mp_decoder_list);
+     vd_lavc.add_decoders(list);
++    vd_av2.add_decoders(list);
+ #if HAVE_EDGE264MVC
+     vd_edge264mvc.add_decoders(list);
+ #endif
+@@ -486,6 +487,8 @@
+     if (!list) {
+         struct mp_decoder_list *full = talloc_zero(NULL, struct mp_decoder_list);
+         driver->add_decoders(full);
++        if (driver == &vd_lavc && p->codec->codec && !strcmp(p->codec->codec, "av2"))
++            vd_av2.add_decoders(full);
+ #if HAVE_EDGE264MVC
+         if (driver == &vd_lavc) {
+             vd_edge264mvc.add_decoders(full);
+@@ -515,6 +518,8 @@
+         MP_VERBOSE(p, "Opening decoder %s\n", sel->decoder);
+ 
+         const struct mp_decoder_fns *selected = driver;
++        if (driver == &vd_lavc && !strcmp(sel->decoder, "av2-runtime"))
++            selected = &vd_av2;
+         if (driver == &ad_lavc && strcmp(sel->decoder, "orender") == 0)
+             selected = &ad_orender;
+         if (driver == &ad_lavc && strcmp(sel->decoder, "av3a") == 0)

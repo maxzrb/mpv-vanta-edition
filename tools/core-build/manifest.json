@@ -35,7 +35,8 @@
         "tools/core-build/overlays/tvled/mpv/meson.build.patch",
         "tools/core-build/overlays/tvled/mpv/video.c.patch",
         "tools/patches/mpv/audio-device-channel-map.patch",
-        "tools/patches/mpv/av3a-mvc.patch"
+        "tools/patches/mpv/av3a-mvc.patch",
+        "tools/core-build/overlays/av2/mpv/av2-core.patch"
       ],
       "output_version_file": "MPV_VERSION",
       "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/1eab28e7b5adab874dbe3dc5bb3883ec34be3d94",
@@ -150,7 +151,8 @@
     "tools/core-build/overlays/tvled/mpv/meson.build.patch": "8577c7474eed96f3992b35e1a99242add41c0c0c1df0bfcf44844ab31290603d",
     "tools/core-build/overlays/tvled/mpv/video.c.patch": "8ea1b83bbc598113ddabb235f18af8226d20b9d6d649882a744f4a82976a3a31",
     "tools/patches/mpv/audio-device-channel-map.patch": "a6d665504ab541a934754e1fcb1dbb5ab3a6759943a135fe9ccb5ef31006a683",
-    "tools/patches/mpv/av3a-mvc.patch": "bc6a89e91c6181b70bc933bb02bf6d82e4e4f1d86d1bbd8311c4a18266cff7e8"
+    "tools/patches/mpv/av3a-mvc.patch": "bc6a89e91c6181b70bc933bb02bf6d82e4e4f1d86d1bbd8311c4a18266cff7e8",
+    "tools/core-build/overlays/av2/mpv/av2-core.patch": "44c7cf795cb5db02a91b8ea059ddaacb0b53a29f1720b01ee54cc9c45b62791f"
   },
   "toolchain": {
     "packages_lock": "tools/core-build/locks/msys2-packages.lock",
@@ -2347,6 +2349,136 @@
       "path": "tools/core-build/overlays/av3a/fate/MOTION.md",
       "size": 3558,
       "sha256": "17fdfbf334ef80ce8ec6680ebd3839fe0d3beab81f254cdf3d9c31f6b0368ecb"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/av2.conf",
+      "size": 761,
+      "sha256": "24092029e69ddacdf46c8e87ec115c226dae5484d92bf526e7a66a84dc17c2e1"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/av2_obu.h",
+      "size": 653,
+      "sha256": "2e3eaefe24c3e58f80d10a5227ff0c2ef0dd5d584c48f759c3dc4e2e59cae4c8"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/av2_runtime.c",
+      "size": 5953,
+      "sha256": "e6a7052ec0b7d04676b9404622305169d840a0fe5978d7e04d1c41888c136728"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/av2_runtime.h",
+      "size": 1300,
+      "sha256": "c8595fb6238ef6a979339235444dab09e38dec01568c68850eb8efd78047ba8b"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/build-runtime.ps1",
+      "size": 2626,
+      "sha256": "2b01d62a10cea5b4279ddc2d34712c6ead35355d19e3d11b9e6c7f1385994586"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/demux_av2.c",
+      "size": 4605,
+      "sha256": "d698941b49cafc3a5d358082b37b24910a6f56ac9ecba1f7d055d4e41e7fb620"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/av2.mak",
+      "size": 1698,
+      "sha256": "0e0028db4e0089788b17050798881ca4031bdebc482590591baa304666cbe14a"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-420-10",
+      "size": 144,
+      "sha256": "4c8de98068a596bd3835974c56ff8013cf3f4beaca2b63c913e80f3e1f15a676"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-420-8",
+      "size": 144,
+      "sha256": "4eda522a6a8f85a105de28b751d06f16b8dc6ca8148fc166985a08f27cba7033"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-422-10",
+      "size": 54,
+      "sha256": "35cfbc4b474e974fd6f5e62c56e3a31ac8b13084b891b4047b322c4dd7180d13"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-444-10",
+      "size": 54,
+      "sha256": "dd1b4a822adca6f191cddc287c9fd7a284690b1b6d2f66d333c3b41b4a89ee6c"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-mixed",
+      "size": 223,
+      "sha256": "90675765c66a73e29bafe14aab3fc365f2bd50ba5e15380dc5b50033945cfd5b"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-pq",
+      "size": 632,
+      "sha256": "93040eb8b8859fab004b79d61915e1e90371882b3525bb0cde93e4c5c1ff56eb"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-pts",
+      "size": 128,
+      "sha256": "d24d9c806f02e0550e327fbdc5469b82d0f63d9828d96e93495cb3040365ab2d"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/ref/av2-seek",
+      "size": 72,
+      "sha256": "ebfa99203978092e7e4c1e6a2bba5b1b122e27f86f75366100f7bc646fa4e471"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/420-10.ivf",
+      "size": 5817,
+      "sha256": "16ebcf7381287861c4be3b9186d811f1bf5934bc823d109ba477fc26b251ed26"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/420-10.obu",
+      "size": 5713,
+      "sha256": "f1e253cf859f914fdd8649e2633e7f598519288e0f034f516d232b3e4075bf73"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/420-8.ivf",
+      "size": 5409,
+      "sha256": "e7b2d7fb78e4f14f7c79e8a353bf563190acabbcc8f121017f4fee220078f95c"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/422-10.ivf",
+      "size": 3731,
+      "sha256": "23028a1002210fd7774bac47ca074d909906241b94eff186b650f3b73fa86859"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/444-10.ivf",
+      "size": 5683,
+      "sha256": "765f8c85ede7a0e607a3d19b904188520fb2fac62242e3459b37167e70ea6759"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/av02.mp4",
+      "size": 6391,
+      "sha256": "26c2b7f12e2d1e1ef4ba93e76c1dc37e4628398098f7db6ba6f064d6543c84c9"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/mixed.mkv",
+      "size": 12701,
+      "sha256": "63cc3cfe12e260c3f22e76e4bed8dbfd5794faaf1671b289d40dc1cfc5ef1127"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/native.mkv",
+      "size": 5911,
+      "sha256": "e89257954c9a3d88260d7840ca5b271a658ccd4cce71067272bb44c40a35462e"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/fate/samples/vfw.mkv",
+      "size": 5965,
+      "sha256": "2026d35d3e1bd8b73d3c218441e2785d66515941c247fac9684d70e572425874"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/README.md",
+      "size": 5706,
+      "sha256": "7c8a99dd24d40811cc13782dfd6a11945b16677055faf3620949105f09f06f89"
+    },
+    {
+      "path": "tools/core-build/overlays/av2/vd_av2.c",
+      "size": 9833,
+      "sha256": "47401cd56fe6991ac176535da8d6da25a55e76b4bb63da99e8acd1684d336248"
     }
   ],
   "ffmpeg_runtime": "runtimes/ffmpeg",

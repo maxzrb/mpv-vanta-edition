@@ -6,7 +6,7 @@
 
 ## 自定义核心源码构建
 
-动态核心的源码构建配方位于 [tools/core-build](tools/core-build/README.md)。该目录固定 mpv、libplacebo、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 的上游提交与归档 SHA-256，固定 22 个核心与辅助依赖补丁、subrandr `Cargo.lock`、381 个 MSYS2 包以及 Rust `1.100.1-x86_64-pc-windows-gnu` 工具链。
+动态核心的源码构建配方位于 [tools/core-build](tools/core-build/README.md)。该目录固定 mpv、libplacebo、davs2、uavs3d、libsixel、libaribcaption、subrandr、AviSynth+ 的上游提交与归档 SHA-256，固定 23 个核心与辅助依赖补丁、subrandr `Cargo.lock`、381 个 MSYS2 包以及 Rust `1.100.1-x86_64-pc-windows-gnu` 工具链。
 
 ```powershell
 pwsh -File tools/core-build/scripts/Fetch-Msys2Packages.ps1 `
@@ -35,6 +35,12 @@ pwsh -File tools/core-build/scripts/Build-Core.ps1 `
 选中音轨，按 `Alt+F` 启动或取消识别。设备、节奏和线程设置在「字幕 → 字幕工具 → AI 字幕（Qwen）」。自动线程取 6 和物理核数中的较小值。识别跟随所选音轨和拖动位置，生成的 SRT 默认保存在视频旁，例如 `影片.qwen.a2.srt`。同名文件会另存。
 
 在安装器中勾选「03 Qwen · 本地语音字幕」，或将 03-mpv-qwen-asr-vX.Y.Z.7z 解压至 mpv.exe 所在目录。CPU、显卡与 Intel NPU 后端共用这个组件。只需安装 01 和 03 即可使用。
+
+## AV2 解码（实验性）
+
+01 Base 内含可选的 `runtimes/av2/`，由独立 DLL 完成 AV2 软件解码，核心只保留薄适配器。它支持 8/10 位、4:2:0／4:2:2／4:4:4、MKV 的 `V_AV2` 与 `V_MS/VFW/FOURCC AV02`、MP4、IVF 和裸 OBU 顺序播放，并传递色彩与静态 HDR 元数据。删除整个目录即可停用，其他编码与播放功能不受影响。
+
+同目录的 `av2.conf` 可调解码线程数与帧级并行深度，缺省为自动。AV2 仍属实验性软件解码，早期草案码流可能无法解码，也不支持硬件解码；4K 10 bit 24 fps 需要约 9 至 11 个线程满载，详见 [AV2 运行库说明](tools/core-build/overlays/av2/README.md)。
 
 ## 四类包的关系
 

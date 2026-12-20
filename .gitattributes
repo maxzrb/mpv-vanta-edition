@@ -31,6 +31,8 @@ tools/**/*.264 binary
 tools/**/*.av3a binary
 tools/**/*.bin binary
 tools/**/*.iamf binary
+tools/core-build/overlays/av2/fate/samples/*.ivf binary
+tools/core-build/overlays/av2/fate/samples/*.obu binary
 tools/**/*.mkv binary
 tools/**/*.mp4 binary
 tools/**/*.pcm binary
