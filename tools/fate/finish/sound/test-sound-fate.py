@@ -4,6 +4,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -128,7 +129,12 @@ def source_channels(player):
 def output_channels(player):
     """等待并读取音频输出协商后的声道数。"""
     value = player.get('audio-out-params/channel-count')
-    return int(value) if value else 0
+    if value:
+        return int(value)
+    devices = player.get('user-data/audio-devices')
+    if isinstance(devices, dict) and devices.get('output_channels'):
+        return int(devices['output_channels'])
+    return 0
 
 
 def channel_policy(player):
@@ -525,6 +531,125 @@ def scenario_spatial_mode_cycle(session, spec):
     return line, observations
 
 
+def scenario_omniphony_formats(session, spec):
+    """真实解码 E-AC-3、TrueHD、DTS 与 IAMF，核对对象渲染和双耳输出。"""
+    player = session.open('main')
+    samples = session.root / 'tools/fate/finish/sound/samples'
+
+    def load_sample(path):
+        command(player, 'set_property', 'pause', True)
+        wait(player, 'pause', True)
+        log_offset = player.log.stat().st_size if player.log.is_file() else 0
+        command(player, 'loadfile', str(path), 'replace')
+        wait(player, 'path', lambda value: value and Path(value).resolve() == path.resolve())
+        wait(player, 'current-tracks/audio', lambda value: isinstance(value, dict)
+             and value.get('codec'))
+        wait(player, 'audio-params', lambda value: isinstance(value, dict)
+             and value.get('samplerate', 0) > 0)
+        command(player, 'set_property', 'loop-file', 'inf')
+        return log_offset
+
+    def log_since(offset):
+        if not player.log.is_file():
+            return ''
+        with player.log.open('rb') as handle:
+            handle.seek(offset)
+            return handle.read().decode('utf-8', errors='replace')
+
+    def wait_log_output(offset, channels, timeout=20):
+        """等待最终音频输出，而不是误把渲染器内部固定的 12 声道当作双耳输出。"""
+        deadline = time.monotonic() + timeout
+        pattern = re.compile(rf'\[cplayer\] AO: \[null\].*?\s{channels}ch(?: |$)')
+        while time.monotonic() < deadline:
+            text = log_since(offset)
+            if pattern.search(text):
+                return text
+            if player.process.poll() is not None:
+                raise RuntimeError('播放器在等待 Omniphony 输出时退出')
+            time.sleep(.025)
+        raise AssertionError(('Omniphony 最终输出声道', channels, log_since(offset)[-2000:]))
+
+    def enable_speakers(offset):
+        command(player, 'script-message-to', 'audio_passthrough', 'set', 'speakers')
+        wait(player, 'user-data/audio-passthrough/mode', 'speakers')
+        wait(player, 'ad', 'orender')
+        wait(player, 'current-tracks/audio/decoder', 'orender', timeout=20)
+        command(player, 'set_property', 'pause', False)
+        wait(player, 'pause', False)
+        text = wait_log_output(offset, 12)
+        time.sleep(.3)
+        state = stable_audio(player)
+        state['log_channels'] = 12
+        assert 'render failed' not in text.lower(), text[-2000:]
+        command(player, 'set_property', 'pause', True)
+        wait(player, 'pause', True)
+        return state
+
+    try:
+        samples_to_check = [
+            ('eac3', samples / 'omniphony-eac3.mkv'),
+            ('truehd', samples / 'omniphony-truehd.mkv'),
+            ('dts', samples / 'omniphony-dts.mkv'),
+            ('iamf', samples / 'omniphony-iamf.iamf'),
+        ]
+        observations = {}
+        for name, path in samples_to_check:
+            offset = load_sample(path)
+            observations[name] = enable_speakers(offset)
+
+        offset = load_sample(samples / 'omniphony-eac3.mkv')
+        command(player, 'script-message-to', 'audio_passthrough', 'set', 'binaural')
+        wait(player, 'user-data/audio-passthrough/mode', 'binaural')
+        wait(player, 'ad', 'orender')
+        wait(player, 'current-tracks/audio/decoder', 'orender', timeout=20)
+        command(player, 'set_property', 'pause', False)
+        wait(player, 'pause', False)
+        wait_log_output(offset, 2)
+        time.sleep(.3)
+        binaural = stable_audio(player)
+        binaural['log_channels'] = 2
+        command(player, 'script-message-to', 'audio_passthrough', 'set', 'off')
+        wait(player, 'user-data/audio-passthrough/mode', 'off')
+
+        # 同一内封文件连续换轨，覆盖真实 aid 观察器、旧轨道元数据和新换轨接管旧事务。
+        offset = load_sample(samples / 'omniphony-tracks.mkv')
+        command(player, 'script-message-to', 'audio_passthrough', 'set', 'speakers')
+        wait(player, 'user-data/audio-passthrough/mode', 'speakers')
+        command(player, 'set_property', 'pause', False)
+        wait(player, 'pause', False)
+        wait_log_output(offset, 12)
+        process_id = player.process.pid
+        track_sequence = [(1, 'eac3'), (2, 'truehd'), (3, 'dts'), (2, 'truehd'), (1, 'eac3')] * 2
+        for aid, codec in track_sequence:
+            command(player, 'set_property', 'aid', aid)
+            wait(player, 'current-tracks/audio/id', aid)
+            wait(player, 'current-tracks/audio/codec', codec)
+            wait(player, 'current-tracks/audio/decoder', 'orender', timeout=20)
+            wait(player, 'seeking', False)
+            wait(player, 'user-data/audio-passthrough/mode', 'speakers')
+            time.sleep(.15)
+            assert player.process.pid == process_id
+            switched = stable_audio(player)
+            assert switched['decoder'] == 'orender' and switched['output'] == 12, switched
+        command(player, 'script-message-to', 'audio_passthrough', 'set', 'off')
+        wait(player, 'user-data/audio-passthrough/mode', 'off')
+        wait(player, 'current-tracks/audio/decoder', lambda value: value != 'orender', timeout=20)
+    finally:
+        session.close(player)
+
+    def render(name):
+        item = observations[name]
+        return f"{name}={item['decoder']}/{item['log_channels']}"
+
+    line = (
+        'omniphony-formats: '
+        + ' '.join(render(name) for name in ('eac3', 'truehd', 'dts', 'iamf'))
+        + f" binaural={binaural['decoder']}/{binaural['log_channels']}"
+        + ' tracks=eac3>truehd>dts>truehd>eac3/x2 pid=kept output=12'
+    )
+    return line, {'formats': observations, 'binaural': binaural}
+
+
 def scenario_auto_mode_restore(session, spec):
     """菜单升混和空间生成器自动开启音箱模式后，关闭时应恢复原模式。"""
     player = session.open('main')
@@ -785,6 +910,7 @@ SCENARIO_FUNCTIONS = {
     'layout-track-switch': scenario_layout_track_switch,
     'eq-mono-volume-chain': scenario_eq_mono_volume_chain,
     'spatial-mode-cycle': scenario_spatial_mode_cycle,
+    'omniphony-formats': scenario_omniphony_formats,
     'auto-mode-restore': scenario_auto_mode_restore,
     'close-reopen-clean': scenario_close_reopen_clean,
 }
@@ -848,6 +974,8 @@ def run_one(work, name, root):
     try:
         info = win32process.STARTUPINFO()
         info.lpDesktop = desktop
+        info.dwFlags |= win32process.STARTF_USESHOWWINDOW
+        info.wShowWindow = win32con.SW_HIDE
         args = [
             sys.executable, '-B', '-X', 'utf8', str(Path(__file__).resolve()),
             str(work), name, desktop, str(root),
@@ -953,4 +1081,7 @@ if __name__ == '__main__':
                 )
                 raise
     else:
+        sys.path.insert(0, str(ROOT / 'tools'))
+        from run_hidden import ensure_hidden_desktop
+        ensure_hidden_desktop()
         main()

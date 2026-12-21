@@ -100,6 +100,7 @@ defaults = {
 	text_border = 1.2,
 	border_radius = 4,
 	theme = 'gulf-blue',
+	ui_color = 'theme',
 	color = '',
 	opacity = '',
 	animation_duration = 100,
@@ -340,10 +341,10 @@ function update_config()
 		config.opacity.chapters = config_defaults.opacity.chapters
 	end
 
-	-- 主题注册表提供统一强调色；color= 仍可作为最后一级精确覆盖。
+	-- 主题注册表提供统一界面强调色；菜单主题由 menu_theme 独立控制。
 	local selected_theme = Theme.get(options.theme)
 	local theme_colors = {}
-	for key, value in pairs(Theme.to_color_overrides(selected_theme)) do
+	for key, value in pairs(Theme.to_ui_color_overrides(selected_theme)) do
 		theme_colors[key] = serialize_rgba(value).color
 	end
 
@@ -362,6 +363,31 @@ function update_config()
 	end
 	config.color = table_assign({}, config_defaults.color, theme_colors, custom_colors)
 	config.theme = selected_theme
+	-- ui_color 只覆盖播放器界面的强调色。菜单使用 Menu.lua 自己的六套主题，
+	-- 因此这里不再写入 menu_*，也不把自定义色扩散到菜单。
+	local ui_color = tostring(options.ui_color or 'theme'):gsub('^#', ''):upper()
+	if ui_color ~= 'THEME' and not Theme.normalize_hex(ui_color) then
+		msg.warn('未知界面配色，恢复跟随主题：' .. tostring(options.ui_color))
+		ui_color = 'THEME'
+	end
+	options.ui_color = ui_color == 'THEME' and 'theme' or ui_color
+	if ui_color ~= 'THEME' then
+		for key, value in pairs(Theme.custom_ui_color_overrides(ui_color)) do
+			config.color[key] = serialize_rgba(value).color
+		end
+	end
+	config.color.timeline_progress = config.color.match
+	local effective_ui_accent = config.color.match:sub(5, 6) .. config.color.match:sub(3, 4)
+		.. config.color.match:sub(1, 2)
+	mp.set_property('user-data/uosc/ui-color', options.ui_color)
+	mp.set_property('user-data/uosc/ui-accent', effective_ui_accent)
+	mp.set_property_native('user-data/uosc/ui-colors', {
+		accent = effective_ui_accent,
+		match = effective_ui_accent,
+		heatmap = effective_ui_accent,
+		chapter = effective_ui_accent,
+		timeline_progress = effective_ui_accent,
+	})
 
 	-- Global color shorthands
 	fg, bg = config.color.foreground, config.color.background
@@ -379,17 +405,24 @@ function update_config()
 end
 update_config()
 
-function persist_uosc_option(name, value)
+function persist_uosc_options(values)
 	local config_path = mp.command_native({'expand-path', '~~/script-opts/uosc.conf'})
-	local ok, err = safe_file.update_options(config_path, {[name] = value})
+	local ok, err = safe_file.update_options(config_path, values)
 	if not ok then
 		msg.error('无法保存 uosc 设置：' .. tostring(err))
 		-- 等调用方的正常提示显示完本轮，再明确提示当前选择尚未保存。
 		mp.add_timeout(0, function() mp.osd_message('设置已生效，但未能保存；原配置保留，请稍后重试', 4) end)
 		return false
 	end
-	msg.info(string.format('已保存 uosc 设置：%s=%s', name, tostring(value)))
+	local saved = {}
+	for name, value in pairs(values) do saved[#saved + 1] = name .. '=' .. tostring(value) end
+	table.sort(saved)
+	msg.info('已保存 uosc 设置：' .. table.concat(saved, '，'))
 	return true
+end
+
+function persist_uosc_option(name, value)
+	return persist_uosc_options({[name] = value})
 end
 
 -- Default menu items

@@ -222,3 +222,43 @@ mp.add_hook("on_load", 5, function()
         mp.set_property("stream-open-filename", opts.server .. "/stream?m3u&link=" .. urlencode(url))
     end
 end)
+
+local torrent_info_shown = false
+local torrent_info_timer
+
+mp.register_script_message("toggle-info", function()
+    if torrent_info_timer then
+        torrent_info_timer:kill()
+        torrent_info_timer = nil
+    end
+    if torrent_info_shown then
+        torrent_info_shown = false
+        mp.set_property_native("user-data/torrent-info", {visible = false})
+        mp.osd_message("", 0)
+        return
+    end
+
+    local source = mp.get_property("path", "")
+    local title = mp.get_property("media-title", "")
+    local is_torrent = source:match("^magnet:") ~= nil or source:find("%.torrent") ~= nil
+    local detail
+    if is_torrent then
+        detail = "磁链任务：" .. (title ~= "" and title or "正在读取")
+        detail = detail .. "\nTorrServer：" .. opts.server
+    else
+        detail = "当前不是磁链任务"
+    end
+    torrent_info_shown = true
+    mp.set_property_native("user-data/torrent-info", {
+        visible = true,
+        active = is_torrent,
+        title = title,
+        server = opts.server,
+    })
+    mp.osd_message(detail, 5)
+    torrent_info_timer = mp.add_timeout(5, function()
+        torrent_info_timer = nil
+        torrent_info_shown = false
+        mp.set_property_native("user-data/torrent-info", {visible = false})
+    end)
+end)

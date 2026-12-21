@@ -10,6 +10,7 @@ local guard_ok, guard_module = pcall(dofile, mp.find_config_file('script-modules
     or mp.command_native({'expand-path','~~/script-modules/audio-switch-guard.lua'}))
 local audio_guard = guard_ok and guard_module.new(mp, msg) or {
     is_local_source = function() return true end,
+    can_resync_audio_switch = function() return true end,
     arm = function() end,
 }
 
@@ -221,6 +222,12 @@ local passthrough_check_empty_count = 0
 local passthrough_check_not_before = 0
 local run_passthrough_check
 local fallback_to_pcm
+local current_track_matches
+local valid_aid
+local switch_seq = 0
+local active_switch = nil
+local reload_state = nil
+local own_seek = nil
 
 local function clear_passthrough_check()
     if passthrough_check_timer then
@@ -251,6 +258,10 @@ end
 run_passthrough_check = function()
     local mode = effective_mode(o.mode)
     if not mode_data(mode).spdif or not media_loaded() then return end
+    if active_switch and not current_track_matches(active_switch.aid) then
+        passthrough_check_empty_count = 0
+        return
+    end
 
     local eligible, codec = mode_accepts_current_codec(mode)
     if not eligible then return end
@@ -278,69 +289,317 @@ run_passthrough_check = function()
 end
 
 -- 解码器只在打开音轨时选，换模式后重开当前音轨。
--- 同步重建与网络换轨保护共用同一 aid 事务，避免读头倒退或误跳下一集。
-local reload_timer, reselecting = nil, false
-local audio_switch_sync_timer, pending_audio_switch = nil, nil
-local audio_switch_sync_ready, last_aid = false, nil
+-- 换轨、重载和零点重定位共用同一 aid 事务，避免把旧轨道元数据当成新轨道。
+local SWITCH_SETTLE_DELAY = 0.01
+local SWITCH_TRACK_WAIT_TIMEOUT = 0.15
+local RELOAD_DELAY = 0.05
+local SYNC_SEEK_START_TIMEOUT = 0.35
+local SYNC_SEEK_TIMEOUT = 0.75
 
-local function valid_aid(value)
+local reload_timer, reselecting = nil, false
+local track_reapply_timer = nil
+local switch_timer = nil
+local audio_switch_sync_ready, last_aid = false, nil
+local apply_mode
+local align_once
+
+valid_aid = function(value)
     return value ~= nil and value ~= false and tostring(value) ~= ''
         and tostring(value) ~= 'no'
 end
 
+current_track_matches = function(aid)
+    local track = mp.get_property_native('current-tracks/audio')
+    return type(track) == 'table' and valid_aid(track.id)
+        and tostring(track.id) == tostring(aid)
+        and type(track.codec) == 'string' and track.codec ~= ''
+end
+
+local function clear_reload_timer()
+    local had = reload_timer ~= nil
+    if reload_timer then
+        reload_timer:kill()
+        reload_timer = nil
+    end
+    reload_state = nil
+    return had
+end
+
 local function command_quiet(...)
-    local ok, err = pcall(mp.commandv, ...)
+    local ok, result, err = pcall(mp.commandv, ...)
+    if not ok then err = result end
+    ok = ok and result ~= false and not (result == nil and err ~= nil)
     if not ok then msg.verbose('音频链重建步骤跳过：' .. tostring(err)) end
+    return ok
+end
+
+local function clear_reapply_timer()
+    if reapply_timer then
+        reapply_timer:kill()
+        reapply_timer = nil
+    end
+end
+
+local function clear_track_reapply_timer()
+    if track_reapply_timer then
+        track_reapply_timer:kill()
+        track_reapply_timer = nil
+    end
+end
+
+local function clear_switch_timer()
+    if switch_timer then
+        switch_timer:kill()
+        switch_timer = nil
+    end
 end
 
 local function clear_audio_switch_sync()
-    if audio_switch_sync_timer then
-        audio_switch_sync_timer:kill()
-        audio_switch_sync_timer = nil
+    if own_seek then own_seek.pending = nil end
+    switch_seq = switch_seq + 1
+    clear_switch_timer()
+    active_switch = nil
+end
+
+-- 只跨过播放器自己发出的 seek，命令返回时真正的 seek 可能尚未入队。
+local function clear_own_seek()
+    if not own_seek then return end
+    if own_seek.timer then own_seek.timer:kill() end
+    own_seek.pending = nil
+    own_seek = nil
+end
+
+-- 用户主动跳转应接管这次对齐，仍保留待处理的音轨重建。
+local function user_seek_took_over(owner)
+    if not owner.start_pos then return false end
+    local pos = mp.get_property_number('time-pos')
+    if not pos then return false end
+    local elapsed = math.max(0, mp.get_time() - owner.start_time)
+    local tolerance = math.max(1.5, math.abs(owner.start_speed) * elapsed + 1.0)
+    if math.abs(pos - owner.start_pos) > tolerance then
+        if active_switch and active_switch.gen == owner.gen then
+            active_switch.aligned = true
+        end
+        clear_own_seek()
+        return true
     end
-    pending_audio_switch = nil
+    return false
+end
+
+local function release_own_seek(owner)
+    if user_seek_took_over(owner) then return end
+    local pending = owner.pending
+    clear_own_seek()
+    if pending and pending.stage ~= 'reload' then align_once(pending) end
+end
+
+local function activate_own_seek(owner, busy)
+    if user_seek_took_over(owner) then return end
+    if busy then owner.busy = true end
+    if owner.phase == 'active' then return end
+    if owner.timer then owner.timer:kill() end
+    owner.phase = 'active'
+    owner.timer = mp.add_timeout(SYNC_SEEK_TIMEOUT, function()
+        if own_seek == owner then clear_own_seek() end
+    end)
+end
+
+align_once = function(sw)
+    if sw.aligned or sw.gen ~= file_generation or sw.seq ~= switch_seq
+        or not media_loaded() or mp.get_property('aid', '') ~= sw.aid
+        or not audio_guard.can_resync_audio_switch()
+        or not mp.get_property_bool('seekable', false) then return end
+
+    -- 更新的换轨只替换待处理对齐；首个 seek 事件仍可能属于旧命令。
+    if own_seek then
+        own_seek.pending = sw
+        return
+    end
+    if mp.get_property_bool('seeking', false) then return end
+
+    -- 精确零点 seek 让解码器重新对齐视频时钟，适用于 demuxer 预读拒绝内部刷新。
+    sw.aligned = true
+    local owner = {
+        gen = sw.gen, seq = sw.seq, aid = sw.aid, phase = 'starting',
+        start_pos = mp.get_property_number('time-pos'),
+        start_speed = mp.get_property_number('speed', 1),
+        start_time = mp.get_time(),
+    }
+    own_seek = owner
+    msg.verbose('换轨后重新对齐当前播放位置')
+    local ok = command_quiet('seek', '0', 'relative+exact')
+    if own_seek ~= owner then return end
+    if not ok then
+        clear_own_seek()
+    elseif mp.get_property_bool('seeking', false) then
+        activate_own_seek(owner, true)
+    elseif owner.phase == 'starting' then
+        owner.timer = mp.add_timeout(SYNC_SEEK_START_TIMEOUT, function()
+            if own_seek ~= owner or owner.phase ~= 'starting' then return end
+            if mp.get_property_bool('seeking', false) then
+                activate_own_seek(owner, true)
+            else
+                owner.timer = mp.add_timeout(0.001, function()
+                    if own_seek ~= owner or owner.phase ~= 'starting' then return end
+                    if mp.get_property_bool('seeking', false) then
+                        activate_own_seek(owner, true)
+                    else
+                        release_own_seek(owner)
+                    end
+                end)
+            end
+        end)
+    end
+end
+
+local function finish_own_seek(restarted)
+    local owner = own_seek
+    if not owner then return end
+    if mp.get_property_bool('seeking', false) then
+        activate_own_seek(owner, true)
+    elseif owner.phase == 'active' and (owner.busy or restarted) then
+        release_own_seek(owner)
+    end
+end
+
+mp.register_event('seek', function()
+    local owner = own_seek
+    if not owner then return end
+    if owner.seen or owner.gen ~= file_generation then
+        clear_own_seek()
+    else
+        owner.seen = true
+        activate_own_seek(owner, mp.get_property_bool('seeking', false))
+    end
+end)
+
+local function execute_audio_reselect(sw)
+    -- 延迟重建只能在原事务仍然有效时执行，避免把用户刚选中的音轨改回旧轨。
+    if sw.gen ~= file_generation or sw.seq ~= switch_seq
+        or not media_loaded() or mp.get_property('aid', '') ~= sw.aid then
+        return
+    end
+    local aid = sw.aid
+    if not audio_guard.is_local_source() then audio_guard.arm(aid) end
+    reselecting = true
+    command_quiet('set', 'aid', 'no')
+    command_quiet('set', 'aid', tostring(aid))
+    reselecting = false
+    sw.stage = 'done'
+    align_once(sw)
+end
+
+local function settle_audio_switch(sw, reload_due)
+    if active_switch ~= sw or sw.gen ~= file_generation or sw.seq ~= switch_seq then return end
+    clear_switch_timer()
+    clear_track_reapply_timer()
+    if not media_loaded() or mp.get_property('aid', '') ~= sw.aid then
+        active_switch = nil
+        return
+    end
+
+    if not current_track_matches(sw.aid) then
+        -- 旧轨道元数据不能用于重建；只等待一次，超时则按当前状态对齐。
+        local remaining = SWITCH_TRACK_WAIT_TIMEOUT - (mp.get_time() - sw.started)
+        if remaining > 0.000001 then
+            sw.stage = 'wait'
+            switch_timer = mp.add_timeout(remaining, function() settle_audio_switch(sw) end)
+        else
+            sw.stage = 'late'
+            align_once(sw)
+        end
+        return
+    end
+
+    -- 解码器和设备通知可能在等待期间到达，重建前再应用一次最新音轨计划。
+    local mode_reload = apply_mode(normalize_mode(o.mode), false, true, true)
+    if active_switch ~= sw or sw.gen ~= file_generation or sw.seq ~= switch_seq then return end
+    local need_reload = (sw.need_reload or mode_reload) and o.reload_current and not selected_asio()
+    if need_reload and not reload_due then
+        sw.need_reload = true
+        sw.stage = 'reload'
+        switch_timer = mp.add_timeout(RELOAD_DELAY, function()
+            settle_audio_switch(sw, true)
+        end)
+        return
+    end
+
+    active_switch = nil
+    if need_reload then
+        execute_audio_reselect(sw)
+    else
+        sw.stage = 'done'
+        align_once(sw)
+    end
+end
+
+local function schedule_switch_settle(sw)
+    if active_switch ~= sw or sw.stage == 'reload' then return end
+    clear_switch_timer()
+    local elapsed = mp.get_time() - sw.started
+    local wait = SWITCH_SETTLE_DELAY - elapsed
+    if wait <= 0 then
+        settle_audio_switch(sw)
+    else
+        switch_timer = mp.add_timeout(wait, function()
+            settle_audio_switch(sw)
+        end)
+    end
 end
 
 local function arm_audio_switch_sync(aid)
+    local inherited_reload = (active_switch ~= nil and active_switch.gen == file_generation
+        and active_switch.need_reload == true)
+    if clear_reload_timer() then inherited_reload = true end
+    clear_track_reapply_timer()
     clear_audio_switch_sync()
     audio_guard.arm(aid)
-    if not audio_guard.is_local_source() then return end
-    pending_audio_switch = { aid = tostring(aid), started = mp.get_time() }
-    audio_switch_sync_timer = mp.add_timeout(0.01, function()
-        audio_switch_sync_timer = nil
-        local pending = pending_audio_switch
-        pending_audio_switch = nil
-        if not pending or not media_loaded() or not audio_guard.is_local_source() then return end
-        local current = mp.get_property_native('aid')
-        if not valid_aid(current) or tostring(current) ~= pending.aid then return end
-        if not mp.get_property_bool('seekable', false)
-            or mp.get_property_bool('seeking', false) then return end
-        -- 精确零点重定位让解码器重新对齐到当前位置，避免已选音轨仍停在缓存旧读头。
-        msg.verbose('换轨后重新对齐当前播放位置')
-        command_quiet('seek', '0', 'relative+exact')
-    end)
+
+    local sw = {
+        gen = file_generation,
+        seq = switch_seq,
+        aid = tostring(aid),
+        started = mp.get_time(),
+        need_reload = inherited_reload,
+        stage = 'wait',
+    }
+    active_switch = sw
+    if current_track_matches(sw.aid) then
+        schedule_switch_settle(sw)
+    else
+        switch_timer = mp.add_timeout(SWITCH_TRACK_WAIT_TIMEOUT, function()
+            settle_audio_switch(sw)
+        end)
+    end
 end
 
 local function reload_audio_chain()
-    if not o.reload_current or not media_loaded() or reload_timer then return end
-    reload_timer = mp.add_timeout(0.05, function()
+    if not o.reload_current or not media_loaded() then return end
+    if active_switch and active_switch.gen == file_generation then
+        active_switch.need_reload = true
+        return
+    end
+    if reload_timer then return end
+    local state = { gen = file_generation, seq = switch_seq }
+    reload_state = state
+    reload_timer = mp.add_timeout(RELOAD_DELAY, function()
         reload_timer = nil
+        if reload_state ~= state or state.gen ~= file_generation
+            or state.seq ~= switch_seq or active_switch then return end
+        reload_state = nil
+        -- 延迟期间音轨可能已被用户改写，必须重新读取当前轨道再重建。
         local track = mp.get_property_native('current-tracks/audio')
         local aid = track and track.id
         if not valid_aid(aid) or mp.get_property('aid', '') ~= tostring(aid) then return end
-        if not audio_guard.is_local_source() then audio_guard.arm(aid) end
-        reselecting = true
-        command_quiet('set', 'aid', 'no')
-        command_quiet('set', 'aid', tostring(aid))
-        reselecting = false
-        if audio_guard.is_local_source() and mp.get_property_bool('seekable', false)
-            and not mp.get_property_bool('seeking', false) then
-            command_quiet('seek', '0', 'relative+exact')
-        end
+        execute_audio_reselect({
+            gen = state.gen,
+            seq = state.seq,
+            aid = tostring(aid),
+        })
     end)
 end
 
-local function apply_mode(mode, show_osd, reload_now)
+apply_mode = function(mode, show_osd, reload_now, defer_reload)
     local requested = normalize_mode(mode)
     local asio_blocked = effective_mode(requested) ~= requested
     mode = effective_mode(requested)
@@ -387,7 +646,9 @@ local function apply_mode(mode, show_osd, reload_now)
     end
     publish_state(requested)
 
-    if reload_now then
+    local needs_reload = reload_now and media_loaded() and o.reload_current
+        and not selected_asio()
+    if needs_reload and not defer_reload then
         reload_audio_chain()
     end
 
@@ -406,16 +667,15 @@ local function apply_mode(mode, show_osd, reload_now)
             mp.osd_message('音频直通已开启 · ' .. preset.label, 2.4)
         end
     end
+    return needs_reload
 end
 
 fallback_to_pcm = function(codec, output_format)
     if not mode_data(effective_mode(o.mode)).spdif then return end
 
     clear_passthrough_check()
-    if reapply_timer then
-        reapply_timer:kill()
-        reapply_timer = nil
-    end
+    clear_reapply_timer()
+    clear_track_reapply_timer()
 
     o.mode = 'off'
     persist_mode('off')
@@ -432,12 +692,17 @@ fallback_to_pcm = function(codec, output_format)
 end
 
 local function schedule_reapply(delay, reload_now)
-    if reapply_timer then
-        reapply_timer:kill()
-        reapply_timer = nil
-    end
+    clear_reapply_timer()
     reapply_timer = mp.add_timeout(delay or 0.05, function()
         reapply_timer = nil
+        apply_mode(normalize_mode(o.mode), false, reload_now)
+    end)
+end
+
+local function schedule_track_reapply(delay, reload_now)
+    clear_track_reapply_timer()
+    track_reapply_timer = mp.add_timeout(delay or 0.01, function()
+        track_reapply_timer = nil
         apply_mode(normalize_mode(o.mode), false, reload_now)
     end)
 end
@@ -494,14 +759,29 @@ end)
 -- 换轨后按新音轨的声道类型重算布局，避免立体声扩展的输出布局带到下一轨。
 local previous_kind
 mp.observe_property('current-tracks/audio', 'native', function(_, track)
+    if reselecting then return end
     if type(track) == 'table' then
         local kind = upmix_core.kind(track)
-        if kind ~= previous_kind and o.mode == 'speakers' then
+        local kind_changed = kind ~= previous_kind
+        previous_kind = kind
+        publish_state(normalize_mode(o.mode))
+        if active_switch and active_switch.gen == file_generation then
+            if active_switch.stage ~= 'reload' and current_track_matches(active_switch.aid) then
+                schedule_switch_settle(active_switch)
+            end
+            return
+        end
+        if kind_changed and o.mode == 'speakers' then
             schedule_reapply(0, false)
         end
-        previous_kind = kind
+        if valid_aid(track.id) then
+            -- 轨道对象变化只刷新输出参数；换轨重开由 aid 事务统一负责。
+            schedule_track_reapply(0.01, false)
+        end
+    else
+        publish_state(normalize_mode(o.mode))
+        if active_switch and active_switch.gen == file_generation then return end
     end
-    publish_state(normalize_mode(o.mode))
     if mode_data(effective_mode(o.mode)).spdif then
         mark_passthrough_settling(0.8)
         schedule_passthrough_check(0.8)
@@ -516,6 +796,7 @@ mp.observe_property('audio-out-params/format', 'string', function(_, format)
 end)
 
 mp.observe_property('current-ao','string',function() publish_state(normalize_mode(o.mode)) end)
+mp.observe_property('seeking','native',function() finish_own_seek() end)
 
 mp.observe_property('aid', 'native', function(_, value)
     local previous = last_aid
@@ -529,9 +810,11 @@ mp.observe_property('aid', 'native', function(_, value)
 end)
 
 mp.register_event('start-file', function()
+    clear_own_seek()
     audio_switch_sync_ready, last_aid = false, nil
+    clear_reload_timer()
+    clear_track_reapply_timer()
     clear_audio_switch_sync()
-    if reload_timer then reload_timer:kill() reload_timer = nil end
     if mode_data(effective_mode(o.mode)).spdif then
         mark_passthrough_settling(1.0)
     end
@@ -548,12 +831,15 @@ end)
 
 mp.register_event('playback-restart', function()
     audio_switch_sync_ready = true
+    finish_own_seek(true)
     schedule_passthrough_check(0.2)
 end)
 
 mp.register_event('end-file', function()
+    clear_own_seek()
     audio_switch_sync_ready = false
-    if reload_timer then reload_timer:kill() reload_timer = nil end
+    clear_reload_timer()
+    clear_track_reapply_timer()
     clear_audio_switch_sync()
 end)
 

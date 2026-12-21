@@ -136,7 +136,7 @@ class Player:
                                          '--ontop=no', '--save-position-on-quit=no', '--save-watch-history=no'],
                                         cwd=cwd or ROOT, env=env,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        creationflags=(4 if before_resume else 0) | (subprocess.CREATE_NO_WINDOW if desktop is not None else 0))
+                                        creationflags=(4 if before_resume else 0) | subprocess.CREATE_NO_WINDOW)
         if before_resume:
             try:
                 before_resume(self.process)
@@ -235,7 +235,8 @@ def color_tests():
         subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                         '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-t', '6',
                         '-pix_fmt', fmt, '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '20', '-x265-params', params, '-color_primaries', prim, '-color_trc', transfer,
-                        '-colorspace', matrix, '-color_range', 'tv', str(media)], check=True, timeout=60)
+                        '-colorspace', matrix, '-color_range', 'tv', str(media)], check=True, timeout=60,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
         player = Player(['--config-dir=' + str(ROOT / 'portable_config'), '--ao=null', '--hwdec=no', str(media)], name)
         try:
             player.wait_video()
@@ -334,4 +335,6 @@ def main():
 
 
 if __name__ == '__main__':
+    from run_hidden import ensure_hidden_desktop
+    ensure_hidden_desktop()
     main()

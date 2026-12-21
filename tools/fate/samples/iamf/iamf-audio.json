@@ -25,13 +25,15 @@
       "name": "seek-quarter-half",
       "source": "tone.mp4",
       "start": "0.25",
-      "end": "0.75"
+      "end": "0.75",
+      "output": "speakers"
     },
     {
       "name": "seek-tail",
       "source": "tone.mp4",
       "start": "0.9",
-      "end": "1.0"
+      "end": "1.0",
+      "output": "speakers"
     }
   ]
 }

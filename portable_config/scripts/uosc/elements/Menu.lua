@@ -308,7 +308,8 @@ function Menu:update(data)
             if not item.items and (item_data.checked ~= nil or item.icon == 'check_box'
                 or item.icon == 'check_box_outline_blank' or item.icon == 'check'
                 or (item.active ~= nil and not item.icon and not self.track_panel and
-                    (self.type == 'cb1-settings' or self.type == 'audio_passthrough'
+                    (self.type == 'cb1-settings' or self.type == 'audio_passthrough' or self.type == 'ui-appearance'
+                    or self.type == 'reference-white'
                     or self.type == 'menu-appearance' or self.type == 'vst3' or self.type == 'spatial' or self.type == 'beq-menu' or self.type == 'audio-devices'))) then
                 local on = item.active == true or item.icon == 'check_box' or item.icon == 'check'
                 item.active, item.bold = on, on

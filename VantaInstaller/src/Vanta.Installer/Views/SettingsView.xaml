@@ -118,7 +118,7 @@
                     <StackPanel>
                         <TextBlock Text="界面配色" Style="{StaticResource CardTitleStyle}" />
                         <TextBlock Style="{StaticResource CardDescStyle}">
-                            色号统一读取 portable_config\script-opts\uosc-themes.json；这里只保存主题 ID，避免章节、进度、音量和菜单高亮出现近似色差。
+                            色号统一读取 portable_config\script-opts\uosc-themes.json；预设覆盖进度条、时间轴、音量、速度、按钮和章节，右键菜单继续使用独立菜单主题。
                         </TextBlock>
 
                         <Grid Margin="0,14,0,0">

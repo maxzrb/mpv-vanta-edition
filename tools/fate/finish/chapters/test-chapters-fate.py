@@ -693,6 +693,8 @@ def run_parent(selected=None):
             )
             startup = win32process.STARTUPINFO()
             startup.lpDesktop = desktop_name
+            startup.dwFlags |= win32process.STARTF_USESHOWWINDOW
+            startup.wShowWindow = win32con.SW_HIDE
             child_args = [
                 sys.executable,
                 "-B",

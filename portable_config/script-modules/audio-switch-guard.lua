@@ -77,6 +77,10 @@ function M.new(mp, msg)
         return a ~= false and b ~= false and (a == true or b == true)
     end
 
+    local function can_resync_audio_switch()
+        return is_local_source()
+    end
+
     local function is_network_source()
         if get('demuxer-via-network') == true then return true end
         for _, key in ipairs({ 'path', 'stream-open-filename' }) do
@@ -319,6 +323,7 @@ function M.new(mp, msg)
     publish('idle')
     return {
         is_local_source = is_local_source,
+        can_resync_audio_switch = can_resync_audio_switch,
         arm = arm,
         state = function()
             return { phase = last_phase, armed = armed ~= nil, retrying = retry ~= nil }

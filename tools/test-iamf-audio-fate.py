@@ -79,7 +79,7 @@ def main():
         log = run / f'{name}.log'
         command = [
             str(mpv), '--no-config', '--load-scripts=no', '--no-video',
-            '--ad-orender-output=binaural', '--ao=pcm',
+            '--ad-orender-output=' + case.get('output', 'binaural'), '--ao=pcm',
             f'--ao-pcm-file={output}', '--msg-level=all=v',
             f'--log-file={log}',
         ]

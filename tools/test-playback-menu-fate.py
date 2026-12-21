@@ -57,7 +57,8 @@ def main():
                    'spatial-core', 'vision-refresh', 'beq-curve', 'beq-match', 'vision-nscale', 'vision-monitor-presets', 'startup-logo-bounds', 'media-format-info']:
         shutil.copyfile(config / 'script-modules' / (module + '.lua'), work / 'script-modules' / (module + '.lua'))
     rates = subprocess.check_output([ROOT / 'luajit.exe', FATE / 'samples/display-rate.lua',
-                                     work / 'script-modules/vision-refresh.lua'], cwd=work, encoding='utf-8')
+                                     work / 'script-modules/vision-refresh.lua'], cwd=work, encoding='utf-8',
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
     (work / 'display-rate.txt').write_text(rates, encoding='utf-8', newline='\n')
     assert rates == (FATE / 'ref/display-rate').read_text(encoding='utf-8'), rates
     prefs = work / 'files/color-pipeline-preferences.json'
@@ -177,7 +178,8 @@ def main():
         wait(p, 'video-target-params/cb1-mapping', 'sdr')
         lines.append('CB1=sdr gamma2.2 peak=200 contrast=40000')
         for action, kind in [('cb1-settings', 'cb1-settings'), ('open-audio-passthrough-menu', 'audio_passthrough'),
-                             ('playback-diagnostics', 'playback-diagnostics'), ('menu-appearance', 'menu-appearance')]:
+                             ('playback-diagnostics', 'playback-diagnostics'), ('ui-appearance', 'ui-appearance'),
+                             ('menu-appearance', 'menu-appearance')]:
             p.command('script-message-to', 'uosc', action)
             wait(p, MENU + 'context/type', kind)
             wait(p, MENU + 'rects', bool)
@@ -236,7 +238,8 @@ def main():
     audio = work / 'stream.eac3'
     ff = root / 'runtimes/ffmpeg'
     subprocess.run([ff / 'ffmpeg.exe', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', SAMPLE['audio'],
-                    '-ac', '6', '-c:a', 'eac3', '-frames:a', str(SAMPLE['packets']), audio], cwd=work, check=True)
+                    '-ac', '6', '-c:a', 'eac3', '-frames:a', str(SAMPLE['packets']), audio], cwd=work, check=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
     with session('switch', '--no-video', str(audio)) as p:
         wait(p, 'current-tracks/audio/decoder', 'eac3')
         pid = p.process.pid
@@ -264,9 +267,10 @@ def main():
         wav = work / (mode + '.wav')
         subprocess.run([root / 'mpv.com', '--no-config', '--no-terminal', '--ad=orender', '--no-video',
                         '--ad-orender-output=' + mode, '--audio-channels=auto', '--ao=pcm', '--ao-pcm-file=' + str(wav),
-                        audio], cwd=work, check=True, timeout=20)
+                        audio], cwd=work, check=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
         result = subprocess.check_output([ff / 'ffprobe.exe', '-v', 'error', '-of', 'json', '-show_entries',
-                                          'stream=channels,duration_ts,sample_rate', wav], cwd=work)
+                                          'stream=channels,duration_ts,sample_rate', wav], cwd=work,
+                                         creationflags=subprocess.CREATE_NO_WINDOW)
         stream = json.loads(result)['streams'][0]
         lines.append('{0} channels={channels} frames={duration_ts} rate={sample_rate}'.format(mode, **stream))
     # 缺组件时即使工作目录有完整渲染器，也只能回到原生解码。
@@ -279,7 +283,7 @@ def main():
     log = work / 'fallback.log'
     subprocess.run([isolated / 'mpv.com', '--no-config', '--no-terminal', '--load-scripts=no', '--ad=orender',
                     '--ao=null', '--ao-null-untimed', '--no-video', '--log-file=' + str(log), audio],
-                   cwd=work, check=True, timeout=20)
+                   cwd=work, check=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
     diagnostic = log.read_text(encoding='utf-8', errors='replace')
     assert 'Omniphony initialization failed' in diagnostic and 'Selected decoder: eac3' in diagnostic, log
     lines.append('missing renderer fallback=eac3')
@@ -291,4 +295,6 @@ def main():
 
 
 if __name__ == '__main__':
+    from run_hidden import ensure_hidden_desktop
+    ensure_hidden_desktop()
     main()

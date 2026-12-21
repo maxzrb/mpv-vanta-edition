@@ -88,6 +88,8 @@ local category_icons = {
     ['视频滤镜']={'tune','FDBA74'}, ['最小化']={'remove','CBD5E1'}, ['退出程序']={'logout','F87171'},
 }
 local numeric=require 'lib/number_editor'
+local Theme=require 'lib/theme'
+local input_available, input = pcall(require, 'mp.input')
 local appearance
 local settings=require 'lib/playback_settings'
 local function playback_items()
@@ -170,6 +172,185 @@ mp.register_script_message('menu-appearance-set', function(key, value)
             end
         end
     end
+end)
+
+local function normalize_ui_color(value)
+	value = trim(tostring(value or ''))
+	local hex = value:gsub('^#', ''):upper()
+	if hex:match('^[0-9A-F][0-9A-F][0-9A-F]$') then
+		return hex:sub(1, 1):rep(2) .. hex:sub(2, 2):rep(2) .. hex:sub(3, 3):rep(2)
+	end
+	local normalized = Theme.normalize_hex(hex)
+	if normalized then return normalized end
+	local r, g, b = value:match('^%s*(%d+)%s*,%s*(%d+)%s*,%s*(%d+)%s*$')
+	r, g, b = tonumber(r), tonumber(g), tonumber(b)
+	if r and g and b and r <= 255 and g <= 255 and b <= 255 then
+		return string.format('%02X%02X%02X', r, g, b)
+	end
+end
+
+local function apply_ui_custom_color(value, announce)
+	local normalized = normalize_ui_color(value)
+	if not normalized then
+		mp.osd_message('颜色格式无效，请输入 #RRGGBB、RRGGBB 或 R,G,B', 4)
+		return false
+	end
+	if not persist_uosc_option('ui_color', normalized) then return false end
+	options.ui_color = normalized
+	handle_options({ui_color = true})
+	if announce then
+		mp.osd_message('界面配色：#' .. normalized, 3)
+	end
+	return true
+end
+
+local function apply_ui_theme(theme_id, announce)
+	local matched
+	local palettes = Theme.list()
+	for _, palette in ipairs(palettes) do
+		if palette.id == theme_id then
+			matched = palette
+			break
+		end
+	end
+	if not matched then
+		mp.osd_message('未知界面配色：' .. tostring(theme_id), 3)
+		return false
+	end
+	if not persist_uosc_options({theme = matched.id, ui_color = 'theme'}) then return false end
+	options.theme = matched.id
+	options.ui_color = 'theme'
+	handle_options({theme = true, ui_color = true})
+	if announce then
+		mp.osd_message('界面配色：' .. matched.display_name .. ' #' .. matched.accent, 3)
+	end
+	return true
+end
+
+local function open_ui_appearance()
+	local current_theme = options.theme or ''
+	local custom_color = options.ui_color or 'theme'
+	local custom_active = custom_color ~= 'theme'
+	local items = {
+		{title='Vanta 预设配色', hint='菜单主题独立', selectable=false, muted=true, bold=true, separator=true},
+	}
+	local palettes = Theme.list()
+	for _, palette in ipairs(palettes) do
+		local active = not custom_active and palette.id == current_theme
+		items[#items + 1] = {
+			title=palette.display_name,
+			hint='#' .. palette.accent .. (active and ' · 当前' or ''),
+			active=active,
+			bold=active,
+			keep_open=true,
+			icon=active and 'radio_button_checked' or 'radio_button_unchecked',
+			value={'script-message-to', 'uosc', 'ui-appearance-theme', palette.id},
+		}
+	end
+	items[#items + 1] = {title='自定义颜色', selectable=false, muted=true, bold=true, separator=true}
+	items[#items + 1] = {
+		title='自定义 RGB / HEX…',
+		hint=custom_active and ('#' .. custom_color) or nil,
+		active=custom_active,
+		icon=custom_active and 'radio_button_checked' or 'edit',
+		value={'script-message-to', 'uosc', 'ui-appearance-custom'},
+	}
+	open_command_menu({type='ui-appearance', title='界面配色（菜单除外）', items=items})
+end
+
+mp.register_script_message('ui-appearance', open_ui_appearance)
+
+mp.register_script_message('ui-appearance-theme', function(theme_id)
+	if apply_ui_theme(theme_id, true) and Menu:is_open('ui-appearance') then
+		open_ui_appearance()
+	end
+end)
+
+mp.register_script_message('ui-appearance-custom', function()
+	if not input_available then
+		mp.osd_message('当前核心不支持文本输入', 3)
+		return
+	end
+	local current = options.ui_color or 'theme'
+	local default = current == 'theme' and '' or '#' .. current
+	input.get({
+		prompt='输入界面强调色（RGB：255,128,0；HEX：#FF8000）',
+		default_text=default,
+		submit=function(text)
+			apply_ui_custom_color(text, true)
+		end,
+	})
+end)
+
+-- 兼容上一版临时入口，已有外部快捷键无需改配置。
+mp.register_script_message('progress-appearance', open_ui_appearance)
+mp.register_script_message('progress-appearance-set', function(value)
+	if value == 'theme' then
+		if apply_ui_theme(options.theme or '', true) and Menu:is_open('ui-appearance') then
+			open_ui_appearance()
+		end
+		return
+	end
+	if apply_ui_custom_color(value, true) and Menu:is_open('ui-appearance') then
+		open_ui_appearance()
+	end
+end)
+mp.register_script_message('progress-appearance-custom', function()
+	mp.commandv('script-message-to', 'uosc', 'ui-appearance-custom')
+end)
+
+local reference_white_refresh_timer
+local function open_reference_white_menu()
+	local control = mp.get_property_native('user-data/color-target/reference_control', {}) or {}
+	local kind = control.kind == 'hdr' and 'hdr' or 'sdr'
+	local value = tonumber(control.value)
+	local override = control.override or 'auto'
+	local label = kind == 'hdr' and 'HDR 输出峰值' or 'SDR 参考白'
+	local mode_label = kind == 'hdr' and 'HDR 输出' or 'SDR 输出'
+	local items = {
+		{title=mode_label, hint=label, selectable=false, muted=true, bold=true, separator=true},
+		{title='当前值', hint=value and (tostring(value) .. ' nit') or '读取中', selectable=false},
+		{title='+1 nit', hint='Ctrl+Up', keep_open=true, value={'script-message', 'reference-white-step', '1'}},
+		{title='-1 nit', hint='Ctrl+Down', keep_open=true, value={'script-message', 'reference-white-step', '-1'}},
+		{title='+5 nit', keep_open=true, value={'script-message', 'reference-white-step', '5'}},
+		{title='-5 nit', keep_open=true, value={'script-message', 'reference-white-step', '-5'}},
+		{title='+10 nit', keep_open=true, value={'script-message', 'reference-white-step', '10'}},
+		{title='-10 nit', keep_open=true, value={'script-message', 'reference-white-step', '-10'}},
+		{title='自动', active=override == 'auto', keep_open=true,
+			icon=override == 'auto' and 'radio_button_checked' or 'radio_button_unchecked',
+			value={'script-message', 'reference-white-auto'}},
+		{title='自定义…', value={'script-message-to', 'uosc', 'reference-white-custom'}},
+	}
+	open_command_menu({
+		type='reference-white',
+		title='输出峰值／参考白',
+		items=items,
+	})
+end
+
+mp.register_script_message('reference-white-menu', open_reference_white_menu)
+mp.register_script_message('reference-white-refresh', function()
+	if reference_white_refresh_timer then reference_white_refresh_timer:kill() end
+	reference_white_refresh_timer = mp.add_timeout(.03, function()
+		reference_white_refresh_timer = nil
+		if Menu:is_open('reference-white') then open_reference_white_menu() end
+	end)
+end)
+mp.register_script_message('reference-white-custom', function()
+	if not input_available then
+		mp.osd_message('当前核心不支持文本输入', 3)
+		return
+	end
+	local control = mp.get_property_native('user-data/color-target/reference_control', {}) or {}
+	local current = tonumber(control.value) and tostring(math.floor(control.value + .5)) or ''
+	mp.commandv('script-message-to', 'uosc', 'close-menu')
+	input.get({
+		prompt='输入当前输出峰值或 SDR 参考白（10～10000 nit）',
+		default_text=current,
+		submit=function(text)
+			mp.commandv('script-message', 'reference-white-set', text)
+		end,
+	})
 end)
 
 mp.register_script_message('playback-diagnostics', function()

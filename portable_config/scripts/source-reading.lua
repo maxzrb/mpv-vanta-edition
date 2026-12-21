@@ -94,9 +94,9 @@ local function apply()
     local stream=path:match('^https?://') or path:match('^edl://')
     mp.set_property_native('user-data/source-reading',{mode=o.mode,network=net})
     if path=='' then return end
-    local values={cache='yes',['demuxer-max-bytes']=net and '1024MiB' or '150MiB',
-        ['demuxer-max-back-bytes']=net and '256MiB' or '50MiB',
-        ['demuxer-readahead-secs']=net and '60' or '1',['cache-pause-wait']=net and (stream and '0.5' or '3') or '1',
+    local values={cache='yes',['demuxer-max-bytes']=net and '384MiB' or '150MiB',
+        ['demuxer-max-back-bytes']=net and '64MiB' or '50MiB',
+        ['demuxer-readahead-secs']=net and '120' or '1',['cache-pause-wait']=net and (stream and '0.5' or '3') or '1',
         ['cache-pause-initial']='no'}
     for name,value in pairs(values) do
         local info=mp.get_property_native('option-info/'..name,{})

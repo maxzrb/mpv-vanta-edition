@@ -1,6 +1,7 @@
 """在不同 Win32 桌面并发运行完整配置，固定样片和可观察结果逐项对照。"""
 from pathlib import Path
 import json
+import re
 import runpy
 import shutil
 import struct
@@ -368,6 +369,8 @@ def check(player, name, work, desktop, rounds, peers):
             wait(player, 'audio-params', lambda a: a and a['samplerate'] > 0)
             stats.append('two-dubs=2>1>off>2')
         elif name == 'frame-review':
+            # 初始定位的 seeking 标志可能晚于 time-pos 更新；未结束时会吞掉逐帧命令。
+            wait(player, 'seeking', False)
             cmd('frame-back-step')
             before = wait(player, 'time-pos', lambda p: p is not None and 0.9 < p < 1)
             wait(player, 'seeking', False)
@@ -1284,6 +1287,8 @@ def check(player, name, work, desktop, rounds, peers):
             load_media(episodes / 'Show.S01E01.mkv')
             wait(player, 'current-tracks/audio', lambda track: track is not None)
             wait(player, 'audio-params/samplerate', 48000)
+            # 每次播放检查都从稳定中段起跑，避免恰好从片尾剩余不足 0.25 秒。
+            seek(1.0)
             original = player.get('aid')
             assert original not in (None, False, 'no'), original
             cmd('set_property', 'aid', 'no')
@@ -1299,6 +1304,7 @@ def check(player, name, work, desktop, rounds, peers):
             cmd('set_property', 'aid', original)
             wait(player, 'current-tracks/audio/id', original)
             wait(player, 'audio-params/samplerate', 48000)
+            seek(1.0)
             before = player.get('time-pos')
             cmd('set_property', 'pause', False)
             wait(player, 'time-pos', lambda pos: pos is not None and
@@ -1793,6 +1799,501 @@ def check(player, name, work, desktop, rounds, peers):
             final = shoot('final')
             assert mean_difference(final[2], base[2]) <= 1.0
             stats.append('orientation=hflip>hvflip>clear rotate=90>reset vf=kept')
+        elif name == 'menu-shortcuts':
+            config = Path(player.get('config-dir'))
+            progress_prefs = config / 'script-opts/uosc.conf'
+            themes = json.loads((ROOT / 'portable_config/script-opts/uosc-themes.json')
+                                .read_text(encoding='utf-8'))['palettes']
+
+            def read_prefs():
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    try:
+                        return progress_prefs.read_text(encoding='utf-8')
+                    except (FileNotFoundError, PermissionError):
+                        time.sleep(.025)
+                raise TimeoutError(progress_prefs)
+
+            def wait_prefs_contains(*needles):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    text = read_prefs()
+                    if all(needle in text for needle in needles):
+                        return text
+                    time.sleep(.025)
+                raise TimeoutError((progress_prefs, needles, read_prefs()))
+
+            cmd('script-message-to', 'uosc', 'menu-appearance-set', 'menu_theme', 'obsidian')
+            wait_prefs_contains('menu_theme=obsidian')
+
+            def log_after(offset, text, timeout=8):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    with player.log.open('rb') as log:
+                        log.seek(offset)
+                        if text.encode('utf-8') in log.read():
+                            return
+                    time.sleep(.025)
+                raise TimeoutError(text)
+
+            def wait_new_file(folder, before, timeout=20):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    new = [path for path in folder.glob('*') if path not in before]
+                    complete = [path for path in new if path.stat().st_size > 0]
+                    if complete:
+                        return complete[0]
+                    time.sleep(.05)
+                raise TimeoutError(folder)
+
+            def probe(path):
+                result = subprocess.check_output([
+                    str(ROOT / 'runtimes/ffmpeg/ffprobe.exe'), '-v', 'error',
+                    '-show_entries', 'format=duration:stream=codec_name,width,height',
+                    '-of', 'json', str(path),
+                ], text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW)
+                return json.loads(result)
+
+            for root in ('打开', '文件', '导航', '画面', '视频', '音频', '字幕',
+                         '着色器', '视频滤镜', '工具', '界面'):
+                cmd('script-message-to', 'uosc', 'show-submenu', root)
+                wait(player, MENU + 'context/path', root)
+                wait(player, MENU + 'context/count', lambda value: value is not None and value > 0)
+                close_menu()
+
+            cmd('script-message-to', 'uosc', 'ui-appearance-theme', 'gulf-blue')
+            wait(player, 'user-data/uosc/ui-color', 'theme')
+            wait(player, 'user-data/uosc/ui-accent', '56E5F1')
+            select('界面', '界面配色…')
+            wait(player, MENU + 'type', 'ui-appearance')
+            wait(player, MENU + 'context/count', lambda value: value is not None and value >= 14)
+            info = player.get(MENU + 'context')
+            cmd('keypress', 'HOME')
+            wait(player, MENU + 'context/index', 2)
+            titles = []
+            info = player.get(MENU + 'context')
+            while True:
+                titles.append(info['title'])
+                if info['index'] >= info['count']:
+                    break
+                cmd('keypress', 'DOWN')
+                info = wait(player, MENU + 'context', lambda value: value and value['index'] > info['index'])
+            preset_names = [palette.get('installerName', palette['name']) for palette in themes]
+            assert all(name in titles for name in preset_names), (preset_names, titles)
+            cmd('keypress', 'HOME')
+            wait(player, MENU + 'context/index', 2)
+            info = player.get(MENU + 'context')
+            for _ in range(info['count']):
+                if info['title'] == '熔岩橙':
+                    break
+                cmd('keypress', 'DOWN')
+                last = info['index']
+                info = wait(player, MENU + 'context', lambda value: value and value['index'] != last)
+            assert info['title'] == '熔岩橙', info
+            cmd('keypress', 'ENTER')
+            wait(player, 'user-data/uosc/ui-color', 'theme')
+            wait(player, 'user-data/uosc/ui-accent', 'FF6A3D')
+            wait(player, 'user-data/uosc/ui-colors', lambda value: isinstance(value, dict)
+                 and set(value.values()) == {'FF6A3D'})
+            wait(player, MENU + 'context',
+                 lambda value: value and value['title'] == '熔岩橙'
+                 and value.get('active') is True and value.get('icon') == 'radio_button_checked')
+            wait_prefs_contains('theme=lava-orange', 'ui_color=theme', 'menu_theme=obsidian')
+            close_menu()
+
+            for palette in themes:
+                cmd('script-message-to', 'uosc', 'ui-appearance-theme', palette['id'])
+                wait(player, 'user-data/uosc/ui-color', 'theme')
+                wait(player, 'user-data/uosc/ui-accent', palette['accent'])
+
+            cmd('script-message-to', 'uosc', 'menu-appearance-set', 'menu_theme', 'amber')
+            cmd('script-message-to', 'uosc', 'ui-appearance-theme', 'gulf-blue')
+            wait(player, 'user-data/uosc/ui-accent', '56E5F1')
+            wait_prefs_contains('theme=gulf-blue', 'ui_color=theme', 'menu_theme=amber')
+
+            cmd('script-message-to', 'uosc', 'ui-appearance-custom')
+            wait(player, 'user-data/mpv/console/open', True)
+            for key in '12,171,52':
+                cmd('keypress', key)
+            cmd('keypress', 'ENTER')
+            wait(player, 'user-data/uosc/ui-color', '0CAB34')
+            wait(player, 'user-data/uosc/ui-accent', '0CAB34')
+            wait(player, 'user-data/uosc/ui-colors', lambda value: isinstance(value, dict)
+                 and set(value.values()) == {'0CAB34'})
+            wait(player, 'user-data/mpv/console/open', False)
+            wait_prefs_contains('theme=gulf-blue', 'ui_color=0CAB34')
+
+            cmd('script-message-to', 'uosc', 'ui-appearance-custom')
+            wait(player, 'user-data/mpv/console/open', True)
+            cmd('keypress', 'HOME')
+            cmd('keypress', 'CTRL+k')
+            for key in ('SHARP', 'a', 'b', 'c', 'd', 'e', 'f'):
+                cmd('keypress', key)
+            cmd('keypress', 'ENTER')
+            wait(player, 'user-data/uosc/ui-color', 'ABCDEF')
+            wait(player, 'user-data/uosc/ui-accent', 'ABCDEF')
+            wait(player, 'user-data/mpv/console/open', False)
+
+            cut_dir = config / 'files/cutfragments'
+            cut_before = set(cut_dir.glob('*'))
+            clip_start = 1.0 + i * .05
+            clip_end = clip_start + .2
+            seek(clip_start)
+            offset = player.log.stat().st_size
+            cmd('keypress', 'c')
+            log_after(offset, 'Marked 00:00:01.')
+            seek(clip_end)
+            offset = player.log.stat().st_size
+            cmd('keypress', 'c')
+            log_after(offset, 'Trim file successfully created:', 20)
+            clip = wait_new_file(cut_dir, cut_before)
+            clip_info = probe(clip)
+            clip_duration = float(clip_info['format']['duration'])
+            assert .1 <= clip_duration <= .35, clip_info
+            assert any(stream.get('codec_name') for stream in clip_info['streams']), clip_info
+
+            offset = player.log.stat().st_size
+            cmd('keypress', 'c')
+            log_after(offset, 'Marked 00:00:01.')
+            offset = player.log.stat().st_size
+            select('工具 > 剪辑片段', '清除标记')
+            log_after(offset, 'Cleared cut fragment')
+            offset = player.log.stat().st_size
+            cmd('keypress', 'a')
+            log_after(offset, 'Audio capturing is disabled')
+            offset = player.log.stat().st_size
+            cmd('keypress', 'a')
+            log_after(offset, 'Audio capturing is enabled')
+
+            animated_dir = config / 'files/animated'
+            animated_before = set(animated_dir.glob('*'))
+            gif_start = 1.0 + i * .05
+            gif_end = gif_start + .2
+            seek(gif_start)
+            offset = player.log.stat().st_size
+            cmd('keypress', 'w')
+            log_after(offset, 'GIF start:')
+            seek(gif_end)
+            offset = player.log.stat().st_size
+            cmd('keypress', 'W')
+            log_after(offset, 'GIF end:')
+            offset = player.log.stat().st_size
+            cmd('keypress', 'Ctrl+w')
+            log_after(offset, '.gif created.', 20)
+            gif = wait_new_file(animated_dir, animated_before)
+            gif_info = probe(gif)
+            assert any(stream.get('codec_name') == 'gif' for stream in gif_info['streams']), gif_info
+
+            subtitle_before = set(animated_dir.glob('*'))
+            offset = player.log.stat().st_size
+            cmd('script-message-to', 'mpv_animated', 'make_animated_with_subtitles')
+            log_after(offset, '.gif created.', 20)
+            subtitle_gif = wait_new_file(animated_dir, subtitle_before)
+            assert probe(subtitle_gif)['streams'][0]['codec_name'] == 'gif'
+
+            select('打开 > 网络视频', '磁链信息')
+            wait(player, 'user-data/torrent-info', lambda value: isinstance(value, dict)
+                 and value.get('visible') is True and value.get('active') is False)
+            cmd('script-message-to', 'mpv_torrserver', 'toggle-info')
+            wait(player, 'user-data/torrent-info/visible', False)
+
+            input_conf = (config / 'input.conf').read_text(encoding='utf-8')
+            loaded = {Path(name).stem.replace('-', '_') for name in player.get(
+                'user-data/config-script-loader/loaded') if name}
+            loaded.update(('context_menu', 'mpv_torrserver'))
+            targets = set()
+            for line in input_conf.splitlines():
+                if '#menu:' in line or '#!' in line:
+                    targets.update(re.findall(r'script-message-to\s+(\S+)', line))
+            assert targets <= loaded, (targets - loaded)
+            key_commands = {}
+            for line in input_conf.splitlines():
+                match = re.match(r'^\s*(\S+)\s+([^#]+)', line)
+                if not match or match.group(1).startswith('#'):
+                    continue
+                raw_key, command = match.groups()
+                parts = raw_key.split('+')
+                modifiers = {part.lower() for part in parts[:-1]}
+                key = parts[-1]
+                if len(key) == 1 and key.isupper():
+                    modifiers.add('shift')
+                    key = key.lower()
+                canonical = '+'.join(sorted(modifiers | {key.lower()}))
+                key_commands.setdefault(canonical, set()).add(command.strip())
+            conflicts = {key: commands for key, commands in key_commands.items()
+                         if len(commands) > 1}
+            assert not conflicts, conflicts
+            stats.append('menu=roots+ui presets=11 custom=RGB/HEX '
+                         'clip=file gif=file>subs torrent=info shortcuts=no-conflict')
+        elif name == 'ctrl-alt-case':
+            bindings = {b['key']: b['cmd'] for b in player.get('input-bindings')
+                        if b['section'] == 'default' and b['priority'] >= 0}
+            for letter in 'rvctsbm':
+                assert bindings['Ctrl+Alt+' + letter.upper()] == bindings['Ctrl+Alt+' + letter]
+            for letter, prop, choices in [('b', 'mini-progress', ('yes', 'no')),
+                                          ('m', 'time-display', ('total', 'remaining'))]:
+                key = 'user-data/uosc/' + prop
+                original = wait(player, key, lambda value: value in choices)
+                cmd('keypress', 'Ctrl+Alt+' + letter.upper())
+                wait(player, key, lambda value: value in choices and value != original)
+                cmd('keypress', 'Ctrl+Alt+' + letter)
+                wait(player, key, original)
+            original_trc = player.get('target-trc')
+            cmd('keypress', 'Ctrl+t')
+            wait(player, 'target-trc', lambda value: value != original_trc)
+            cmd('keypress', 'Ctrl+T')
+            wait(player, MENU + 'type', 'reference-white')
+            close_menu()
+            for _ in range(3):
+                if player.get('target-trc') == original_trc:
+                    break
+                cmd('keypress', 'Ctrl+t')
+                time.sleep(.05)
+            wait(player, 'target-trc', original_trc)
+            stats.append('Ctrl+Alt=R,V,C,T,S,B,M progress=roundtrip time=roundtrip Ctrl+t=trc Ctrl+T=menu')
+        elif name == 'cb1-controls':
+            path = '画面 > 色彩'
+            prefs = Path(player.get('config-dir')) / 'files/color-pipeline-preferences.json'
+            # 样片由 cb1-stability.mkv 原码流重复三次封装，P8.1 标记使静态滤镜实际参与切换。
+            def verify_guard(enabled):
+                seek(1.125)
+                offset = player.log.stat().st_size
+                cmd('frame-step')
+                wait(player, 'time-pos', lambda t: t and abs(t - 1.167) < .002)
+                wait(player, 'pause', True)
+                wait(player, 'video-target-params/cb1-mapping', 'sdr')
+                with player.log.open('rb') as log:
+                    log.seek(offset)
+                    trace = log.read().decode('utf-8', errors='replace')
+                assert 'CB1 SDR mapping:' in trace
+                if not enabled:
+                    assert 'CB1 stability pts=' not in trace
+                    return
+                frame = next(line for line in trace.splitlines() if 'CB1 stability pts=1.167000 ' in line)
+                assert 'guard=1 measured=1' in frame
+                return frame.split('curve=')[1]
+
+            wait(player, 'user-data/color-target/pipeline', 'hq')
+            wait(player, 'user-data/dv-map/mode', 'static')
+            wait(player, 'video-out-params/colormatrix', 'bt.2020-ncl')
+            cmd('keypress', 'Ctrl+Alt+R')
+            wait(player, 'user-data/color-target/pipeline', 'standard')
+            cmd('keypress', 'Ctrl+Alt+r')
+            wait(player, 'user-data/color-target/pipeline', 'cb1')
+            wait(player, 'user-data/dv-map/mode', 'dynamic')
+            wait(player, 'video-target-params/cb1-mapping', 'sdr')
+            wait(player, 'user-data/color-target/cb1_mapping', 'sdr')
+            wait(player, 'cb1-stability', True)
+            select(path, 'CB1 防跳变')
+            wait(player, 'cb1-stability', False)
+            wait(player, 'user-data/color-target/cb1_stability', False)
+            assert json.loads(prefs.read_text(encoding='utf-8'))['stability'] is False
+            wait(player, MENU + 'context/icon', 'radio_button_unchecked')
+            verify_guard(False)
+            cmd('keypress', 'ENTER')
+            wait(player, 'cb1-stability', True)
+            wait(player, MENU + 'context/icon', 'radio_button_checked')
+            assert json.loads(prefs.read_text(encoding='utf-8'))['stability'] is True
+            close_menu()
+            curve = verify_guard(True)
+            for mode in ('hq', 'standard'):
+                cmd('keypress', 'Ctrl+Alt+R')
+                wait(player, 'user-data/color-target/pipeline', mode)
+            wait(player, 'user-data/dv-map/preference', 'static')
+            cmd('script-message', 'color-custom', 'dvmap', 'mpv')
+            wait(player, 'user-data/color-target/custom/dvmap', 'mpv')
+            cmd('keypress', 'Ctrl+Alt+r')
+            wait(player, 'user-data/color-target/pipeline', 'cb1')
+            wait(player, 'video-target-params/cb1-mapping', 'sdr')
+            wait(player, 'user-data/color-target/custom/dvmap', 'auto')
+            cmd('script-message', 'color-custom', 'dvmap', 'cb1')
+            wait(player, 'user-data/color-target/custom/dvmap', 'cb1')
+            cmd('keypress', 'Ctrl+Alt+r')
+            wait(player, 'user-data/color-target/pipeline', 'hq')
+            wait(player, 'user-data/dv-map/mode', 'static')
+            wait(player, 'user-data/color-target/custom/dvmap', 'auto')
+            wait(player, 'cb1-sdr', False)
+            assert json.loads(prefs.read_text(encoding='utf-8'))['custom']['dvmap'] == 'auto'
+            stats.append('pipeline=hq>standard>cb1>hq>standard guard=off>on dvmap=auto curve=' + curve)
+        elif name == 'cb1-preferences':
+            wait(player, 'cb1-stability', False)
+            wait(player, 'user-data/color-target/cb1_stability', False)
+            prefs = Path(player.get('config-dir')) / 'files/color-pipeline-preferences.json'
+            if i == 0:
+                cmd('keypress', '2')
+                wait(player, 'user-data/color-target/custom/contrast', 1)
+                assert json.loads(prefs.read_bytes())['stability'] is True
+            setting('cb1-stability', True)
+            wait(player, 'user-data/color-target/cb1_stability', True)
+            cmd('script-message', 'cb1-stability', 'toggle')
+            wait(player, 'user-data/color-target/cb1_stability', False)
+            assert player.get('cb1-stability') is False and json.loads(prefs.read_bytes())['stability'] is False
+            stats.append('command-line=off external=on toggle=off reopen=off')
+        elif name == 'color-reference':
+            state = 'user-data/color-target/'
+            prefs = Path(player.get('config-dir')) / 'files/color-pipeline-preferences.json'
+
+            def display(mode, hdr, peak=1000):
+                cmd('set_property', 'user-data/display-info', {
+                    'uid': 'fate-reference', 'hdr-status': 'on' if hdr else 'unsupported',
+                    'hdr-supported': hdr, 'bit-depth': 10 if hdr else 8,
+                    'max-luminance': peak, 'min-luminance': .005,
+                })
+                cmd('set_property', 'user-data/display-color', {
+                    'mode': mode, 'identity': 'fate-reference', 'sdr_white_nits': 80,
+                    'bits': 10 if hdr else 8,
+                })
+
+            def choose_reference(title):
+                info = wait(player, MENU + 'context',
+                            lambda value: value and value.get('type') == 'reference-white'
+                            and value.get('count', 0) >= 8)
+                for _ in range(info['count']):
+                    if info['title'] == title:
+                        break
+                    cmd('keypress', 'DOWN')
+                    last = info['index']
+                    info = wait(player, MENU + 'context',
+                                lambda value: value and value.get('type') == 'reference-white'
+                                and value['index'] != last)
+                assert info['title'] == title, info
+                cmd('keypress', 'ENTER')
+
+            def screenshot_brightness(label):
+                # 暂停时仅改色彩属性可能只刷新 OSD，先步进一帧强制重算当前视频帧。
+                before = player.get('time-pos')
+                cmd('frame-step')
+                wait(player, 'time-pos', lambda value: value is not None
+                     and before is not None and value > before + 1e-5)
+                wait(player, 'seeking', False)
+                time.sleep(.1)
+                image = work / f'color-reference-{i}-{label}.png'
+                cmd('screenshot-to-file', str(image), 'window')
+                deadline = time.monotonic() + 8
+                while not image.exists() or image.stat().st_size == 0:
+                    assert time.monotonic() < deadline
+                    time.sleep(.03)
+                width, height = struct.unpack('>II', image.read_bytes()[16:24])
+                raw = subprocess.check_output([
+                    str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-v', 'error', '-i', str(image),
+                    '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
+                ], timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+                pixels = []
+                for y in range(height // 2 - 8, height // 2 + 8):
+                    for x in range(width // 2 - 8, width // 2 + 8):
+                        offset = (y * width + x) * 3
+                        pixels.extend(raw[offset:offset + 3])
+                return sum(pixels) / len(pixels)
+
+            cmd('script-message', 'color-pipeline', 'hq')
+            display('wcg', False)
+            cmd('script-message', 'color-select', 'sdr')
+            wait(player, state + 'mode', lambda value: value in ('sdr', 'sdr-acm'))
+            wait(player, state + 'reference_control/kind', 'sdr')
+            wait(player, state + 'reference_control/property', 'hdr-reference-white')
+            cmd('set_property', 'osd-level', 0)
+            # 用跨度足够的两个参考白取值核对真实像素变化，1 nit 的差异不作为像素门槛。
+            cmd('script-message', 'reference-white-set', '40')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 40)
+            baseline_brightness = screenshot_brightness('sdr-40')
+            select('画面 > HDR', '输出峰值／参考白…')
+            wait(player, MENU + 'type', 'reference-white')
+            close_menu()
+            cmd('keypress', 'Ctrl+T')
+            wait(player, MENU + 'type', 'reference-white')
+            wait(player, MENU + 'context/path', '{root}')
+            wait(player, MENU + 'context/count', lambda value: value and value >= 8)
+
+            cmd('keypress', 'HOME')
+            info = player.get(MENU + 'context')
+            titles = []
+            while True:
+                titles.append(info['title'])
+                if info['index'] >= info['count']:
+                    break
+                cmd('keypress', 'DOWN')
+                info = wait(player, MENU + 'context',
+                            lambda value: value and value['index'] > info['index'])
+            assert {'+1 nit', '-1 nit', '+5 nit', '-5 nit', '+10 nit', '-10 nit',
+                    '自动', '自定义…'} <= set(titles), titles
+            close_menu()
+
+            cmd('script-message', 'reference-white-set', '120')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 120)
+            wait(player, state + 'reference_control/value', lambda value: float(value) == 120)
+            wait(player, state + 'reference_control/override', 120)
+            cmd('script-message', 'reference-white-set', '200')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 200)
+            changed_brightness = screenshot_brightness('sdr-200')
+            assert abs(changed_brightness - baseline_brightness) > 2, (
+                baseline_brightness, changed_brightness)
+            cmd('script-message', 'reference-white-set', '120')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
+            cmd('keypress', 'Ctrl+Up')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 121)
+            cmd('keypress', 'Ctrl+Down')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
+
+            cmd('script-message-to', 'uosc', 'reference-white-menu')
+            wait(player, MENU + 'type', 'reference-white')
+            time.sleep(.1)
+            choose_reference('+1 nit')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 121)
+            wait(player, MENU + 'type', 'reference-white')
+            time.sleep(.1)
+            close_menu()
+            cmd('keypress', 'Ctrl+Down')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
+
+            cmd('script-message-to', 'uosc', 'reference-white-custom')
+            wait(player, 'user-data/mpv/console/open', True)
+            cmd('keypress', 'HOME')
+            cmd('keypress', 'CTRL+k')
+            for key in '130':
+                cmd('keypress', key)
+            cmd('keypress', 'ENTER')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 130)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 130)
+            wait(player, 'user-data/mpv/console/open', False)
+            cmd('script-message', 'reference-white-auto')
+            wait(player, 'hdr-reference-white', 'auto')
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 80)
+            wait(player, state + 'reference_control/override', 'auto')
+            cmd('script-message', 'reference-white-set', '130')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 130)
+
+            display('hdr', True)
+            cmd('script-message', 'color-select', 'hdr')
+            wait(player, state + 'reference_control/kind', 'hdr')
+            wait(player, state + 'reference_control/property', 'target-peak')
+            wait(player, 'video-target-params/gamma', lambda value: value in ('scrgb', 'pq'))
+            assert float(player.get('hdr-reference-white')) == 80
+            cmd('script-message', 'reference-white-set', '850')
+            wait(player, 'target-peak', lambda value: float(value) == 850)
+            wait(player, state + 'reference_control/value', lambda value: float(value) == 850)
+            assert float(player.get('hdr-reference-white')) == 80
+            cmd('keypress', 'Ctrl+Up')
+            wait(player, 'target-peak', lambda value: float(value) == 851)
+            cmd('keypress', 'Ctrl+Down')
+            wait(player, 'target-peak', lambda value: float(value) == 850)
+            cmd('script-message', 'reference-white-auto')
+            wait(player, 'target-peak', 'auto')
+            wait(player, state + 'reference_control/override', 'auto')
+            cmd('script-message', 'reference-white-set', '850')
+            wait(player, 'target-peak', lambda value: float(value) == 850)
+
+            display('wcg', False)
+            cmd('script-message', 'color-select', 'sdr')
+            wait(player, state + 'reference_control/kind', 'sdr')
+            wait(player, 'hdr-reference-white', lambda value: float(value) == 130)
+            display('hdr', True)
+            cmd('script-message', 'color-select', 'hdr')
+            wait(player, state + 'reference_control/kind', 'hdr')
+            wait(player, 'target-peak', lambda value: float(value) == 850)
+            saved = json.loads(prefs.read_text(encoding='utf-8'))['custom']
+            assert saved['sdr_white'] == 130 and saved['hdr_peak'] == 850, saved
+            stats.append('SDR=130 HDR=850 Ctrl+T=menu step=+1/-1 auto=ok custom=130 keys=Ctrl+Up/Down pixels=changed')
         elif name == 'color-save-conflict':
             # 先正常创建偏好，再占用文件，验证画面、菜单和磁盘一致回滚。
             import win32file
@@ -1806,12 +2307,20 @@ def check(player, name, work, desktop, rounds, peers):
                 win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE, None,
                 win32con.OPEN_EXISTING, 0, None)
             try:
+                offset = player.log.stat().st_size
                 cmd('keypress', '2')
+                cmd('script-message', 'cb1-stability', 'toggle')
                 deadline = time.monotonic() + 8
-                while '[e][color_target] 替换原文件失败' not in player.log.read_text(encoding='utf-8', errors='replace'):
-                    if time.monotonic() > deadline:
-                        raise TimeoutError('未收到预期的偏好提交失败')
-                    time.sleep(.025)
+                with player.log.open('rb') as log:
+                    while True:
+                        log.seek(offset)
+                        if log.read().count('[e][color_target] 替换原文件失败'.encode('utf-8')) == 2:
+                            break
+                        if time.monotonic() > deadline:
+                            raise TimeoutError('未收到本轮调色和防跳变偏好提交失败')
+                        time.sleep(.025)
+                assert player.get('cb1-stability') is True
+                assert player.get('user-data/color-target/cb1_stability') is True
                 assert player.get('contrast') == 1 and prefs.read_bytes() == baseline
                 assert player.get('user-data/color-target/custom/contrast') == 1
                 assert not list(prefs.parent.glob(prefs.name + '.tmp-*'))
@@ -1823,7 +2332,7 @@ def check(player, name, work, desktop, rounds, peers):
             cmd('keypress', 'CTRL+BS')
             wait(player, 'user-data/color-target/custom/contrast', 0)
             assert player.get('contrast') == 0 and json.loads(prefs.read_bytes())['custom']['contrast'] == 0
-            stats.append('contrast=1 locked=rollback disk=kept retry=2 reset=0')
+            stats.append('contrast=1 locked=rollback stability=rollback disk=kept retry=2 reset=0')
         elif name == 'pipeline-contrast-carry':
             wait(player, 'video-params/gamma', 'pq')
             cmd('vf', 'add', '@pipe-keep:lavfi=[hflip]')
@@ -1905,6 +2414,18 @@ def worker(work, name, desktop, rounds, peers):
             '--script-opts-append=webui-disable=yes', '--script-opts-append=window_foreground-enabled=no',
             '--no-ytdl', '--input-media-keys=no', '--focus-on=never', '--no-border', '--no-fullscreen', '--geometry=960x540',
             '--screenshot-format=png', '--hwdec=' + case['hwdec'], str(FATE / case['sample'])]
+    if name == 'cb1-controls':
+        args.insert(0, '--msg-level=vo/gpu-next=trace,vo/gpu-next/libplacebo=error')
+        (config / 'files/dv-map-preferences.json').write_text('{"mode":"static"}', encoding='utf-8')
+        (config / 'files/color-pipeline-preferences.json').write_text(
+            '{"pipeline":"hq","cb1":{"output":"sdr"},"custom":{"sdr":"auto","hdr":"auto"}}', encoding='utf-8')
+    if name == 'cb1-preferences':
+        args.insert(0, '--cb1-stability=no')
+        (config / 'files/color-pipeline-preferences.json').write_text(
+            '{"pipeline":"standard","stability":true}', encoding='utf-8')
+    if name == 'menu-shortcuts':
+        args.insert(0, '--script=' + str(ROOT / 'portable_config/scripts/mpv-torrserver.lua'))
+        args.insert(0, '--script-opts-append=mpv_torrserver-torrserver_init=no')
     if case.get('manual_queue'):
         args.insert(0, '--script-opts-append=autoload-disabled=yes')
     print(desktop, config, flush=True)
@@ -1914,11 +2435,53 @@ def worker(work, name, desktop, rounds, peers):
     finally:
         player.close()
     log = player.log.read_text(encoding='utf-8')
-    assert '[simple_mpv_webui]' not in log and '[mpv_torrserver]' not in log
+    if name == 'cb1-preferences':
+        # 去掉本次命令行覆盖，用同一份文件重新启动，确认菜单选择真正持久化。
+        args.remove('--cb1-stability=no')
+        reopened = Player(args, str(work / 'cb1-reopen'), executable=ROOT / 'mpv.exe', cwd=config, desktop=desktop)
+        try:
+            reopened.wait_video()
+            wait(reopened, 'user-data/color-target/cb1_stability', False)
+            assert reopened.get('cb1-stability') is False
+        finally:
+            reopened.close()
+        assert reopened.process.returncode == 0
+        log += reopened.log.read_text(encoding='utf-8')
+    if name == 'color-reference':
+        reopened = Player(args, str(work / 'color-reference-reopen'),
+                          executable=ROOT / 'mpv.exe', cwd=config, desktop=desktop)
+        try:
+            reopened.wait_video()
+            reopened.command('set_property', 'user-data/display-info', {
+                'uid': 'fate-reference', 'hdr-status': 'unsupported', 'hdr-supported': False,
+                'bit-depth': 8, 'max-luminance': 1000, 'min-luminance': .005,
+            })
+            reopened.command('set_property', 'user-data/display-color', {
+                'mode': 'wcg', 'identity': 'fate-reference', 'sdr_white_nits': 80, 'bits': 8,
+            })
+            wait(reopened, 'user-data/color-target/reference_control/kind', 'sdr')
+            wait(reopened, 'hdr-reference-white', lambda value: float(value) == 130)
+            reopened.command('set_property', 'user-data/display-info', {
+                'uid': 'fate-reference', 'hdr-status': 'on', 'hdr-supported': True,
+                'bit-depth': 10, 'max-luminance': 1000, 'min-luminance': .005,
+            })
+            reopened.command('set_property', 'user-data/display-color', {
+                'mode': 'hdr', 'identity': 'fate-reference', 'sdr_white_nits': 80, 'bits': 10,
+            })
+            reopened.command('script-message', 'color-select', 'hdr')
+            wait(reopened, 'user-data/color-target/reference_control/kind', 'hdr')
+            wait(reopened, 'target-peak', lambda value: float(value) == 850)
+        finally:
+            reopened.close()
+        assert reopened.process.returncode == 0
+        log += reopened.log.read_text(encoding='utf-8')
+    assert '[simple_mpv_webui]' not in log
+    if name != 'menu-shortcuts':
+        assert '[mpv_torrserver]' not in log
     assert f"[vo/gpu-next/{case['api']}] Initializing GPU context '{case['context']}'" in log
     errors = [line for line in log.splitlines() if '[e]' in line or '[f]' in line or 'Lua error:' in line]
     if name == 'color-save-conflict':
-        assert len(errors) == rounds and all(
+        assert len(errors) == 2 * rounds and all(
             '[e][color_target] 替换原文件失败（Windows 错误 ' in line and line.endswith(('5）', '32）', '33）'))
             for line in errors), errors
     elif name == 'missing-entry':
@@ -1942,6 +2505,8 @@ def batch(rounds, names, work):
             handle = win32service.CreateDesktop(desktop, 0, win32con.GENERIC_ALL, None)
             info = win32process.STARTUPINFO()
             info.lpDesktop = desktop
+            info.dwFlags |= win32process.STARTF_USESHOWWINDOW
+            info.wShowWindow = win32con.SW_HIDE
             args = [sys.executable, '-B', '-X', 'utf8', str(Path(__file__).resolve()),
                     str(work), name, desktop, str(rounds), ','.join(names)]
             process, thread, _, _ = win32process.CreateProcess(None, subprocess.list2cmdline(args),
@@ -1996,4 +2561,6 @@ if __name__ == '__main__':
                 (Path(folder) / (key + '.error')).write_text(traceback.format_exc(), encoding='utf-8')
                 raise
     else:
+        from run_hidden import ensure_hidden_desktop
+        ensure_hidden_desktop()
         main()

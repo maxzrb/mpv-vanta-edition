@@ -570,6 +570,8 @@ def run_parent(work_root, names):
         try:
             startup = win32process.STARTUPINFO()
             startup.lpDesktop = desktop_name
+            startup.dwFlags |= win32process.STARTF_USESHOWWINDOW
+            startup.wShowWindow = win32con.SW_HIDE
             args = [
                 sys.executable, '-B', '-X', 'utf8', str(Path(__file__).resolve()),
                 '--worker', str(case_dir), name, desktop_name,

@@ -245,7 +245,7 @@ function Volume:render()
 		icon_name, horizontal_shift = 'volume_down', height_half * 0.125
 	end
 	ass:icon(mute_rect.ax + width_half - horizontal_shift, mute_rect.ay + height_half, icon_size, icon_name,
-		{color = state.mute and config.color.menu_active or fg, opacity = visibility, align = 5}
+		{color = state.mute and config.color.match or fg, opacity = visibility, align = 5}
 	)
 	return ass
 end

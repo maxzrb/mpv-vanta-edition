@@ -513,6 +513,8 @@ def spawn_case(run_dir: Path, case_name: str):
     )
     startup = win32process.STARTUPINFO()
     startup.lpDesktop = desktop_name
+    startup.dwFlags |= win32process.STARTF_USESHOWWINDOW
+    startup.wShowWindow = win32con.SW_HIDE
     args = [
         sys.executable,
         "-B",

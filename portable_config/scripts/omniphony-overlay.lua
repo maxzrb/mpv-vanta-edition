@@ -1,7 +1,7 @@
 --[[
   声场对象视图（Omniphony 空间对象叠加层）。
 
-  Omniphony 0.7.0 把对象视图的渲染放进 orender.dll：这些 orender_overlay_* 接口是
+  Omniphony 0.8.0 把对象视图的渲染放进 orender.dll：这些 orender_overlay_* 接口是
   进程级单例、无会话句柄，ad_orender 解码器已经 LoadLibrary 了这份 DLL。本脚本用
   LuaJIT ffi 载入同一份 orender.dll，按帧取回 ASS 事件串，交给 mpv 的 osd-overlay
   画出来（解码线程不能自己发 osd-overlay）。这就是官方 ABI 注释里说的“Lua shim”。
@@ -181,7 +181,7 @@ local handlers = {
     heatmap = function() if lib then heatmap = lib.orender_overlay_toggle_heatmap() ~= 0 end publish() end,
     ['cycle-colormap'] = function() if lib then lib.orender_overlay_cycle_heatmap_colormap() end end,
     bands = function(v) if lib then lib.orender_overlay_adjust_heatmap_bands(tonumber(v) or 0) end end,
-    -- 兼容别家的样式消息：本运行时的 orender 0.7.0 没有 set_style，接受但忽略。
+    -- 兼容别家的样式消息：本运行时的 orender 0.8.0 没有 set_style，接受但忽略。
     ['mode-classic'] = function() msg.verbose('声场对象视图：本运行时无经典/声景样式切换') end,
     ['mode-soundscape'] = function() msg.verbose('声场对象视图：本运行时无经典/声景样式切换') end,
 }

@@ -87,7 +87,7 @@ public static partial class UoscThemeService
     }
 
     /// <summary>
-    /// 验证主题后写入 uosc.conf。仅替换 theme 一行，不改动其它配置，
+    /// 验证主题后写入 uosc.conf。切换预设时同时清除自定义界面色，
     /// 因此不产生备份（色板注册表 uosc-themes.json 本身已版本化，可随时换回）。
     /// </summary>
     public static void ApplyTheme(string configDirectory, string themeId)
@@ -108,25 +108,27 @@ public static partial class UoscThemeService
             .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace('\r', '\n');
         var lines = normalized.Split('\n').ToList();
-        var replaced = false;
+        SetOption(lines, ThemeLineRegex(), "theme", themeId);
+        SetOption(lines, UiColorLineRegex(), "ui_color", "theme");
+
+        File.WriteAllText(path, string.Join('\n', lines), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    /// <summary>替换指定选项；不存在时补在文件末尾并保留结尾换行。</summary>
+    private static void SetOption(List<string> lines, Regex regex, string name, string value)
+    {
         for (var i = 0; i < lines.Count; i++)
         {
-            if (!ThemeLineRegex().IsMatch(lines[i]))
+            if (!regex.IsMatch(lines[i]))
             {
                 continue;
             }
-            lines[i] = $"theme={themeId}";
-            replaced = true;
-            break;
+            lines[i] = $"{name}={value}";
+            return;
         }
 
-        if (!replaced)
-        {
-            var insertAt = lines.Count > 0 && lines[^1].Length == 0 ? lines.Count - 1 : lines.Count;
-            lines.Insert(insertAt, $"theme={themeId}");
-        }
-
-        File.WriteAllText(path, string.Join('\n', lines), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var insertAt = lines.Count > 0 && lines[^1].Length == 0 ? lines.Count - 1 : lines.Count;
+        lines.Insert(insertAt, $"{name}={value}");
     }
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]*$", RegexOptions.CultureInvariant)]
@@ -137,4 +139,7 @@ public static partial class UoscThemeService
 
     [GeneratedRegex(@"^\s*theme\s*=\s*([^#;\s]+)\s*(?:[#;].*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ThemeLineRegex();
+
+    [GeneratedRegex(@"^\s*ui_color\s*=\s*([^#;\s]+)\s*(?:[#;].*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UiColorLineRegex();
 }

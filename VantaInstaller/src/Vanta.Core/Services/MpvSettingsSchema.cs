@@ -192,13 +192,13 @@ public static class MpvSettingsSchema
                 DisplayName = "前向缓存内存上限",
                 Group = "缓存",
                 Type = MpvOptionType.Slider,
-                DefaultValue = "300MiB",
+                DefaultValue = "384MiB",
                 Min = 32,
-                Max = 1024,
+                Max = 384,
                 Step = 1,
                 ValueSuffix = "MiB",
                 DisplaySuffix = "MiB",
-                Description = "前向缓存允许使用的内存上限；实际预读还受下面的秒数限制。",
+                Description = "前向缓存允许使用的内存上限；与后向缓存合计控制在 448 MiB 内，实际预读还受下面的秒数限制。",
             },
             new()
             {
@@ -206,13 +206,13 @@ public static class MpvSettingsSchema
                 DisplayName = "后向缓存内存上限",
                 Group = "缓存",
                 Type = MpvOptionType.Slider,
-                DefaultValue = "50MiB",
+                DefaultValue = "64MiB",
                 Min = 0,
-                Max = 512,
+                Max = 64,
                 Step = 1,
                 ValueSuffix = "MiB",
                 DisplaySuffix = "MiB",
-                Description = "按字节限制已经读过并保留用于回退的数据；对应时长会随码率变化，0 表示不保留。",
+                Description = "按字节限制已经读过并保留用于回退的数据；与 384 MiB 前向缓存合计不超过 448 MiB，0 表示不保留。",
             },
             new()
             {

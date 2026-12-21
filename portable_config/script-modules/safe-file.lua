@@ -41,7 +41,8 @@ local function wide(path)
 end
 
 local function invalid(handle)
-    return handle == ffi.cast('void *', -1)
+    -- 指针返回值可能为 NULL 而不是 INVALID_HANDLE_VALUE；二者都不能继续传给文件 API。
+    return handle == nil or handle == ffi.cast('void *', 0) or handle == ffi.cast('void *', -1)
 end
 
 local function failure(action)
@@ -93,16 +94,26 @@ function M.read(path)
     if not windows then return nil, '可靠文件保存需要 Windows LuaJIT 接口' end
     local name = wide(path)
     if not name then return nil, '文件路径不是有效的 UTF-8' end
-    local handle = kernel.CreateFileW(name, 0x80000000, 7, nil, 3, 0x80, nil)
-    if invalid(handle) then
+    local handle
+    for attempt = 0, 2 do
+        handle = kernel.CreateFileW(name, 0x80000000, 7, nil, 3, 0x80, nil)
+        if not invalid(handle) then break end
         local code = tonumber(kernel.GetLastError())
         if code == 2 or code == 3 then return '', nil, false end
-        return nil, failure('读取文件失败')
+        if attempt == 2 then return nil, '读取文件失败（Windows 错误 ' .. code .. '）' end
+        kernel.Sleep(2 ^ attempt)
     end
     local size = ffi.new('int64_t[1]')
-    local ok = kernel.GetFileSizeEx(handle, size) ~= 0
+    local ok, size_error
+    for attempt = 0, 2 do
+        ok = kernel.GetFileSizeEx(handle, size) ~= 0
+        if ok then break end
+        size_error = tonumber(kernel.GetLastError())
+        if size_error ~= 6 or attempt == 2 then break end
+        kernel.Sleep(2 ^ attempt)
+    end
     if not ok then
-        local err = failure('读取状态文件大小失败')
+        local err = '读取状态文件大小失败（Windows 错误 ' .. tostring(size_error) .. '）'
         kernel.CloseHandle(handle)
         return nil, err
     end
@@ -150,7 +161,7 @@ local function acquire(path)
         second = (second * 65599 + byte) % 4294967296
     end
     local handle = kernel.CreateMutexW(nil, 0, wide(string.format('Local\\mpv-safe-file-%08x%08x', first, second)))
-    if handle == nil then return nil, failure('无法创建保存锁') end
+    if invalid(handle) then return nil, failure('无法创建保存锁') end
     local result = tonumber(kernel.WaitForSingleObject(handle, 8))
     if result ~= 0 and result ~= 0x80 then
         local err = result == 0x102 and '其他播放器正在保存，请稍后重试' or failure('无法获取保存锁')

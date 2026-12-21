@@ -53,5 +53,10 @@
   "split-clear-ownership": {"api": "vulkan", "context": "winvk", "hwdec": "no", "sample": "finish/health/samples/video.mkv"},
   "orientation-filter-combo": {"api": "d3d11", "context": "d3d11", "hwdec": "d3d11va-copy", "sample": "finish/health/samples/video.mkv"},
   "pipeline-contrast-carry": {"api": "vulkan", "context": "winvk", "hwdec": "no", "sample": "samples/cb1-cm4.mkv"},
-  "color-save-conflict": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/health/samples/video.mkv"}
+  "menu-shortcuts": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/health/samples/video.mkv"},
+  "ctrl-alt-case": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/health/samples/video.mkv"},
+  "cb1-controls": {"api": "d3d11", "context": "d3d11", "hwdec": "d3d11va", "sample": "samples/cb1-profile8.mkv"},
+  "cb1-preferences": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/cb1-cm4.mkv"},
+  "color-save-conflict": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/health/samples/video.mkv"},
+  "color-reference": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/hdr10-reference.mkv"}
 }

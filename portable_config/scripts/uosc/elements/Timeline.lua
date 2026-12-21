@@ -446,7 +446,7 @@ function Timeline:render()
 	-- Progress
 	local function draw_progress()
 		ass:rect(fax, fay, fbx, fby, {
-			color = config.color.match,
+			color = config.color.timeline_progress or config.color.match,
 			opacity = bar_visibility * config.opacity.position,
 			radius = bar_height / 2,
 		})
@@ -455,7 +455,7 @@ function Timeline:render()
 	-- 播放圆点始终最后绘制，避免缓冲斜纹或热图侵入圆点内部。
 	local function draw_progress_knob()
 		ass:circle(fbx, fay + (fby - fay) / 2, math.max(3, bar_height * 1.2), {
-			color = config.color.match,
+			color = config.color.timeline_progress or config.color.match,
 			opacity = visibility * config.opacity.position,
 		})
 	end

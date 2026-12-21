@@ -213,8 +213,7 @@ local function render_segments(ass, x, y, segments, visibility, max_width, scale
 		shadow = 0,
 		bold = false,
 	}
-	local hero_accent = config.color.menu_active or config.color.match
-		or config.color.menu_foreground or fg
+	local hero_accent = config.color.match or config.color.accent or fg
 	-- 记录可点击文本（如码率）的命中区域，供 render 注册鼠标事件
 	local click_hits = {}
 	local function visual_group(segment)

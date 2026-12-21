@@ -10,6 +10,7 @@ CB1=sdr gamma2.2 peak=200 contrast=40000
 open=cb1-settings
 open=audio_passthrough
 open=playback-diagnostics
+open=ui-appearance
 open=menu-appearance
 menu=audio-devices
 menu=bluray_titles_menu

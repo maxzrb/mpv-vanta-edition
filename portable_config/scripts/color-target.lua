@@ -46,7 +46,12 @@ local preference_path=mp.command_native({'expand-path','~~/files/color-target-pr
 local pipeline_path=mp.command_native({'expand-path','~~/files/color-pipeline-preferences.json'})
 local pipeline_names={standard='标准',cb1='CB1 杜比视界',hq='HQ 高色准'}
 local pipeline=pipeline_names[o.pipeline] and o.pipeline or 'standard'
-local stability=true
+local initial_stability=mp.get_property_native('cb1-stability')
+local has_stability=has_cb1 and initial_stability~=nil
+local stability_override=mp.get_property_bool('option-info/cb1-stability/set-from-commandline',false)
+-- 启动参数只覆盖本次播放，保存其他调色项时仍沿用原来的防跳变偏好。
+local saved_stability
+if has_stability and not stability_override then saved_stability=initial_stability end
 local cb1_target
 local cb1 = {output='auto', white=100, peak=0, black=-1}
 local function valid_cb1(key, value)
@@ -78,21 +83,18 @@ if pipeline_file then
                 if valid_cb1(key, value) then cb1[key] = value end
             end
         end
-        if type(saved.stability)=='boolean' then stability=saved.stability end
+        if type(saved.stability)=='boolean' then saved_stability=saved.stability end
     else msg.error('色彩模式偏好格式错误，使用配置默认模式') end
 end
 if pipeline=='cb1' and not has_cb1 then pipeline='standard' end
-local has_stability=has_cb1 and mp.get_property_native('cb1-stability')~=nil
-local function ApplyStability()
-    if not has_stability then return end
-    local ok,err=mp.set_property_native('cb1-stability',stability)
+if has_stability and not stability_override and saved_stability~=initial_stability then
+    local ok,err=mp.set_property_native('cb1-stability',saved_stability)
     if not ok then msg.error('设置 CB1 防跳变失败：'..tostring(err)) end
 end
-ApplyStability()
 local function SavePipeline()
     if not has_store then return false,tostring(safe_file) end
     return safe_file.write(pipeline_path,utils.format_json({
-        pipeline=pipeline,stability=stability,cb1=cb1,custom=custom}))
+        pipeline=pipeline,stability=saved_stability,cb1=cb1,custom=custom}))
 end
 local f=io.open(preference_path,'r')
 if f then
@@ -147,6 +149,44 @@ local function SystemSdrWhite()
 end
 local function SdrWhiteForOutput()
     return math.floor((SystemSdrWhite() or 80)+.5)
+end
+local function ValidReferenceValue(value)
+    if value=='auto' then return true end
+    value=tonumber(value)
+    return value~=nil and value>=10 and value<=10000
+end
+---返回当前实际输出方向。HDR 目标用 target-peak，SDR 目标用 hdr-reference-white。
+---@param values table|nil
+---@return 'hdr'|'sdr'
+local function ReferenceKind(values)
+    local v=values or {}
+    if v.__reference_kind then return v.__reference_kind end
+    local state=mp.get_property_native('user-data/color-target',{}) or {}
+    local actual=state.actual_settings or {}
+    local target=mp.get_property_native('video-target-params',{}) or {}
+    local trc=v['target-trc'] or actual['target-trc'] or mp.get_property('target-trc')
+    if trc=='auto' or trc==nil then trc=target.gamma end
+    if trc=='pq' then return 'hdr' end
+    if trc=='scrgb' then
+        if mode=='sdr-acm' or state.mode=='sdr-acm' then return 'sdr' end
+        if mode=='hdr-scrgb' or state.mode=='hdr-scrgb' then return 'hdr' end
+        -- 候选值优先：换片时实际目标仍可能是上一条 SDR/HDR 路线。
+        local sdr_peak=v['hq-3fp-sdr-peak']
+        if sdr_peak==nil then sdr_peak=actual['hq-3fp-sdr-peak'] end
+        if sdr_peak~=nil then return tonumber(sdr_peak)>0 and 'sdr' or 'hdr' end
+        -- 旧核心没有 SDR 标记时，用已发布会话模式区分同一 scRGB 传输。
+        return SystemColor().mode=='hdr' and 'hdr' or 'sdr'
+    end
+    return 'sdr'
+end
+local function ReferenceValue(kind,actual,target)
+    local property=kind=='hdr' and 'target-peak' or 'hdr-reference-white'
+    local current=tonumber(actual and actual[property]) or tonumber(mp.get_property_native(property))
+    if kind=='hdr' then return current or tonumber(target and target['max-luma']) end
+    local sdr_peak=tonumber(actual and actual['hq-3fp-sdr-peak'])
+        or tonumber(mp.get_property_native('hq-3fp-sdr-peak'))
+    if sdr_peak and sdr_peak>0 then return sdr_peak end
+    return current or tonumber(target and target['max-luma'])
 end
 local function DisplayKey()
     local d=Display()
@@ -263,7 +303,11 @@ local function Customize(v)
         end
     end
     local desktop=SystemColor().mode=='hdr' or select(2,Display())
-    local hdr=v['target-trc']=='pq' or (v['target-trc']=='scrgb' and not v['hq-3fp-sdr-peak'])
+    local hdr=v.__reference_kind=='hdr'
+    if v.__reference_kind==nil then
+        hdr=v['target-trc']=='pq'
+            or (v['target-trc']=='scrgb' and (tonumber(v['hq-3fp-sdr-peak']) or 0)<=0)
+    end
     tuning_mode=hdr and (source_kind=='dv' and 'dv' or 'hdr') or (desktop and 'sdr_hdr' or 'sdr')
     if not hdr and source_kind~='sdr' and profile.percentile then
         v['hdr-peak-percentile'],v['hdr-contrast-recovery']=profile.percentile,profile.recovery
@@ -285,7 +329,18 @@ local function Customize(v)
         v['target-colorspace-hint-mode']='source';v['tone-mapping']='clip';v['gamut-mapping-mode']='clip'
         v['hdr-compute-peak']='no';v['target-peak']='auto'
     end
-    return presets.values(entry,tuning_mode)
+    local values=presets.values(entry,tuning_mode)
+    local reference_kind=ReferenceKind(v)
+    if reference_kind=='hdr' and ValidReferenceValue(custom.hdr_peak) then
+        v['target-peak']=custom.hdr_peak
+    elseif reference_kind=='sdr' and ValidReferenceValue(custom.sdr_white) then
+        v['hdr-reference-white']=custom.sdr_white
+        local sdr_peak=tonumber(v['hq-3fp-sdr-peak'])
+        if has_3fp_sdr and sdr_peak and sdr_peak>0 and custom.sdr_white~='auto' then
+            v['hq-3fp-sdr-peak']=custom.sdr_white
+        end
+    end
+    return values
 end
 local function Update(values)
     local tune=values and Customize(values)
@@ -444,9 +499,13 @@ Publish=function(status)
     local cb1_mapping=cb1_target and target['cb1-mapping']==cb1_target
         and actual['cb1-'..cb1_target]==true and cb1_target or nil
     local stability_state
-    if has_stability then stability_state=stability end
+    if has_stability then stability_state=mp.get_property_native('cb1-stability') end
     local entry,key,profile=Monitor()
     local tunnel=actual['dovi-tunnel'] and (target['cb1-mapping']=='tv-led' and '直出中' or source_kind=='dv' and '播放器映射' or '待机') or '关闭'
+    local reference_kind=ReferenceKind(actual)
+    local reference_property=reference_kind=='hdr' and 'target-peak' or 'hdr-reference-white'
+    local reference_value=ReferenceValue(reference_kind,actual,target) or tonumber(peak) or 0
+    local reference_override=custom[reference_kind=='hdr' and 'hdr_peak' or 'sdr_white'] or 'auto'
     local payload={tunnel=tunnel,custom=custom,preset=profile.preset,monitor_key=key,signal=source_kind,tuning_mode=tuning_mode,
         tune=presets.values(entry,tuning_mode),icc=Preference().icc,
         pipeline=pipeline,pipeline_name=pipeline_names[pipeline],
@@ -461,6 +520,9 @@ Publish=function(status)
         display_color_owner=mode=='standard' and '继承的自动输出' or SystemColor().mode=='wcg' and 'Windows ACM' or '播放器目标／显式 ICC',
         actual_settings=actual,external_overrides=drift,restore_pending=pending,
         actual_target=target,
+        reference_control={kind=reference_kind,property=reference_property,
+            value=reference_value,override=reference_override,
+            label=reference_kind=='hdr' and 'HDR 输出峰值' or 'SDR 参考白'},
         swapchain=target.pixelformat or '未知',
         intermediate='gpu-next 自动选择；实际纹理格式见日志',
     }
@@ -520,7 +582,7 @@ local function StandardValues()
         ['dither-depth']='auto',['libplacebo-opts']=GamutOptions()})
 end
 local function SdrValues(icc)
-    return BackendValues({['icc-profile']='',['icc-profile-auto']=icc==true,['icc-intent']=1,
+    local v=BackendValues({['icc-profile']='',['icc-profile-auto']=icc==true,['icc-intent']=1,
         ['target-prim']='bt.709',['target-trc']='srgb',['target-gamut']='auto',['target-peak']='auto',['target-contrast']='auto',
         ['target-colorspace-hint']=false,['target-colorspace-hint-mode']='target',['target-colorspace-hint-strict']=true,
         ['d3d11-output-format']='auto',['d3d11-output-csp']='srgb',['hdr-reference-white']='auto',
@@ -528,9 +590,13 @@ local function SdrValues(icc)
         ['hdr-compute-peak']='no',
         ['inverse-tone-mapping']=false,['hdr-contrast-recovery']=0,['treat-srgb-as-power22']='no',
         ['dither-depth']='auto',['libplacebo-opts']=GamutOptions()})
+    -- 0 明确标记真实 HDR 目标；SDR ACM 路线会再写入非零参考白。
+    if has_3fp_sdr then v['hq-3fp-sdr-peak']=0 end
+    return v
 end
 local function HdrValues(backend,peak,contrast)
     local v=SdrValues(false)
+    v.__reference_kind='hdr'
     v['target-prim']=backend=='scrgb' and 'bt.709' or 'bt.2020'
     v['target-trc']=backend=='scrgb' and 'scrgb' or 'pq'
     v['target-peak'],v['target-contrast']=peak,contrast
@@ -577,6 +643,7 @@ local function Static3fpSource(icc)
 end
 local function Sdr(failure,icc,static_3fp)
     local v=SdrValues(icc==true)
+    v.__reference_kind='sdr'
     local preserve=PreserveSdrCodes(icc)
     local native=not icc and Native3fpColor()
     local native_sdr=native and DolbyProfile()~=5 and (not preserve or SystemColor().mode=='hdr'
@@ -630,6 +697,7 @@ local function SdrManaged(failure,icc)
     -- SDR ACM 的线性 1.0 是显示参考白；亮度元数据交由核心与系统协商。
     -- 不能将驱动报告的面板标称峰值直接填入 scRGB，否则会改变白色的编码幅度。
     local v=SdrValues(false)
+    v.__reference_kind='sdr'
     v['target-prim'],v['target-trc']='bt.709','scrgb'
     -- 显式传入有效系统白位，让目标与参考白使用同一来源，避免混用核心默认值。
     -- 只有系统白位缺失时才使用 scRGB 的名义 80 nits 兜底。
@@ -691,6 +759,7 @@ local function TrustedICC()
 end
 local function Cb1Sdr(failure)
     local v=SdrValues(false)
+    v.__reference_kind='sdr'
     v['target-trc'],v['target-peak'],v['target-contrast']=cb1.white == 200 and 'gamma2.2' or 'gamma2.4',cb1.white,cb1_contrast(cb1.white,sdr_contrast)
     v['cb1-hdr10'],v['cb1-sdr']=false,true
     if SystemColor().mode~='hdr' then v['d3d11-output-csp']='auto' end
@@ -847,7 +916,12 @@ Select=function(choice,origin)
         return SdrManaged(reason,icc)
     end
 end
-local function SetPipeline(value)
+local function CopyCustom()
+    local copy={}
+    for key,value in pairs(custom) do copy[key]=value end
+    return copy
+end
+local function SetPipeline(value,explicit)
     if not pipeline_names[value] then return end
     if value=='cb1' and not has_cb1 then
         mp.osd_message('CB1 不可用',4)
@@ -855,15 +929,30 @@ local function SetPipeline(value)
     end
     local previous,previous_manual,previous_requested,previous_drift,previous_cb1=
         pipeline,manual,requested,drift,cb1_target
+    local previous_custom=custom
+    -- 显式重选主模式时，冲突的杜比引擎改为跟随模式。显示器变化和自动选路保留固定引擎。
+    if explicit and ((value=='cb1' and custom.dvmap=='mpv') or (value~='cb1' and custom.dvmap=='cb1')) then
+        custom=CopyCustom()
+        custom.dvmap='auto'
+    end
     pipeline=value
     -- 主模式切换是主动重选；清除本次会话目标覆盖，交给统一事务重建输出。
     if not Select('auto') then
         pipeline,manual,requested,drift,cb1_target=previous,previous_manual,previous_requested,previous_drift,previous_cb1
-        Publish();return false
+        custom=previous_custom
+        Publish()
+        mp.osd_message('色彩模式切换失败：'..reason,4)
+        return false
     end
     local ok,err=SavePipeline()
-    if not ok then msg.error(tostring(err));mp.osd_message(tostring(err),4)
-    else mp.osd_message('色彩模式：'..pipeline_names[pipeline],3) end
+    if not ok then
+        msg.error(tostring(err))
+        mp.osd_message('色彩模式已切换，保存失败：'..tostring(err),4)
+    else
+        local detail=status_text=='待机' and '（'..reason..'）' or ''
+        if custom~=previous_custom then detail=detail..'\n杜比视界映射引擎已改为跟随色彩模式' end
+        mp.osd_message('色彩模式：'..pipeline_names[pipeline]..detail,3)
+    end
     return true
 end
 mp.register_script_message('cb1-option',function(key,raw)
@@ -871,34 +960,53 @@ mp.register_script_message('cb1-option',function(key,raw)
     if not has_cb1 or not valid_cb1(key, value) then return end
     local previous = cb1[key]
     cb1[key] = value
-    if not SetPipeline('cb1') then cb1[key] = previous; Publish() end
+    if not SetPipeline('cb1',true) then cb1[key] = previous; Publish() end
 end)
 local function SetStability(value)
     if not has_stability then
         mp.osd_message('此核心不支持 CB1 防跳变开关',3)
         return false
     end
-    if value=='toggle' then value=not stability
+    local current=mp.get_property_native('cb1-stability')
+    if value=='toggle' then value=not current
     elseif value=='on' or value=='yes' then value=true
     elseif value=='off' or value=='no' then value=false
     else return false end
-    stability=value and true or false
-    ApplyStability()
-    local ok,err=SavePipeline()
-    if not ok then msg.error(tostring(err)) end
+    local ok,err=mp.set_property_native('cb1-stability',value)
+    if not ok then
+        msg.error('设置 CB1 防跳变失败：'..tostring(err))
+        mp.osd_message('设置 CB1 防跳变失败',3)
+        return false
+    end
+    local previous=saved_stability
+    saved_stability=value
+    ok,err=SavePipeline()
+    if not ok then
+        saved_stability=previous
+        local restored,why=mp.set_property_native('cb1-stability',current)
+        if not restored then msg.error('恢复 CB1 防跳变失败：'..tostring(why)) end
+        Publish()
+        msg.error(tostring(err))
+        mp.osd_message('CB1 防跳变保存失败',3)
+        return false
+    end
     Publish()
-    mp.osd_message('CB1 防跳变：'..(stability and '开' or '关'),3)
+    local standby=value and not mp.get_property_native('user-data/color-target/cb1_mapping')
+    mp.osd_message('CB1 防跳变：'..(value and '开' or '关')..(standby and '（等待 CB1 映射）' or ''),3)
     return true
 end
 mp.register_script_message('toggle-cb1',function()
-    SetPipeline(pipeline=='cb1' and 'standard' or 'cb1')
+    SetPipeline(pipeline=='cb1' and 'standard' or 'cb1',true)
 end)
+if has_stability then
+    mp.observe_property('cb1-stability','bool',function() Publish() end)
+end
 mp.register_script_message('cb1-stability',SetStability)
 mp.register_script_message('toggle-cb1-stability',function() SetStability('toggle') end)
-mp.register_script_message('color-pipeline',function(value) SetPipeline(value) end)
+mp.register_script_message('color-pipeline',function(value) SetPipeline(value,true) end)
 mp.register_script_message('cycle-color-pipeline',function()
     local next_pipeline={standard=has_cb1 and 'cb1' or 'hq',cb1='hq',hq='standard'}
-    SetPipeline(next_pipeline[pipeline])
+    SetPipeline(next_pipeline[pipeline],true)
 end)
 mp.register_script_message('color-select',function(choice,origin)
     -- 显式选择显示目标属于 HQ 管线；旧脚本通知不改变用户的主模式。
@@ -927,8 +1035,7 @@ mp.register_script_message('color-custom',function(key,value,feedback)
             values[key]=n
         end
         -- 不直接修改已发布的偏好表。多项还原和单项调色共用同一回滚路径。
-        local previous, candidate, applied = custom, {}, {}
-        for name, n in pairs(previous) do candidate[name] = n end
+        local previous, candidate, applied = custom, CopyCustom(), {}
         local function rollback(err)
             custom = previous
             for name, n in pairs(applied) do
@@ -955,7 +1062,6 @@ mp.register_script_message('color-custom',function(key,value,feedback)
         return
     end
     if value=='tv-led' and not has_tunnel then return end
-    local previous=custom[key]
     if choices[key] then
         local found=false
         for _,id in ipairs(choices[key]) do if id==value then found=true end end
@@ -968,10 +1074,118 @@ mp.register_script_message('color-custom',function(key,value,feedback)
         value=tostring(value)
         if not ({auto=true,no=true,['8']=true,['10']=true,['12']=true})[value] then return end
     elseif key~='tone-mapping' and key~='gamut-mapping-mode' and key~='hdr-compute-peak' and key~='target-colorspace-hint-mode' then return end
+    -- 已发布的状态保留旧表，否则只改变引擎偏好时会漏掉菜单刷新。
+    local previous=custom
+    custom=CopyCustom()
     custom[key]=value
-    if not Select('auto') then custom[key]=previous;Select('auto');return end
+    if not Select('auto') then custom=previous;Select('auto');return end
     local ok,err=SavePipeline()
     if not ok then msg.error(err);mp.osd_message(err,3) end
+end)
+local reference_labels={hdr='HDR 输出峰值',sdr='SDR 参考白'}
+local function ReferenceState()
+    local kind=ReferenceKind()
+    local property=kind=='hdr' and 'target-peak' or 'hdr-reference-white'
+    local key=kind=='hdr' and 'hdr_peak' or 'sdr_white'
+    local state=mp.get_property_native('user-data/color-target',{}) or {}
+    local actual=state.actual_settings or {}
+    local target=mp.get_property_native('video-target-params',{}) or {}
+    local value=ReferenceValue(kind,actual,target) or tonumber(Peak()) or 80
+    return kind,property,key,math.max(10,math.min(10000,math.floor(value+.5)))
+end
+local function SetReferenceOverride(value)
+    if not ValidReferenceValue(value) then
+        mp.osd_message('参考白／峰值必须是 auto 或 10～10000 nit',4)
+        return false
+    end
+    local kind,property,key=ReferenceState()
+    local normalized=value=='auto' and 'auto' or math.floor(tonumber(value)+.5)
+    local targets={{property=property,value=normalized=='auto' and 'auto' or normalized}}
+    if kind=='sdr' and has_3fp_sdr then
+        local marker='hq-3fp-sdr-peak'
+        local marker_value=tonumber(Read(marker))
+        if marker_value and marker_value>0 then
+            targets[#targets+1]={property=marker,
+                value=normalized=='auto' and SdrWhiteForOutput() or normalized}
+        end
+    end
+    local previous_custom=custom
+    local updated=CopyCustom()
+    updated[key]=normalized
+    custom=updated
+    local snapshots={}
+    -- 先登记整组所有权，并在一个写入区间内完成，观察器不会把本脚本的调整当成外部覆盖。
+    for _,target in ipairs(targets) do
+        snapshots[target.property]={value=Read(target.property),
+            owned=owned[target.property],baseline=baseline[target.property]}
+        owned[target.property]=target.value
+    end
+    local applied,err={},nil
+    writing=true
+    for _,target in ipairs(targets) do
+        local ok,write_err=mp.set_property_native(target.property,target.value)
+        if not ok then
+            err=write_err
+            break
+        end
+        applied[#applied+1]=target.property
+    end
+    if not err then
+        for _,target in ipairs(targets) do
+            if baseline[target.property]==nil then baseline[target.property]=snapshots[target.property].value end
+            drift[target.property]=nil
+        end
+    end
+    writing=false
+    if err then
+        writing=true
+        for index=#applied,1,-1 do
+            local name=applied[index]
+            mp.set_property_native(name,snapshots[name].value)
+        end
+        writing=false
+        for name,snapshot in pairs(snapshots) do
+            owned[name],baseline[name]=snapshot.owned,snapshot.baseline
+        end
+        custom=previous_custom
+        Publish()
+        mp.osd_message('应用失败：'..tostring(err),4)
+        return false
+    end
+    local saved,save_err=SavePipeline()
+    if not saved then
+        custom=previous_custom
+        writing=true
+        for index=#applied,1,-1 do
+            local name=applied[index]
+            mp.set_property_native(name,snapshots[name].value)
+        end
+        writing=false
+        for name,snapshot in pairs(snapshots) do
+            owned[name],baseline[name]=snapshot.owned,snapshot.baseline
+        end
+        Publish()
+        msg.error(tostring(save_err))
+        mp.osd_message('参考白／峰值保存失败',4)
+        return false
+    end
+    Publish('可用')
+    local shown=normalized=='auto' and '自动' or (tostring(normalized)..' nit')
+    mp.osd_message(reference_labels[kind]..'：'..shown,3)
+    mp.commandv('script-message-to','uosc','reference-white-refresh')
+    return true
+end
+mp.register_script_message('reference-white-step',function(delta)
+    delta=tonumber(delta)
+    if not delta or delta==0 or delta~=math.floor(delta) or math.abs(delta)>1000 then return end
+    local _,_,_,current=ReferenceState()
+    SetReferenceOverride(math.max(10,math.min(10000,current+delta)))
+end)
+mp.register_script_message('reference-white-set',function(value)
+    SetReferenceOverride(value)
+end)
+mp.register_script_message('reference-white-auto',function()
+    SetReferenceOverride('auto')
 end)
 mp.register_script_message('monitor-set',function(key,value)
     local entry,id=Monitor()

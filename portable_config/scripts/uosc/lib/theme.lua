@@ -18,6 +18,27 @@ local function normalize_hex(value)
 	return normalized
 end
 
+---@param value string
+---@return string|nil
+function M.normalize_hex(value)
+	local normalized = normalize_hex(value)
+	if not normalized or #normalized ~= 6 then return nil end
+	return normalized
+end
+
+---@param color string
+---@return string
+function M.contrast_text(color)
+	local normalized = M.normalize_hex(color)
+	if not normalized then return '071522' end
+	local function channel(offset)
+		local value = tonumber(normalized:sub(offset, offset + 1), 16) / 255
+		return value <= 0.04045 and value / 12.92 or ((value + 0.055) / 1.055) ^ 2.4
+	end
+	local luminance = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+	return luminance > 0.45 and '071522' or 'FFFFFF'
+end
+
 local function load_registry()
 	if registry_cache ~= nil then return registry_cache or nil end
 
@@ -54,6 +75,8 @@ local function normalize_palette(palette)
 	return {
 		id = palette.id,
 		name = palette.name,
+		display_name = type(palette.installerName) == 'string' and palette.installerName ~= ''
+			and palette.installerName or palette.name,
 		description = palette.description or '',
 		accent = accent,
 		accent_text = accent_text,
@@ -83,6 +106,20 @@ function M.get(selected_id)
 	return fallback
 end
 
+---@return table[] palettes
+---@return string|nil default_id
+function M.list()
+	local registry = load_registry()
+	if not registry then return {}, nil end
+
+	local palettes = {}
+	for _, candidate in ipairs(registry.palettes) do
+		local palette = normalize_palette(candidate)
+		if palette then palettes[#palettes + 1] = palette end
+	end
+	return palettes, type(registry.default) == 'string' and registry.default or nil
+end
+
 ---@param palette table|nil
 ---@return table
 function M.to_color_overrides(palette)
@@ -97,6 +134,34 @@ function M.to_color_overrides(palette)
 		menu_title = palette.accent,
 		menu_title_text = palette.accent_text,
 		chapter = palette.accent,
+	}
+end
+
+---只覆盖播放器界面强调色，不触碰菜单自己的六套主题。
+---@param palette table|nil
+---@return table
+function M.to_ui_color_overrides(palette)
+	if not palette then return {} end
+	return {
+		accent = palette.accent,
+		accent_text = palette.accent_text,
+		match = palette.accent,
+		heatmap = palette.accent,
+		chapter = palette.accent,
+	}
+end
+
+---@param color string
+---@return table
+function M.custom_ui_color_overrides(color)
+	local accent = M.normalize_hex(color)
+	if not accent then return {} end
+	return {
+		accent = accent,
+		accent_text = M.contrast_text(accent),
+		match = accent,
+		heatmap = accent,
+		chapter = accent,
 	}
 end
 

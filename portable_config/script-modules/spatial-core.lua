@@ -21,7 +21,7 @@ M.GENERATORS = {
     { id = 'dirac', name = 'DirAC',            desc = '按频段提取扩散成分，均匀铺到全部天空音箱' },
 }
 
--- 参数表，数值与 Omniphony 0.7.0 object_gen.rs 的 param_schema 一致。
+-- 参数表，数值与 Omniphony 0.8.0 object_gen.rs 的 param_schema 一致。
 M.PARAMS = {
     pad = {
         { key = 'strength',      label = '氛围强度',     min = 0.0,  max = 1.0,   step = 0.01, default = 0.5 },

@@ -231,11 +231,13 @@ end
 
 function set_animated_start()
     start_time = mp.get_property_number("time-pos", -1)
+    msg.info(string.format("%s start: %.3f", text, start_time))
     mp.osd_message(text .. " Start: " .. start_time)
 end
 
 function set_animated_end()
     end_time = mp.get_property_number("time-pos", -1)
+    msg.info(string.format("%s end: %.3f", text, end_time))
     mp.osd_message(text .. " End: " .. end_time)
 end
 
@@ -248,3 +250,7 @@ mp.add_key_binding("w", "set_animated_start", set_animated_start)
 mp.add_key_binding("W", "set_animated_end", set_animated_end)
 mp.add_key_binding("Ctrl+w", "make_animated", make_animated)
 mp.add_key_binding("Ctrl+W", "make_animated_with_subtitles", make_animated_with_subtitles) --only works with srt for now
+mp.register_script_message("set_animated_start", set_animated_start)
+mp.register_script_message("set_animated_end", set_animated_end)
+mp.register_script_message("make_animated", make_animated)
+mp.register_script_message("make_animated_with_subtitles", make_animated_with_subtitles)

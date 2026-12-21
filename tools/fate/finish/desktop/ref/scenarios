@@ -52,4 +52,9 @@ manual-fsrcnnx=on>off extra-vf+shader=kept
 clear-vf=all shader=kept clear-shader=all vf=kept
 orientation=hflip>hvflip>clear rotate=90>reset vf=kept
 pipeline=standard>cb1>hq>standard contrast=1>0 extras=kept
-contrast=1 locked=rollback disk=kept retry=2 reset=0
+menu=roots+ui presets=11 custom=RGB/HEX clip=file gif=file>subs torrent=info shortcuts=no-conflict
+Ctrl+Alt=R,V,C,T,S,B,M progress=roundtrip time=roundtrip Ctrl+t=trc Ctrl+T=menu
+pipeline=hq>standard>cb1>hq>standard guard=off>on dvmap=auto curve=sdr/2100/1250/0
+command-line=off external=on toggle=off reopen=off
+contrast=1 locked=rollback stability=rollback disk=kept retry=2 reset=0
+SDR=130 HDR=850 Ctrl+T=menu step=+1/-1 auto=ok custom=130 keys=Ctrl+Up/Down pixels=changed

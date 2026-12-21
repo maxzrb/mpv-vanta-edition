@@ -3,6 +3,7 @@ import json
 from http.client import HTTPException
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -10,11 +11,16 @@ import tempfile
 import time
 from urllib.request import ProxyHandler, Request, build_opener
 
+import win32api
+import win32con
+import win32process
+
 ROOT = Path(__file__).resolve().parents[1]
 FATE = ROOT / 'tools/fate'
 OUT = ROOT / 'tmp/modernization/base-webui-fate'
 SAMPLE = json.loads((FATE / 'samples/base-webui.json').read_text(encoding='utf-8'))
 HTTP = build_opener(ProxyHandler({}))
+PORT = None
 
 
 def clean_environment(work):
@@ -32,7 +38,7 @@ def clean_environment(work):
 
 
 def request(path, method='GET'):
-    url = f"http://127.0.0.1:{SAMPLE['webui_port']}{path}"
+    url = f"http://127.0.0.1:{PORT}{path}"
     req = Request(url, method=method, data=b'' if method == 'POST' else None)
     with HTTP.open(req, timeout=2) as response:
         assert response.status == 200, (path, response.status)
@@ -53,12 +59,15 @@ def wait(process, read, ready, description):
     raise RuntimeError((description, process.poll(), latest))
 
 
-def modules(powershell, pid, stage):
-    cmd = ("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n"
-           f"(Get-Process -Id {pid} -ErrorAction Stop).Modules | ForEach-Object FileName")
-    output = subprocess.check_output([powershell, '-NoProfile', '-Command', cmd],
-                                     encoding='utf-8', timeout=15)
-    loaded = {Path(line).resolve() for line in output.splitlines() if line.strip()}
+def modules(pid, stage):
+    """直接读取目标进程模块，避免隐藏桌面下 PowerShell 跨进程枚举超时。"""
+    handle = win32api.OpenProcess(
+        win32con.PROCESS_QUERY_INFORMATION | win32con.PROCESS_VM_READ, False, pid)
+    try:
+        loaded = {Path(win32process.GetModuleFileNameEx(handle, module)).resolve()
+                  for module in win32process.EnumProcessModules(handle)}
+    finally:
+        win32api.CloseHandle(handle)
     for name in SAMPLE['modules']:
         expected = (stage / name).resolve()
         assert expected in loaded, (name, sorted(p for p in loaded if p.name == expected.name))
@@ -77,7 +86,7 @@ def stage_base(prefix='run-'):
         subprocess.run([powershell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                         str(FATE / 'samples/base-webui-stage.ps1'), '-Source', str(ROOT),
                         '-Destination', str(stage)], stdout=log, stderr=subprocess.STDOUT,
-                       check=True, timeout=120)
+                       check=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
     for name in (*SAMPLE['modules'], 'mpv.exe', 'mpv.com'):
         assert (stage / name).is_file(), name
     assert (stage / 'mpv-core.dll').is_file()
@@ -92,11 +101,20 @@ def stage_base(prefix='run-'):
     for relative in ('ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe', 'sdk/lib/pkgconfig',
                      'runtime/ffmpeg', 'reports/ffmpeg-buildconf.txt'):
         assert (stage / 'runtimes/ffmpeg' / relative).exists(), relative
-    return work, stage, cwd, powershell
+    return work, stage, cwd
 
 
 def main():
-    work, stage, cwd, powershell = stage_base()
+    global PORT
+    work, stage, cwd = stage_base()
+    # 固定端口会与用户正在运行的 WebUI 播放器冲突；为本轮分配空闲端口。
+    with socket.socket() as probe:
+        probe.bind(('0.0.0.0', 0))
+        PORT = probe.getsockname()[1]
+    webui_conf = stage / 'portable_config/script-opts/webui.conf'
+    text = webui_conf.read_text(encoding='utf-8')
+    text = re.sub(r'(?m)^port=\d+$', f'port={PORT}', text, count=1)
+    webui_conf.write_text(text, encoding='utf-8', newline='\n')
     lines = ['01 Base core and LuaSocket runtime present']
     env = clean_environment(work)
     trap = cwd / 'ffmpeg-path-trap'
@@ -105,7 +123,8 @@ def main():
         (trap / name).write_bytes(b'PATH decoy')
     env['PATH'] = os.pathsep.join((str(trap), env['PATH']))
     version = subprocess.check_output([str(stage / 'mpv.com'), '--version'],
-                                      cwd=cwd, env=env, timeout=15)
+                                      cwd=cwd, env=env, timeout=15,
+                                      creationflags=subprocess.CREATE_NO_WINDOW)
     assert version.lstrip().startswith(b'mpv ') and b'FFmpeg version:' in version, version
     lines.append('mpv.com version PASS')
 
@@ -114,19 +133,18 @@ def main():
                     '-f', 'lavfi', '-i', SAMPLE['video'], '-f', 'lavfi', '-i', SAMPLE['audio'],
                     '-t', str(SAMPLE['seconds']), '-c:v', 'libx264', '-threads:v', '2',
                     '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(media)],
-                   cwd=cwd, env=env, check=True, timeout=30)
-    with socket.socket() as check_port:
-        check_port.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        check_port.bind(('0.0.0.0', SAMPLE['webui_port']))
+                   cwd=cwd, env=env, check=True, timeout=30,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
     log = work / 'mpv.log'
     player = subprocess.Popen([str(stage / 'mpv.exe'), '--pause=yes', '--ao=null',
                                '--loop-file=inf', '--input-ipc-server=', '--keep-open=yes',
                                '--geometry=480x270', '--save-position-on-quit=no',
                                '--save-watch-history=no', '--log-file=' + str(log), str(media)],
-                              cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         index = wait(player, lambda: request('/'), bool, '默认 WebUI 主页')
-        modules(powershell, player.pid, stage)
+        modules(player.pid, stage)
         lines.append('mpv.exe bundled DLLs PASS')
         static = stage / 'portable_config/scripts/simple-mpv-webui/webui-page'
         assert index == (static / 'index.html').read_bytes()
@@ -164,4 +182,6 @@ def main():
 
 
 if __name__ == '__main__':
+    from run_hidden import ensure_hidden_desktop
+    ensure_hidden_desktop()
     main()

@@ -227,4 +227,6 @@ o.target_dir = mp.command_native({ "expand-path", o.target_dir })
 
 mp.add_key_binding("c", "slicing_mark", toggle_mark)
 mp.add_key_binding("a", "slicing_audio", toggle_audio)
-mp.add_key_binding("C", "clear_slicing_mark", clear_toggle_mark)
+mp.register_script_message("slicing_mark", toggle_mark)
+mp.register_script_message("slicing_audio", toggle_audio)
+mp.register_script_message("clear_slicing_mark", clear_toggle_mark)

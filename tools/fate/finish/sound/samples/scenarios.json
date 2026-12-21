@@ -2,22 +2,30 @@
   "layout-track-switch": {
     "media": "finish/sound/samples/layout-tracks.mkv",
     "expected_decoder": "pcm_s16le",
-    "extra_args": ["--audio-channels=auto"]
+    "extra_args": [
+      "--audio-channels=auto"
+    ]
   },
   "eq-mono-volume-chain": {
     "media": "finish/sound/samples/layout-tracks.mkv",
     "expected_decoder": "pcm_s16le",
-    "extra_args": ["--audio-channels=stereo"]
+    "extra_args": [
+      "--audio-channels=stereo"
+    ]
   },
   "spatial-mode-cycle": {
     "media": "finish/sound/samples/layout-tracks.mkv",
     "expected_decoder": "pcm_s16le",
-    "extra_args": ["--audio-channels=auto"]
+    "extra_args": [
+      "--audio-channels=auto"
+    ]
   },
   "auto-mode-restore": {
     "media": "finish/sound/samples/layout-tracks.mkv",
     "expected_decoder": "pcm_s16le",
-    "extra_args": ["--audio-channels=auto"]
+    "extra_args": [
+      "--audio-channels=auto"
+    ]
   },
   "close-reopen-clean": {
     "media": "finish/sound/samples/layout-tracks.mkv",
@@ -27,6 +35,16 @@
   "speaker-ownership": {
     "media": "finish/sound/samples/layout-tracks.mkv",
     "expected_decoder": "pcm_s16le",
-    "extra_args": ["--audio-channels=auto"]
+    "extra_args": [
+      "--audio-channels=auto"
+    ]
+  },
+  "omniphony-formats": {
+    "media": "finish/sound/samples/omniphony-eac3.mkv",
+    "expected_decoder": "orender",
+    "extra_args": [
+      "--audio-channels=auto",
+      "--loop-file=inf"
+    ]
   }
 }
