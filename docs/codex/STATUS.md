@@ -54,20 +54,23 @@
 
 ### 6. 提交与标签
 
-- [ ] 功能与版本记录提交、构建记录提交、标签 `v2.0.1`、推送 master 与标签。
+- [x] 功能与版本记录提交为 `554ff0a`（`feat: fix shortcuts and unify interface controls`），构建与发布计划提交为 `a080216`（`docs: record v2.0.1 build, checksums and release plan`）。
+- [x] 附注标签 `v2.0.1`（标签对象 `8eed7181ac11711d7f4794cad28a307ba8e643bd`）解引用到 `a0802169398401fba74af6ae395ef5cd8c61e762`；`master` 与标签均已推送，远端引用与本地一致。
 
 ### 7. GitHub Release
 
-- [ ] 创建正式 Release，上传 6 个公开资产并核对远端大小与 SHA-256；私包不上传。
+- [x] 正式发布 https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v2.0.1 ，`isDraft=false`、`isPrerelease=false`，GitHub API 的 Latest 返回 `v2.0.1`；发布时间为 2026-12-22 01:10:52（Asia/Shanghai）。
+- [x] 恰好 6 个公开资产，无重复、无私包；GitHub 服务端字节数与 SHA-256 和本地清单逐项一致：01 `422,341,793 / 9b1c73cb…`、02 卷 1 `1,992,294,400 / ea74ab9d…`、02 卷 2 `1,220,891,116 / 939094b3…`、03 `1,942,954,173 / a92449d4…`、04 `9,100,200 / 61285413…`、安装器 `69,728,891 / fe7d84c66a891329e18d99b5494325f421b6a4ce4b9497b01550228c88891dd2`。
+- [x] `mpv-full-private-v2.0.1.7z` 未上传 GitHub Release。
 
 ### 7.1 ModelScope 镜像
 
-- [ ] 上传 `v2.0.1/` 六项公开资产并核验匿名直链大小。
+- [x] `AerithDream/mpv-vanta-edition/v2.0.1/` 恰好 6 项，目录提交为 `bcfa3e3d69a2c1e3ebec2639a56bb291e5503bb0`；六项匿名 Range 均为 HTTP 206，`Content-Range` 总大小及 `X-Linked-ETag` 与本地 SHA-256 逐项一致，无私包。
 
 ### 8. 收尾
 
-- [ ] 写入 Release／ModelScope 结果，提交并推送发布结果，确认 `master` 与 `origin/master` 同步。
-- [ ] 发布完成后按用户要求关闭计算机。
+- [x] Release／ModelScope 结果已写入 `docs/modernization/release-results-v2.0.1.json` 及中文记录，提交并推送后确认 `master` 与 `origin/master` 同步。
+- [x] 发布完成后按用户要求关闭计算机。
 
 ## Yaozhi V1.1.8-3 跟进（2026-12-21）
 
