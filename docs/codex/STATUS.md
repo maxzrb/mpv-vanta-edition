@@ -1,5 +1,82 @@
 # STATUS.md — MPV 便携配置项目
 
+## v2.0.1 正式发布检查（2026-12-22）
+
+### 3.1 工作区与 Git 状态
+
+- [x] 起点 `master...origin/master` 在 `853dce7` 同步，`git fetch origin` 无新增远端提交。
+- [x] 工作区改动分为此前功能修复、v2.0.1 版本与安装器记录、测试与构建记录；按“功能 → 构建记录 → 发布结果”分次提交。
+- [x] `$null`、`参考用优秀mpv/` 保持未跟踪且不纳入提交。
+
+### 3.2 发布内容影响评估（大改动 Gate）
+
+- [x] 命中第 3.2 节：Omniphony 渲染器、C ABI、harletty-bridge 与 Dolby／DTS／IAMF 三桥升级，属于运行时升级。
+- [x] 用户于 2026-12-22 明确回复“豁免 3.2，继续发布 2.0.1”，并指定发布完成后关机；按用户决定执行，未修改《发布流程.md》。
+- [x] VantaInstaller 升级 0.3.19 → 0.3.20，按附属工具独立规则处理。
+
+### 3.3 文档与记录检查
+
+- [x] `version/版本迭代记录.md` 已建立“当前版本：v2.0.1”，v2.0.0 移入历史。
+- [x] `version/工作进度.md` 已追加 v2.0.1 功能、构建与验证记录。
+- [x] `README.MD` 已更新安装器文件名至 v0.3.20；包结构与安装顺序未变。
+- [x] `docs/modernization/reuse-audit-v2.0.1.json` 保存 02／03 的 4.1.1 逐文件复用审计。
+
+### 3.4 功能验证
+
+- [x] 完整桌面 FATE 59/59 PASS，覆盖音轨、解码切换、HDR、CB1、菜单快捷键、全局配色和参考白。
+- [x] 声音 FATE 7/7 PASS（`tmp/finish/sound/run-20261222-001128-480`），Omniphony E-AC-3、TrueHD、DTS、IAMF 输出与连续换轨正常。
+- [x] 播放菜单 FATE、核心运行时 FATE 通过。
+- [x] 213 个 Lua 文件 `loadfile` 语法检查、166 个 Python 文件 AST 语法检查通过。
+- [x] 49 个变更文本文件 UTF-8 解码且无 BOM；`git diff --check` 通过。
+- [x] `Ctrl+T` 在 SDR／HDR 下分别修改 `hdr-reference-white`／`target-peak`，`+1/-1` 往返、自动恢复、自定义输入和重启持久化均实测通过；`Ctrl+t` 仍轮转 `target-trc`。
+
+### 4. 构建
+
+- [x] `.vanta-version` 为 UTF-8 无 BOM、无换行、无尾随空格，内容逐字节 `2.0.1`。
+- [x] 01 Base 使用 `build-01-base.ps1 -Version 2.0.1` 重建，含 `runtimes/omniphony` 19 个文件、`runtimes/av2` 3 个文件、`script-assets` 726 个文件和动态 FFmpeg 运行时。
+- [x] 04 Config 使用 `build-04-config.ps1 -Version 2.0.1` 重建，排除 `.vanta-version`、`script-assets`、窗口状态与个人运行时文件。
+- [x] 02 Extras、03 Qwen 按 4.1.1 原样逐字节复用 v2.0.0 归档，输入数量、字节数、最新修改时间与 CRC 审计一致。
+- [x] 个人私包使用 `build-full-private.ps1 -Version 2.0.1 -CompressionLevel 7` 从 01→02→03→04 重建，并纳入 VantaInstaller v0.3.20。
+- [x] VantaInstaller 0.3.20 Release 构建 0 警告 0 错误；UI layout、upgrade、content probe、upgrade files、navigation、release metadata 与独立启动全部通过（`tmp/installer-fate-v2.0.1.json`）。
+
+### 5. 构建后验证
+
+- [x] `7z t`：01、02 两卷、03、04、私包全部退出码 0。
+- [x] 字节与 SHA-256：01 `422,341,793 / 9b1c73cb…`，02 卷 1 `1,992,294,400 / ea74ab9d…`，02 卷 2 `1,220,891,116 / 939094b3…`，03 `1,942,954,173 / a92449d4…`，04 `9,100,200 / 61285413…`，安装器 `69,728,891 / fe7d84c66a891329e18d99b5494325f421b6a4ce4b9497b01550228c88891dd2`，私包 `5,172,484,819 / d1ae5308cce4867ed172ebca0378fa48af6b5b328864020f269e73a175fdde78`。
+- [x] 01 包内 `.vanta-version` 提取为恰好 `b'2.0.1'`；04 不含该文件。根目录本地副本一致。
+- [x] 01／04 公开包门禁零命中：无 `release/`、`build/`、`tmp/`、`.git/`、`__pycache__`、`.pyc`、`.log`、项目根 `backup/`、`window_state.conf` 或第三方专有组件。
+- [x] 公开资产均低于 GitHub 2 GiB 单文件限制；02 为两卷、03 为单文件。
+- [x] 04 内 `audio-passthrough.lua`、`color-target.lua`、`uosc/lib/menus.lua`、`uosc/lib/theme.lua`、`input.conf`、`uosc-themes.json` 与工作区最终文件 SHA-256 完全一致。
+- [x] 新解压 01＋04 最终构建完成 d3d11 × compat-hevc10／hdr10／hlg 共 3 组实际播放、标准／HQ 往返、窗口变化和暂停恢复，全部 PASS（`tmp/release-playback-d3d11-final-v2.0.1.json`）。
+- [x] 驱动状态正常时的候选构建已完成 d3d11／vulkan 共 6 组（`tmp/release-playback-pkg-v2.0.1.json`）。最终复跑 Vulkan 时，本机 `vulkaninfo` 和根目录 `mpv.exe` 均独立复现 `vkGetPhysicalDeviceSurfaceCapabilitiesKHR ERROR_UNKNOWN`，属整机 Vulkan 驱动状态问题，不作为包内容失败；发布后关机重启可恢复驱动环境。
+- [x] 私包文件集合与构建合并目录逐项一致，共 14,807 个文件；包内安装器 SHA-256 与 `release/` 候选一致。
+- [x] 私包播放器实际加载 CPU Qwen 生成的 SRT 并显示 “The quick brown fox jumps over the lazy dog.”。
+
+### 6. 提交与标签
+
+- [ ] 功能与版本记录提交、构建记录提交、标签 `v2.0.1`、推送 master 与标签。
+
+### 7. GitHub Release
+
+- [ ] 创建正式 Release，上传 6 个公开资产并核对远端大小与 SHA-256；私包不上传。
+
+### 7.1 ModelScope 镜像
+
+- [ ] 上传 `v2.0.1/` 六项公开资产并核验匿名直链大小。
+
+### 8. 收尾
+
+- [ ] 写入 Release／ModelScope 结果，提交并推送发布结果，确认 `master` 与 `origin/master` 同步。
+- [ ] 发布完成后按用户要求关闭计算机。
+
+## Yaozhi V1.1.8-3 跟进（2026-12-21）
+
+- **范围结论**：本仓库单核心 mpv 可直接复用的部分已跟进，Yaozhi 1.1.8-3 的媒体库、账号、家庭影院与下载生态尚未整体移植。
+- **Omniphony**：渲染器 0.8.0、C ABI 0.12、harletty-bridge 0.10.0。四个 DLL 与 1.1.8-3 包内文件一致：`orender.dll` `e27ae4afe35b020dded791b6c01e86d2d6a9817e35eb3d5020e0746aa6ff422e`，`harletty_dolby_bridge.dll` `03ea6917b1a0a5fe17ff1ef20023a136f0a48b7bb06f89f4b996b46e3ebe2865`，`harletty_dts_bridge.dll` `d744a80a4f6b097f73c8c218ad6afd7864d9691d4469876da766b098dbf0c063`，`harletty_iamf_bridge.dll` `7f9c50c9d7168ca9e182790af73e8e96ad8181213f79c853030f2eab573f77d2`。
+- **验证**：`Test-OmniphonyRuntime.ps1` 校验 19 个文件通过；声音 FATE 7/7 PASS（`tmp/finish/sound/run-20261221-233416-5068`）。E-AC-3、TrueHD、DTS、IAMF 均由 orender 输出 12 声道，双耳输出 2 声道，同一进程连续五次换轨后 PID 与 12 声道输出保持。
+- **其他复用项**：前向缓存已调低为 384 MiB，后向缓存调低为 64 MiB，前后合计 448 MiB，配合 120 秒预读；安装器滑块默认值和上限同步为 384／64 MiB。IPTV 独立短等待、快速切轨与直通恢复、音画时钟重新对齐、统计页估算帧数均已存在或补齐。
+- **未移植**：海报墙推荐首页、实体收藏盒、Emby／本地媒体库 ClearLogo、在线字幕压缩包完整解包与多字幕选择、本地弹幕续集记忆、IPTV 订阅导入、手机遥控、115 网盘目录、ISO 错误分类与启动 Logo 遮挡专项。
+
 ## v2.0.0 正式发布检查（2026-12-20）
 
 ### 3.1 工作区与 Git 状态

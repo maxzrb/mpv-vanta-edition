@@ -15,7 +15,7 @@ public static class UpdateService
         $"https://modelscope.cn/api/v1/datasets/{ModelScopeDataset}/repo/tree?Revision=master&Root=";
 
     /// <summary>统一 HTTP 客户端标识。</summary>
-    internal const string ClientUserAgent = "VantaInstaller/0.3.19";
+    internal const string ClientUserAgent = "VantaInstaller/0.3.20";
 
     /// <summary>检查结果</summary>
     public sealed record UpdateInfo(

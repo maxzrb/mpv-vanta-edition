@@ -1,0 +1,31 @@
+{
+  "date_utc": "2026-12-21T15:56:42.055154+00:00",
+  "process": "发布流程 4.1.1：输入集合、大小、CRC、最新修改时间与来源归档逐项对照",
+  "02": {
+    "label": "02 Extras",
+    "source_archive": "release\\02-mpv-extras-v2.0.0.7z.001",
+    "source_archive_bytes": 1992294400,
+    "source_archive_sha256": "ea74ab9d9856845036f998c0fc5228905f2a8281fd4eb831592064fb417b906e",
+    "input_files": 10544,
+    "input_bytes": 4605720826,
+    "latest_input_mtime_utc": "2026-12-19T10:44:48.174636+00:00",
+    "generated_entries_not_compared": [
+      "EXTRAS-README.txt"
+    ],
+    "result": "identical"
+  },
+  "03": {
+    "label": "03 Qwen ASR",
+    "source_archive": "release\\03-mpv-qwen-asr-v2.0.0.7z",
+    "source_archive_bytes": 1942954173,
+    "source_archive_sha256": "a92449d45096dfb74f42273f229f3df246600f106baee7d36b8342c8b22571b9",
+    "input_files": 2076,
+    "input_bytes": 2456334593,
+    "latest_input_mtime_utc": "2026-12-19T04:10:25.667862+00:00",
+    "generated_entries_not_compared": [
+      "Qwen-ASR/PACKAGE.txt",
+      "Qwen-ASR/runtime/python314._pth"
+    ],
+    "result": "identical"
+  }
+}
