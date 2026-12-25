@@ -8,7 +8,7 @@
 
 - [x] 起点 `master...origin/master` 同为 `d7fdd44`，领先和落后均为 0；`git fetch origin` 无新增远端提交。
 - [x] 工作区原有 96 个已跟踪改动、62 个未跟踪条目；功能与测试改动已整理为提交 `4d96bd0`（`feat: add lossless D3D11 paths and motion compensation for v2.0.2`）。`$null`、`参考用优秀mpv/` 保持未跟踪，不纳入提交。
-- [ ] 构建记录提交、附注标签、推送与发布结果提交待完成。
+- [x] 构建记录提交 `0bd47d5`；附注标签 `v2.0.2`（标签对象 `8a302f5b3c82bb29663370a725eb97e15029fcc0`，解引用到 `0bd47d5f384e0d6594fb0f2db7e0f6d30e29edf7`）已推送，远端标签与本地一致。
 
 ### 3.2 发布内容影响评估（大改动 Gate）
 
@@ -22,7 +22,7 @@
 - [x] `README.MD` 已改为公开发布口径：公开包按 01→02→03→04 安装，个人全量包仅本地保留；保留 FFmpeg nonfree 许可提示与项目所有者分发决定。
 - [x] `version/版本迭代记录.md` 已建立“当前版本 v2.0.2（正式发布）”，2.0.1 移入历史；`version/工作进度.md` 已追加公开发布条目。
 - [x] `portable_config/.vanta-version` 与根 `.vanta-version` 均为 UTF-8 无 BOM、无换行、逐字节 `2.0.2`。
-- [ ] 上传完成后补 Release 链接与 ModelScope 结果。
+- [x] 已补 Release 链接与 ModelScope 结果（见第 6 至 8 节）。
 
 ### 3.4 功能验证
 
@@ -44,14 +44,14 @@
 - [x] 01 含 726 份启动素材（`script-assets` 731 个条目含目录）、`runtimes/ffmpeg/ffmpeg.exe`、`runtimes/omniphony/orender.dll`、`runtimes/av2/av2_decoder.dll` 与逐字节 `2.0.2` 的 `.vanta-version`；04 不含 `.vanta-version` 与 `script-assets`。
 - [x] 01/04 门禁零命中：无 `release/`、`build/`、`tmp/`、`.git/`、`__pycache__`、`.pyc`、`.log`、根级 `backup/`、`window_state.conf`、Lossless/LSFG。公开资产均小于 2 GiB。
 - [x] 私包门禁零命中；包含 Qwen 模型/运行时、安装器、版本标记；安装器 SHA-256 与 `release/` 候选一致。新私包与旧备份逐项对比仅 `README.MD` 变化，其余路径集合、大小与 CRC 一致，因此复用 2026-12-25 的解压版播放、CPU 语音识别 22/22 词与字幕显示验收。
-- [x] 构建暂存目录由脚本清理；`release/` 保留本地产物与校验清单 `SHA256SUMS-v2.0.2.txt`。
+- [x] 已清理 `tmp/package-build` 与空目录 `build/`；`release/` 保留本地产物与校验清单 `SHA256SUMS-v2.0.2.txt`、`mpv-full-private-v2.0.2.7z.sha256`；`tmp/release-2.0.2/` 保留验证证据。
 
 ### 6 至 8 节
 
-- [ ] 构建记录提交、附注标签 `v2.0.2`、推送 `master --tags`。
-- [ ] 创建正式 GitHub Release 并上传 6 个公开资产（不上传私包），核对远端大小与 SHA-256。
-- [ ] 同步 ModelScope `AerithDream/mpv-vanta-edition/v2.0.2/` 并核验匿名下载。
-- [ ] 提交发布结果记录，确认 `master` 与 `origin/master` 同步。
+- [x] 构建记录提交 `0bd47d5`；附注标签 `v2.0.2` 指向 `0bd47d5…`；`git push origin master --tags` 成功，`master` 与 `origin/master` 同步。
+- [x] 正式 Release https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v2.0.2 ，`isDraft=false`、`isPrerelease=false`、`isLatest=true`；发布时间 2026-12-25 21:14:33（Asia/Shanghai）；恰好 6 个公开资产，无重复或私包；GitHub 返回的大小与 `digest` 全部匹配本地 SHA-256。
+- [x] ModelScope `AerithDream/mpv-vanta-edition/v2.0.2/` 目录恰好 6 项，目录提交 `40edb728588ae69443b986cb3465689a38ef3a74`；六项匿名 Range 均 HTTP 206，`Content-Range` 总大小与 `X-Linked-ETag` 匹配本地 SHA-256，无私包。
+- [x] `docs/modernization/release-results-v2.0.2.json` 已记录发布结果；发布结果记录提交并推送后确认 `master` 与 `origin/master` 同步。
 
 ## v2.0.2 右方向键长按倍速复核（2026-12-25）
 
