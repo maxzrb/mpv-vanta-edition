@@ -1,0 +1,21 @@
+--- a/video/out/d3d11/hwdec_d3d11va.c
++++ b/video/out/d3d11/hwdec_d3d11va.c
+@@ -291,5 +291,7 @@
+         mapper->direct = true;
+         for (int i = 0; i < p->num_planes; i++) {
+-            mapper->tex[i] = ra_d3d11_wrap_tex_video(mapper->ra, tex,
++            // 仅限测试构建。模拟 NV12 的第二个原生视图创建失败。
++            mapper->tex[i] = i == 1 && p->format == DXGI_FORMAT_NV12 ? NULL :
++                ra_d3d11_wrap_tex_video(mapper->ra, tex,
+                 desc2d.Width >> i, desc2d.Height >> i, subresource, p->fmt[i]);
+             if (!mapper->tex[i]) {
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -984,5 +984,6 @@
+ 
+     for (int n = 0; n < frame->num_planes; n++) {
+-        if (!s->tex[n])
++        // 仅限测试构建。模拟 P010 的第二个 libplacebo 包装失败。
++        if (!s->tex[n] && !(s->mapper->direct && n == 1))
+             s->tex[n] = gpu_ctx_wrap_ra_tex(p->gpu, s->mapper->ra, s->mapper->tex[n]);
+         if (!s->tex[n]) {

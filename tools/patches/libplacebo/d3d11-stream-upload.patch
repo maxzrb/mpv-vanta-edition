@@ -1,0 +1,148 @@
+diff --git a/src/d3d11/gpu.h b/src/d3d11/gpu.h
+index c6d842e..fb16f79 100644
+--- a/src/d3d11/gpu.h
++++ b/src/d3d11/gpu.h
+@@ -131,6 +131,7 @@ struct pl_tex_d3d11 {
+     ID3D11Texture2D *tex2d;
+     ID3D11Texture3D *tex3d;
+     int array_slice;
++    bool stream_upload;
+ 
+     // Mirrors one of staging1d, staging2d, or staging3d, and doesn't hold a ref
+     ID3D11Resource *staging;
+diff --git a/src/d3d11/gpu_tex.c b/src/d3d11/gpu_tex.c
+index d63fc17..c48f006 100644
+--- a/src/d3d11/gpu_tex.c
++++ b/src/d3d11/gpu_tex.c
+@@ -17,6 +17,7 @@
+ 
+ #include "gpu.h"
+ #include "formats.h"
++#include <libplacebo/utils/upload.h>
+ 
+ static inline UINT tex_subresource(pl_tex tex)
+ {
+@@ -161,7 +162,7 @@ void pl_d3d11_tex_destroy(pl_gpu gpu, pl_tex tex)
+     pl_free((void *) tex);
+ }
+ 
+-pl_tex pl_d3d11_tex_create(pl_gpu gpu, const struct pl_tex_params *params)
++static pl_tex create_tex(pl_gpu gpu, const struct pl_tex_params *params, bool stream)
+ {
+     struct pl_gpu_d3d11 *p = PL_PRIV(gpu);
+     struct d3d11_ctx *ctx = p->ctx;
+@@ -191,7 +192,11 @@ pl_tex pl_d3d11_tex_create(pl_gpu gpu, const struct pl_tex_params *params)
+         tex->params.storable = true;
+     }
+ 
+-    if (p->fl >= D3D_FEATURE_LEVEL_11_0) {
++    if (stream) {
++        // 动态纹理不可绑定 UAV。作为 blit 源时，计算着色器仍可通过 SRV 读取。
++        usage = D3D11_USAGE_DYNAMIC;
++        tex_p->stream_upload = true;
++    } else if (p->fl >= D3D_FEATURE_LEVEL_11_0) {
+         // On >=FL11_0, blit emulation needs image storage
+         tex->params.storable |= params->blit_src || params->blit_dst;
+ 
+@@ -276,6 +281,8 @@ pl_tex pl_d3d11_tex_create(pl_gpu gpu, const struct pl_tex_params *params)
+             .Usage = usage,
+             .BindFlags = bind_flags,
+         };
++        if (stream)
++            desc2d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+         D3D(ID3D11Device_CreateTexture2D(p->dev, &desc2d, pdata, &tex_p->tex2d));
+         tex_p->res = (ID3D11Resource *)tex_p->tex2d;
+ 
+@@ -347,6 +354,73 @@ error:
+     return NULL;
+ }
+ 
++pl_tex pl_d3d11_tex_create(pl_gpu gpu, const struct pl_tex_params *params)
++{
++    return create_tex(gpu, params, false);
++}
++
++bool pl_d3d11_upload_stream(pl_gpu gpu, struct pl_plane *plane, pl_tex *tex,
++                            const struct pl_plane_data *data)
++{
++    // 不接管缓冲区、字节序转换及异步回调。普通上传仍负责这些路径。
++    if (!pl_d3d11_get(gpu) || !data->pixels || data->buf || data->callback ||
++        data->swapped || data->width <= 0 || data->height <= 0 ||
++        data->width > gpu->limits.max_tex_2d_dim || data->height > gpu->limits.max_tex_2d_dim)
++        return false;
++
++    struct pl_gpu_d3d11 *p = PL_PRIV(gpu);
++    int map[4];
++    pl_fmt fmt = pl_plane_find_fmt(gpu, map, data);
++    if (p->fl < D3D_FEATURE_LEVEL_11_0 || !fmt || fmt->emulated ||
++        fmt->texel_size != data->pixel_stride)
++        return false;
++    DXGI_FORMAT dx = fmt_to_dxgi(fmt);
++    if (dx != DXGI_FORMAT_R8_UNORM && dx != DXGI_FORMAT_R16_UNORM &&
++        dx != DXGI_FORMAT_R8G8_UNORM && dx != DXGI_FORMAT_R16G16_UNORM)
++        return false;
++
++    const size_t row = data->width * fmt->texel_size;
++    const size_t stride = PL_DEF(data->row_stride, row);
++    if (stride < row)
++        return false;
++
++    // 队列里的槽可跨分辨率、位深和上传方式复用。切换任一条件都要换纹理。
++    struct pl_tex_d3d11 *t = *tex ? PL_PRIV(*tex) : NULL;
++    if (!t || !t->stream_upload || (*tex)->params.format != fmt ||
++        (*tex)->params.w != data->width || (*tex)->params.h != data->height) {
++        pl_tex_destroy(gpu, tex);
++        *tex = create_tex(gpu, pl_tex_params(
++            .w = data->width, .h = data->height, .format = fmt,
++            .sampleable = true, .blit_src = fmt->caps & PL_FMT_CAP_BLITTABLE,
++        ), true);
++        if (!*tex)
++            return false;
++        t = PL_PRIV(*tex);
++    }
++
++    // DISCARD 仅适用于完整写入。按两侧的独立行跨度复制，不读源行的填充区。
++    D3D11_MAPPED_SUBRESOURCE dst = {0};
++    HRESULT hr = ID3D11DeviceContext_Map(p->imm, t->res, 0, D3D11_MAP_WRITE_DISCARD, 0, &dst);
++    if (FAILED(hr)) {
++        hr = pl_d3d11_after_error(p->ctx, hr);
++        PL_WARN(gpu, "D3D11 stream Map failed (0x%08lx)", (unsigned long) hr);
++        return false;
++    }
++    if (dst.RowPitch == row && stride == row) {
++        memcpy(dst.pData, data->pixels, row * data->height);
++    } else {
++        for (size_t y = 0; y < data->height; y++)
++            memcpy((uint8_t *)dst.pData + y * dst.RowPitch,
++                   (const uint8_t *)data->pixels + y * stride, row);
++    }
++    ID3D11DeviceContext_Unmap(p->imm, t->res, 0);
++
++    plane->texture = *tex;
++    plane->components = fmt->num_components;
++    memcpy(plane->component_mapping, map, sizeof(map));
++    return true;
++}
++
+ pl_tex pl_d3d11_wrap(pl_gpu gpu, const struct pl_d3d11_wrap_params *params)
+ {
+     struct pl_gpu_d3d11 *p = PL_PRIV(gpu);
+diff --git a/src/include/libplacebo/d3d11.h b/src/include/libplacebo/d3d11.h
+index c4fa958..e4d458c 100644
+--- a/src/include/libplacebo/d3d11.h
++++ b/src/include/libplacebo/d3d11.h
+@@ -151,6 +151,14 @@ PL_API void pl_d3d11_destroy(pl_d3d11 *d3d11);
+ // the underlying `pl_d3d11`. Returns NULL for any other type of `gpu`.
+ PL_API pl_d3d11 pl_d3d11_get(pl_gpu gpu);
+ 
++struct pl_plane;
++struct pl_plane_data;
++
++// 同步写入完整的单通道或双通道视频平面。失败时调用方仍持有源数据，
++// 可在同一帧改用 pl_upload_plane。返回的纹理只供采样，不允许局部更新。
++PL_API bool pl_d3d11_upload_stream(pl_gpu gpu, struct pl_plane *plane,
++                                   pl_tex *tex, const struct pl_plane_data *data);
++
+ struct pl_d3d11_swapchain_params {
+     // The Direct3D 11 swapchain to wrap. Optional. If NULL, libplacebo will
+     // create its own swapchain using the options below. If set, all the

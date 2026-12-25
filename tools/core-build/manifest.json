@@ -3,7 +3,7 @@
   "build_id": "vanta-core-1.7.2-ffmpeg-runtime",
   "target": "windows-x86_64-ucrt64",
   "msystem": "UCRT64",
-  "mpv_version": "v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache",
+  "mpv_version": "v0.42.0-dev-gaf4a2cd74-vanta-cb1-hdrsubs-subcache",
   "ffmpeg_extra_version": "9.1.git-maxzr",
   "source_date_epoch": 1765411200,
   "jobs": 4,
@@ -17,7 +17,7 @@
     {
       "id": "mpv",
       "url": "https://github.com/mpv-player/mpv.git",
-      "commit": "1eab28e7b5adab874dbe3dc5bb3883ec34be3d94",
+      "commit": "af4a2cd74959d5f734f3d772dae7362c661cf740",
       "patches": [
         "tools/patches/mpv/hq-3fp-static-hdr.patch",
         "tools/patches/cb1/mpv-cb1.patch",
@@ -36,25 +36,40 @@
         "tools/core-build/overlays/tvled/mpv/video.c.patch",
         "tools/patches/mpv/audio-device-channel-map.patch",
         "tools/patches/mpv/av3a-mvc.patch",
-        "tools/core-build/overlays/av2/mpv/av2-core.patch"
+        "tools/core-build/overlays/av2/mpv/av2-core.patch",
+        "tools/patches/mpv/d3d11va-bounded-sampling.patch",
+        "tools/patches/mpv/d3d11-stream-upload.patch",
+        "tools/patches/mpv/av1-444p12-preflight.patch",
+        "tools/patches/mpv/d3d11-timer-validity.patch",
+        "tools/patches/mpv/avcodec-runtime-id.patch",
+        "tools/patches/mpv/live-nonref.patch",
+        "tools/patches/mpv/vo-burst-pacing.patch",
+        "tools/patches/mpv/d3d11-present-guard.patch",
+        "tools/patches/mpv/dovi-frame-mixing.patch"
       ],
       "output_version_file": "MPV_VERSION",
-      "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/1eab28e7b5adab874dbe3dc5bb3883ec34be3d94",
-      "archive_size": 7543507,
-      "archive_sha256": "adb74e305b3e9fb1c6c28d4d8b232ad9e53ed736bbec9407efc7c55e53ff14e4"
+      "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/af4a2cd74959d5f734f3d772dae7362c661cf740",
+      "archive_size": 7552642,
+      "archive_sha256": "9e587b1f900cfd8014c6cfe58daead7f254a5fde3b0df5f8575729bf2998958c"
     },
     {
       "id": "libplacebo",
       "url": "https://github.com/haasn/libplacebo.git",
-      "commit": "c2cf6e72daee00cbb8ef089059a5d12c06018cbd",
+      "commit": "aaafef9d3f42daadb89511a04a83f6355443abae",
       "patches": [
         "tools/patches/libplacebo/hq-3fp-static-hdr.patch",
         "tools/patches/cb1/libplacebo-cb1.patch",
-        "tools/patches/libplacebo/scene-private-json.patch"
+        "tools/patches/libplacebo/scene-private-json.patch",
+        "tools/patches/libplacebo/d3d11va-bounded-sampling.patch",
+        "tools/patches/libplacebo/d3d11-stream-upload.patch",
+        "tools/patches/libplacebo/d3d11-timer-validity.patch",
+        "tools/patches/libplacebo/vulkan-surface-capabilities.patch",
+        "tools/patches/libplacebo/d3d11-swapchain-format.patch",
+        "tools/patches/libplacebo/d3d11-fp16-store.patch"
       ],
-      "archive_url": "https://codeload.github.com/haasn/libplacebo/tar.gz/c2cf6e72daee00cbb8ef089059a5d12c06018cbd",
-      "archive_size": 1001656,
-      "archive_sha256": "9c498bbae489e7bc294bd4d6b6c0c06be4ff02ede39ae4335e03a0cbfc535b8f"
+      "archive_url": "https://codeload.github.com/haasn/libplacebo/tar.gz/aaafef9d3f42daadb89511a04a83f6355443abae",
+      "archive_size": 1036238,
+      "archive_sha256": "6cfb35dd92d858b721158ccc081c12c1d03fcc4b14b3e3f85184aa70ac8397f4"
     },
     {
       "id": "davs2",
@@ -130,29 +145,44 @@
     }
   ],
   "patches": {
-    "tools/patches/mpv/hq-3fp-static-hdr.patch": "47ee1d9b6e3f868ce4a92a79cc80a5dbddfe3044b8ea50ec9552e50326585683",
-    "tools/patches/cb1/mpv-cb1.patch": "f79dd687596b8172e05a560498c1943e8979d06b3ae3d7bab491775df13a1a6a",
-    "tools/patches/mpv/3fp-decode-diagnostics.patch": "8aad3ecc93ce10b1f872cacd7bd4afb71a52eb3f043c7f085bf94d10a17ce57e",
+    "tools/patches/mpv/hq-3fp-static-hdr.patch": "66abd7986f623c584f450bbbb20313636d0ce5b609ca85efe53c9a7992c4dc74",
+    "tools/patches/cb1/mpv-cb1.patch": "ae125a2c02a492c54f2b66cdaac5c23415b250e3f7a54627e72ee8419a7450a2",
+    "tools/patches/mpv/3fp-decode-diagnostics.patch": "f9682482ec966b53636fd464edc9dff68d6bcb0402f1194eb4d226b09841d678",
     "tools/patches/mpv/osd-shared-fonts.patch": "4f43d8a6011674addebf9b97c6dfc9dcb2671bc49fd9ee40e41ce19ca0666457",
     "tools/patches/mpv/angle-missing-dll.patch": "fb9cf0fd700f0450ef28bcd75ecea3b5b23466e96e271bcd816bece8c2c45450",
     "tools/patches/mpv/avs3-raw-probe.patch": "a1b55c76c7b27a96530cf0f58cefad9d62e97c29efeb818c92c2a7ea6a398b74",
-    "tools/patches/mpv/hdr-subs.patch": "3ff3f5a240f0f8b003710d1dadfde266ff1d726fbf5f77ff0da0220cd031d771",
+    "tools/patches/mpv/hdr-subs.patch": "bb1564572b032b96f65e1a09558af63886090a347e81a5965811835df297df76",
     "tools/patches/mpv/sub-cache.patch": "47f75f0ad49370153d24a6e42fdc791a6b313dcfdc8b6fa99a9b04f730035d28",
-    "tools/patches/cb1/mpv-cb1-stability.patch": "0977e7a6d4bef5fb22751e62ea79a22e59809940a8673c0c7c10f3b71ae67aee",
+    "tools/patches/cb1/mpv-cb1-stability.patch": "a86d9905996394cd23c11910a953acfb581cd5f1d14343392ce409d4c6a93efc",
     "tools/patches/mpv/ffmpeg-runtime.patch": "a059d9041ce0c5d178f4768644876aad7dd3b828ce3c2bf1bd84e08b219d750c",
     "tools/patches/cb1/mpv-cb1-public-metadata.patch": "329c5ec620a9db25992d260955a3c677eaddafbaadf4cbed90823b61007309af",
     "tools/patches/mpv/spatial-audio.patch": "957ea4b193015cfa6fbe3c72cc83ba943c22f9e4f1abe16dae07733c2170cbb1",
-    "tools/patches/libplacebo/hq-3fp-static-hdr.patch": "7535c5fec19f8f3d0779b7137620b74c1004f9f3e97199d3ea8c843e5b08ba48",
-    "tools/patches/cb1/libplacebo-cb1.patch": "b956feada4a301715096663fd79cc1c1eb923c3464b053d2fb917342aaa4a878",
+    "tools/patches/libplacebo/hq-3fp-static-hdr.patch": "044a135afcc00e126aa3807fc082c4acd9735f99a6a3d3afab4b98dc129a8252",
+    "tools/patches/cb1/libplacebo-cb1.patch": "4fe960e2e222128c3a161483c4bf0e49684f833024e649eb24bcd6fde900f931",
     "tools/patches/libplacebo/scene-private-json.patch": "1da7c28f3f107020b14b5045bf243d66a007514d2dc3f5b0923a8f35060b058f",
+    "tools/patches/libplacebo/d3d11va-bounded-sampling.patch": "3f4a0a0a8481a6602a7f48c021a2c340ce2706469da99ae33b45e3485005d175",
+    "tools/patches/libplacebo/d3d11-stream-upload.patch": "344bfce7631ff09807a43827ffb955f324b3170491f3b8bfcd258db88f4365bc",
+    "tools/patches/libplacebo/d3d11-timer-validity.patch": "0effe271135f2af7037e4479f93f623a7d01989fd15f1a3959d2eddf1537fae0",
+    "tools/patches/libplacebo/d3d11-swapchain-format.patch": "b32306b8a66f71e613e06c406b783d99c231e5001eb3a931f97f43fffa81df9e",
+    "tools/patches/libplacebo/vulkan-surface-capabilities.patch": "7c9c2b0a4febb37f7caf35d31ec404ed4e266703bfb73c4d402a2fe91e42e3c0",
     "tools/patches/davs2/reproducible-build-time.patch": "f5d240a84f36f376eaea199d0182e87be761e3f3f87cdb83cdab7cdc22682a3a",
     "tools/patches/uavs3d/version-banner-stderr.patch": "7e13022e8188ae432eb44e5476b57abbba5feec4fd0a4cb59cdb8237e8a21b9d",
     "tools/patches/mpv/av-integration.patch": "3a8380b92600a59b7c59f1d2b9510faa61025b0169f2b99e1296fb07f8c7335c",
     "tools/core-build/overlays/tvled/mpv/meson.build.patch": "8577c7474eed96f3992b35e1a99242add41c0c0c1df0bfcf44844ab31290603d",
-    "tools/core-build/overlays/tvled/mpv/video.c.patch": "8ea1b83bbc598113ddabb235f18af8226d20b9d6d649882a744f4a82976a3a31",
+    "tools/core-build/overlays/tvled/mpv/video.c.patch": "9020054bfd4f6155b44f412e6416115b1112512c7a593e2f7e9a599bb38f8a30",
     "tools/patches/mpv/audio-device-channel-map.patch": "a6d665504ab541a934754e1fcb1dbb5ab3a6759943a135fe9ccb5ef31006a683",
-    "tools/patches/mpv/av3a-mvc.patch": "bc6a89e91c6181b70bc933bb02bf6d82e4e4f1d86d1bbd8311c4a18266cff7e8",
-    "tools/core-build/overlays/av2/mpv/av2-core.patch": "44c7cf795cb5db02a91b8ea059ddaacb0b53a29f1720b01ee54cc9c45b62791f"
+    "tools/patches/mpv/av3a-mvc.patch": "1b30c0c20d3877329961f240914775dee193c72146b13e00338f6199ef995581",
+    "tools/core-build/overlays/av2/mpv/av2-core.patch": "44c7cf795cb5db02a91b8ea059ddaacb0b53a29f1720b01ee54cc9c45b62791f",
+    "tools/patches/mpv/d3d11va-bounded-sampling.patch": "671eeb015aba569198d1bfd5258e407828afaa829df1515b6d14c340e6fb4363",
+    "tools/patches/mpv/dovi-frame-mixing.patch": "b45693be4041b8112d890afc433297d72aa31a7d10eae205c0585f85891a6184",
+    "tools/patches/mpv/d3d11-present-guard.patch": "9f5ef22c58e7a0d3fd42f5b70b4e01b9d6b93a7f10d7743105965022c23a3cfa",
+    "tools/patches/mpv/d3d11-stream-upload.patch": "c4157d9aa821bac6876c211e92e5aa0b42646da6a3177c258128533ca4241d13",
+    "tools/patches/mpv/av1-444p12-preflight.patch": "0911745ac8e38802aa2d4ff460f24a3d754cb3de2f7b1442191946f8bb5525b4",
+    "tools/patches/mpv/d3d11-timer-validity.patch": "79402e87406969f0e3976a88e17c2d158ef5beb49d237128c5d994a973c4f937",
+    "tools/patches/mpv/avcodec-runtime-id.patch": "7d0f728d079ab9184740bfb4b1810341e8a3bd7782d0cbd368100e0a118677ec",
+    "tools/patches/mpv/live-nonref.patch": "67ff4fa3b90edfe23912592d29559bf232f4602af794506c7ff5d977623d8d75",
+    "tools/patches/mpv/vo-burst-pacing.patch": "991a0e177cc68b164232db956397b7fa32f917421361b47be061444303bf39ea",
+    "tools/patches/libplacebo/d3d11-fp16-store.patch": "4e4dfeb756ba1befeb5610201110896bab1483612fd80ee659d80ca3b4e983e0"
   },
   "toolchain": {
     "packages_lock": "tools/core-build/locks/msys2-packages.lock",
@@ -242,8 +272,8 @@
     },
     {
       "path": "tools/core-build/overlays/spatial/orender.h",
-      "size": 23333,
-      "sha256": "faabc46e0b628a1a0bbc0bc6dfe51cf2fe66a74c40ee302ba01b94b22383d265"
+      "size": 23509,
+      "sha256": "21e879845c61a258f3601ede6f8e10b7d4b25830f432fcbc24411958d98e8864"
     },
     {
       "path": "tools/core-build/overlays/spatial/speakers.yaml",

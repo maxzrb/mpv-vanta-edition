@@ -1,0 +1,5 @@
+off native=off uosc=off sync=audio saved=audio
+motion native=motion uosc=motion sync=display-resample saved=audio
+yes native=yes uosc=yes sync=display-resample saved=audio
+motion native=motion uosc=motion sync=display-resample saved=audio
+off native=off uosc=off sync=audio saved=audio

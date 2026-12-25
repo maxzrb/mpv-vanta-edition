@@ -1,3 +1,8 @@
+lag-with-healthy-decode none
+lag-no-counter none
+lag-after-restart none
+lag-speed-change none
+lag-double-speed-deficit 3.7:reference
 transient-and-negative-lag none
 enter-recover-backoff 3.7:reference,34:full,37.7:reference,98:full
 pause-seek-cache-guards 15.6:reference
@@ -15,5 +20,8 @@ drop-guard-clears-pressure none
 reference-sync-single-attempt 3.7:reference,14:resync
 reference-insufficient-supply-no-sync 3.7:reference
 hardware-sync-headroom-one-attempt 13.1:resync
-hardware-sync-only 10.1:resync
+hardware-sync-only none
+sync-improving-with-headroom none
+sync-short-window-no-proof none
+sync-stalled-after-progress 6.3:resync
 hardware-reference-recovery 3.7:reference,34:full

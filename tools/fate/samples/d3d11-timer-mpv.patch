@@ -1,0 +1,32 @@
+--- a/video/out/d3d11/ra_d3d11.c
++++ b/video/out/d3d11/ra_d3d11.c
+@@ -110,6 +110,7 @@
+     ID3D11Query *ts_end;
+     ID3D11Query *disjoint;
+     bool issued;     // 查询首次提交前不能读取结果
++    unsigned fate_count;
+     uint64_t result; // Latches the result from the previous use of the timer
+ };
+ 
+@@ -2066,6 +2067,8 @@
+     UINT64 start, end;
+     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+ 
++    if (!timer->issued)
++        MP_ERR(ra, "FATE queried a timer before submission\n");
+     hr = ID3D11DeviceContext_GetData(p->ctx,
+         (ID3D11Asynchronous *)timer->ts_end, &end, sizeof(end),
+         D3D11_ASYNC_GETDATA_DONOTFLUSH);
+@@ -2082,6 +2085,12 @@
+     if (FAILED(hr) || hr == S_FALSE || dj.Disjoint || !dj.Frequency)
+         return 0;
+ 
++    // 仅限测试构建。与 libplacebo 路径使用相同的时钟和确定性输入。
++    if (!timer->fate_count)
++        MP_INFO(ra, "FATE D3D11 mpv reversed timestamp\n");
++    start = 1000;
++    end = timer->fate_count++ % 2 ? 2000 : 999;
++    dj.Frequency = 1000000;
+     // 某些驱动偶尔返回倒序时间戳，但没有标记 Disjoint。
+     // 无符号相减会把这个无效样本累加到渲染预算中。
+     if (end < start)

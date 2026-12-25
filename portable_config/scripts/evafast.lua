@@ -10,6 +10,8 @@
 -- If you just want a nicer fastforward.lua without hybrid key behavior, set seek_distance to 0.
 -- Consider setting --sub-filter-regex="\`\s*\'" (on Linux) to ignore empty lines.
 
+local msg = require 'mp.msg'
+
 local options = {
     -- How far to jump on press, set to 0 to disable seeking and force fastforward
     seek_distance = 5,
@@ -203,6 +205,31 @@ local function evafast_toggle_rewind()
     toggled_rewind = rewinding
 end
 
+-- 变速会插入或移除 scaletempo2。它使用平面浮点，原始 PCM 格式可能不同。
+-- 同一文件中允许兼容格式复用音频输出，避免重开设备时丢掉已排队的声音。
+local reuse_audio = false
+
+local function prepare_speed_audio()
+    if reuse_audio or mp.get_property('gapless-audio') ~= 'no' then return end
+    local format = mp.get_property('audio-out-params/format')
+    if not format or format:match('^spdif') then return end
+    local ok, err = mp.set_property('gapless-audio', 'weak')
+    if not ok then
+        msg.warn('无法复用倍速音频输出：' .. tostring(err))
+        return
+    end
+    reuse_audio = true
+end
+
+-- 松键时最后一批变速音频仍在队列中。等卸载前恢复，保留原来的换片行为和用户改动。
+mp.add_hook('on_unload', 50, function()
+    if reuse_audio and mp.get_property('gapless-audio') == 'weak' then
+        local ok, err = mp.set_property('gapless-audio', 'no')
+        if not ok then msg.warn('无法恢复音频输出策略：' .. tostring(err)) end
+    end
+    reuse_audio = false
+end)
+
 local function adjust_speed()
     local current_time = mp.get_property_number("time-pos", 0)
     local current_speed = mp.get_property_number("speed", 1)
@@ -258,12 +285,9 @@ local function adjust_speed()
     end
 
     local new_speed = current_speed
-    local speed_correction = 0
-
+    local speed_correction = current_speed > target_speed and options.speed_decrease or options.speed_increase
     if options.multiply_modifier then
-        speed_correction = current_speed * options.speed_increase
-    else
-        speed_correction = options.speed_increase
+        speed_correction = current_speed * speed_correction
     end
 
     if current_speed > target_speed then
@@ -272,6 +296,7 @@ local function adjust_speed()
         new_speed = math.min(current_speed + speed_correction, target_speed)
     end
 
+    if current_speed == 1 or new_speed == 1 then prepare_speed_audio() end
     mp.set_property("speed", new_speed)
 
     flash_state(new_speed)

@@ -21,7 +21,10 @@ local sync = {audio = true, ['display-resample'] = true, ['display-tempo'] = tru
 function M.valid(name, value)
     if name == 'hwdec' then return type(value) == 'string' and hardware[value] == true end
     if name == 'video-sync' then return type(value) == 'string' and sync[value] == true end
-    if name == 'hr-seek-framedrop' or name == 'd3d11va-zero-copy' or name == 'overload-catchup' then return type(value) == 'boolean' end
+    if name == 'hr-seek-framedrop' or name == 'd3d11va-zero-copy'
+        or name == 'd3d11-stream-upload' or name == 'overload-catchup' then
+        return type(value) == 'boolean'
+    end
     return false
 end
 

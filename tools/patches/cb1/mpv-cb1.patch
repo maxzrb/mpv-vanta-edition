@@ -1,80 +1,5 @@
-diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
---- a/video/decode/vd_lavc.c
-+++ b/video/decode/vd_lavc.c
-@@ -86,6 +86,7 @@ struct vd_lavc_params {
-     int skip_frame;
-     int framedrop;
-     int threads;
-+    int dav1d_frame_delay;
-     bool bitexact;
-     bool old_x264;
-     bool apply_cropping;
-@@ -116,6 +117,7 @@ const struct m_sub_options vd_lavc_conf = {
-         {"vd-lavc-skipframe", OPT_DISCARD(skip_frame)},
-         {"vd-lavc-framedrop", OPT_DISCARD(framedrop)},
-         {"vd-lavc-threads", OPT_INT(threads), M_RANGE(0, DBL_MAX)},
-+        {"vd-lavc-dav1d-frame-delay", OPT_INT(dav1d_frame_delay), M_RANGE(0, 256)},
-         {"vd-lavc-bitexact", OPT_BOOL(bitexact)},
-         {"vd-lavc-assume-old-x264", OPT_BOOL(old_x264)},
-         {"vd-lavc-check-hw-profile", OPT_BOOL(check_hw_profile)},
-@@ -860,6 +862,15 @@ static void init_avctx(struct mp_filter *vd)
-         break;
-     }
- 
-+    // 在首次打开 dav1d 时应用文件预算，硬解探测继续使用各后端自己的选项。
-+    if (!ctx->use_hwdec && !strcmp(lavc_codec->name, "libdav1d") &&
-+        lavc_param->dav1d_frame_delay > 0) {
-+        int delay = lavc_param->dav1d_frame_delay;
-+        if (av_opt_set_int(avctx->priv_data, "max_frame_delay", delay, 0) >= 0)
-+            MP_VERBOSE(vd, "dav1d max_frame_delay=%d\n", delay);
-+        else
-+            MP_WARN(vd, "Could not set dav1d max_frame_delay=%d\n", delay);
-+    }
-     mp_set_avopts(vd->log, avctx, lavc_param->avopts);
- 
-     // Do this after the above avopt handling in case it changes values
-diff --git a/sub/osd_libass.c b/sub/osd_libass.c
---- a/sub/osd_libass.c
-+++ b/sub/osd_libass.c
-@@ -584,6 +584,7 @@ void osd_set_external(struct osd_state *osd, struct osd_external_ass *ov)
-     }
- 
-     struct osd_external *entry = obj->externals[index];
-+    obj->osd_changed = true;
- 
-     if (!ov->format) {
-         if (!entry->ov.hidden) {
-@@ -696,6 +697,12 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
-         }
-     }
- 
-+    // 外部界面叠层始终以时间零渲染，仅在内容、顺序或窗口尺寸变化时重绘。
-+    if (obj->type == OSDTYPE_EXTERNAL && obj->sub_packer &&
-+        !obj->osd_changed && !obj->changed)
-+        goto done;
-+    obj->osd_changed = false;
-+
-     if (!obj->sub_packer)
-         obj->sub_packer = mp_sub_packer_alloc(obj);
- 
-diff --git a/meson.build b/meson.build
-index 0fd3704..dd7801e 100644
---- a/meson.build
-+++ b/meson.build
-@@ -271,6 +271,11 @@ sources = files(
-     'video/out/gpu_next/context.c',
-     'video/out/gpu_next/libmpv_gpu_next.c',
-     'video/out/gpu_next/video.c',
-+    'video/out/gpu_next/cb1/cb1_hdr10_expert.c',
-+    'video/out/gpu_next/cb1/cb1_dv_enhanced.c',
-+    'video/out/gpu_next/cb1/dvbridge_creative.c',
-+    'video/out/gpu_next/cb1/dvbridge_placebo.c',
-+    'video/out/gpu_next/cb1/dvbridge_policy.c',
- 
-     ## osdep
-     'osdep/io.c',
 diff --git a/filters/f_enhancement_pair.c b/filters/f_enhancement_pair.c
-index 7b74d10..c99a9d9 100644
+index 7b74d10..6c02bd0 100644
 --- a/filters/f_enhancement_pair.c
 +++ b/filters/f_enhancement_pair.c
 @@ -16,6 +16,7 @@
@@ -106,38 +31,24 @@ index 7b74d10..c99a9d9 100644
      bl->params.repr.dovi = (void *)bl->dovi->data;
      bl->params.repr.sys = el->params.repr.sys;
      bl->params.color.primaries = el->params.color.primaries;
-diff --git a/player/playloop.c b/player/playloop.c
-index 234574a..1a3fdf0 100644
---- a/player/playloop.c
-+++ b/player/playloop.c
-@@ -34,6 +34,7 @@
- #include "common/playlist.h"
- #include "common/stats.h"
- #include "demux/demux.h"
-+#include "demux/stheader.h"
- #include "demux/packet_pool.h"
- #include "filters/f_decoder_wrapper.h"
- #include "filters/filter_internal.h"
-@@ -354,6 +355,17 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
+diff --git a/meson.build b/meson.build
+index 656d156..1ede159 100644
+--- a/meson.build
++++ b/meson.build
+@@ -271,6 +271,11 @@ sources = files(
+     'video/out/gpu_next/context.c',
+     'video/out/gpu_next/libmpv_gpu_next.c',
+     'video/out/gpu_next/video.c',
++    'video/out/gpu_next/cb1/cb1_hdr10_expert.c',
++    'video/out/gpu_next/cb1/cb1_dv_enhanced.c',
++    'video/out/gpu_next/cb1/dvbridge_creative.c',
++    'video/out/gpu_next/cb1/dvbridge_placebo.c',
++    'video/out/gpu_next/cb1/dvbridge_policy.c',
  
-     if (hr_seek) {
-         double hr_seek_offset = opts->hr_seek_demuxer_offset;
-+        // 本地双层 TS 需从目标前的随机访问点解码，两轨才能在目标帧会合。
-+        struct track *video = mpctx->current_track[0][STREAM_VIDEO];
-+        if (!hr_seek_offset && !mpctx->demuxer->is_network && video &&
-+            video->demuxer == mpctx->demuxer && mpctx->demuxer->filetype &&
-+            strcmp(mpctx->demuxer->filetype, "mpegts") == 0 &&
-+            sh_stream_dependent_sibling(video->stream)) {
-+            struct m_config_option *co = m_config_get_co(mpctx->mconfig,
-+                bstr0("hr-seek-demuxer-offset"));
-+            if (!co->is_set_from_config && !co->is_set_from_cmdline && !co->is_set_locally)
-+                hr_seek_offset = 1.0;
-+        }
-         // Always try to compensate for possibly bad demuxers in "special"
-         // situations where we need more robustness from the hr-seek code, even
-         // if the user doesn't use --hr-seek-demuxer-offset.
+     ## osdep
+     'osdep/io.c',
 diff --git a/player/command.c b/player/command.c
-index 5d1a1d0..20caf4a 100644
+index f9d7f9f..0248cb3 100644
 --- a/player/command.c
 +++ b/player/command.c
 @@ -2145,6 +2145,15 @@ static int get_track_entry(int item, int action, void *arg, void *ctx)
@@ -172,21 +83,99 @@ index 5d1a1d0..20caf4a 100644
          {"average-bpp",     SUB_PROP_INT(bpp),
                              .unavailable = !bpp},
          {"w",               SUB_PROP_INT(p->w)},
-diff --git a/video/mp_image.c b/video/mp_image.c
-index 1a93a05..1d9746e 100644
---- a/video/mp_image.c
-+++ b/video/mp_image.c
-@@ -1068,6 +1068,8 @@ void mp_image_params_guess_csp(struct mp_image_params *params)
+diff --git a/player/playloop.c b/player/playloop.c
+index 234574a..cf1d3ce 100644
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -34,6 +34,7 @@
+ #include "common/playlist.h"
+ #include "common/stats.h"
+ #include "demux/demux.h"
++#include "demux/stheader.h"
+ #include "demux/packet_pool.h"
+ #include "filters/f_decoder_wrapper.h"
+ #include "filters/filter_internal.h"
+@@ -354,6 +355,17 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
  
-     // If the signal peak is unknown, we're forced to pick the TRC's
-     // nominal range as the signal peak to prevent clipping
-+    if (!params->color.hdr.max_luma)
-+        params->inferred_mastering_peak = true;
-     pl_color_space_infer(&params->color);
+     if (hr_seek) {
+         double hr_seek_offset = opts->hr_seek_demuxer_offset;
++        // 本地双层 TS 需从目标前的随机访问点解码，两轨才能在目标帧会合。
++        struct track *video = mpctx->current_track[0][STREAM_VIDEO];
++        if (!hr_seek_offset && !mpctx->demuxer->is_network && video &&
++            video->demuxer == mpctx->demuxer && mpctx->demuxer->filetype &&
++            strcmp(mpctx->demuxer->filetype, "mpegts") == 0 &&
++            sh_stream_dependent_sibling(video->stream)) {
++            struct m_config_option *co = m_config_get_co(mpctx->mconfig,
++                bstr0("hr-seek-demuxer-offset"));
++            if (!co->is_set_from_config && !co->is_set_from_cmdline && !co->is_set_locally)
++                hr_seek_offset = 1.0;
++        }
+         // Always try to compensate for possibly bad demuxers in "special"
+         // situations where we need more robustness from the hr-seek code, even
+         // if the user doesn't use --hr-seek-demuxer-offset.
+diff --git a/sub/osd_libass.c b/sub/osd_libass.c
+index 7b08509..f9aab72 100644
+--- a/sub/osd_libass.c
++++ b/sub/osd_libass.c
+@@ -584,6 +584,7 @@ void osd_set_external(struct osd_state *osd, struct osd_external_ass *ov)
+     }
  
-     if (!pl_color_space_is_hdr(&params->color)) {
+     struct osd_external *entry = obj->externals[index];
++    obj->osd_changed = true;
+ 
+     if (!ov->format) {
+         if (!entry->ov.hidden) {
+@@ -696,6 +697,12 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
+         }
+     }
+ 
++    // 外部界面叠层始终以时间零渲染，仅在内容、顺序或窗口尺寸变化时重绘。
++    if (obj->type == OSDTYPE_EXTERNAL && obj->sub_packer &&
++        !obj->osd_changed && !obj->changed)
++        goto done;
++    obj->osd_changed = false;
++
+     if (!obj->sub_packer)
+         obj->sub_packer = mp_sub_packer_alloc(obj);
+ 
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+index 3d64d2c..8c63ba1 100644
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -86,6 +86,7 @@ struct vd_lavc_params {
+     int skip_frame;
+     int framedrop;
+     int threads;
++    int dav1d_frame_delay;
+     bool bitexact;
+     bool old_x264;
+     bool apply_cropping;
+@@ -116,6 +117,7 @@ const struct m_sub_options vd_lavc_conf = {
+         {"vd-lavc-skipframe", OPT_DISCARD(skip_frame)},
+         {"vd-lavc-framedrop", OPT_DISCARD(framedrop)},
+         {"vd-lavc-threads", OPT_INT(threads), M_RANGE(0, DBL_MAX)},
++        {"vd-lavc-dav1d-frame-delay", OPT_INT(dav1d_frame_delay), M_RANGE(0, 256)},
+         {"vd-lavc-bitexact", OPT_BOOL(bitexact)},
+         {"vd-lavc-assume-old-x264", OPT_BOOL(old_x264)},
+         {"vd-lavc-check-hw-profile", OPT_BOOL(check_hw_profile)},
+@@ -860,6 +862,15 @@ static void init_avctx(struct mp_filter *vd)
+         break;
+     }
+ 
++    // 在首次打开 dav1d 时应用文件预算，硬解探测继续使用各后端自己的选项。
++    if (!ctx->use_hwdec && !strcmp(lavc_codec->name, "libdav1d") &&
++        lavc_param->dav1d_frame_delay > 0) {
++        int delay = lavc_param->dav1d_frame_delay;
++        if (av_opt_set_int(avctx->priv_data, "max_frame_delay", delay, 0) >= 0)
++            MP_VERBOSE(vd, "dav1d max_frame_delay=%d\n", delay);
++        else
++            MP_WARN(vd, "Could not set dav1d max_frame_delay=%d\n", delay);
++    }
+     mp_set_avopts(vd->log, avctx, lavc_param->avopts);
+ 
+     // Do this after the above avopt handling in case it changes values
 diff --git a/video/filter/vf_format.c b/video/filter/vf_format.c
-index 3eebe7b..6c562a2 100644
+index 3eebe7b..a8fb26e 100644
 --- a/video/filter/vf_format.c
 +++ b/video/filter/vf_format.c
 @@ -94,8 +94,10 @@ static void set_params(struct vf_format_opts *p, struct mp_image_params *out,
@@ -213,8 +202,21 @@ index 3eebe7b..6c562a2 100644
  
          if (priv->opts->max_cll)
              img->params.color.hdr.max_cll = priv->opts->max_cll;
+diff --git a/video/mp_image.c b/video/mp_image.c
+index be2483c..1ce7469 100644
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -1068,6 +1068,8 @@ void mp_image_params_guess_csp(struct mp_image_params *params)
+ 
+     // If the signal peak is unknown, we're forced to pick the TRC's
+     // nominal range as the signal peak to prevent clipping
++    if (!params->color.hdr.max_luma)
++        params->inferred_mastering_peak = true;
+     pl_color_space_infer(&params->color);
+ 
+     if (!pl_color_space_is_hdr(&params->color)) {
 diff --git a/video/mp_image.h b/video/mp_image.h
-index cabff89..465603b 100644
+index d192f05..09a1aef 100644
 --- a/video/mp_image.h
 +++ b/video/mp_image.h
 @@ -44,6 +44,14 @@
@@ -233,7 +235,7 @@ index cabff89..465603b 100644
      int w, h;                   // image dimensions
      int p_w, p_h;               // define pixel aspect ratio (undefined: 0/0)
 diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
-index 36b7adc..a5f84c2 100644
+index dad95cd..eca94c6 100644
 --- a/video/out/gpu/video.c
 +++ b/video/out/gpu/video.c
 @@ -448,6 +448,8 @@ const struct m_sub_options gl_video_conf = {
@@ -246,10 +248,10 @@ index 36b7adc..a5f84c2 100644
          {"hq-3fp-sdr-peak", OPT_INT(hq_3fp_sdr_peak), M_RANGE(0, 10000)},
          {"hdr-reference-white", OPT_CHOICE(hdr_reference_white, {"auto", 0}),
 diff --git a/video/out/gpu/video.h b/video/out/gpu/video.h
-index cd56966..6699413 100644
+index e997693..70ea85f 100644
 --- a/video/out/gpu/video.h
 +++ b/video/out/gpu/video.h
-@@ -140,6 +140,8 @@ struct gl_video_opts {
+@@ -146,6 +146,8 @@ struct gl_video_opts {
      int target_prim;
      int target_trc;
      int target_peak;
@@ -258,201 +260,9 @@ index cd56966..6699413 100644
      int hdr_reference_white;
      int hq_3fp_sdr_peak;
      bool hq_3fp_color;
-diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
-index cbf7d2c..7a64082 100644
---- a/video/out/gpu_next/video.c
-+++ b/video/out/gpu_next/video.c
-@@ -29,6 +29,7 @@
- #include <libplacebo/shaders/icc.h>
- #include <libplacebo/utils/libav.h>
- #include <libplacebo/utils/frame_queue.h>
-+#include "cb1/cb1_hdr10_expert.h"
- 
- #include "video.h"
- #include "context.h"
-@@ -995,6 +996,7 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
-         .rotation = par.rotate / 90,
-         .user_data = mpi,
-         .vanta_scene = fp->scene,
-+        .vanta_inferred_mastering_peak = mpi->params.inferred_mastering_peak,
-     };
- 
-     const struct gl_video_opts *opts = p->opts_cache->opts;
-@@ -1767,6 +1769,117 @@ void mppl_video_skip_frame(struct mppl_video *p, struct vo_frame *frame)
- 
- // Render a frame to a target. hint is the color space requested for the
- // target when hinting is in use, NULL otherwise.
-+static const AVBufferRef *cb1_frame_metadata(const struct mp_image *mpi)
-+{
-+    for (int i = 0; i < mpi->num_ff_side_data; i++) {
-+        if (mpi->ff_side_data[i].type == AV_FRAME_DATA_DOVI_METADATA)
-+            return mpi->ff_side_data[i].buf;
-+    }
-+    return NULL;
-+}
-+
-+struct cb1_frame_plan {
-+    struct pl_frame image;
-+    struct cb1_hdr10_expert_plan hdr10;
-+    struct dvbridge_color sdr_source;
-+    const char *rpu_source;
-+    const char *fallback;
-+};
-+
-+static bool apply_cb1_linear_trim(pl_shader sh, const void *creative,
-+                                  enum pl_color_primaries primaries)
-+{
-+    return cb1_hdr10_apply_trim(sh, creative, primaries);
-+}
-+
-+static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image,
-+                              struct pl_frame *target, struct pl_render_params *params,
-+                              struct cb1_frame_plan *frame_plan)
-+{
-+    const struct gl_video_opts *opts = p->opts_cache->opts;
-+    const bool hdr10 = opts->cb1_hdr10 && target->color.transfer == PL_COLOR_TRC_PQ &&
-+                       target->color.primaries == PL_COLOR_PRIM_BT_2020;
-+    const bool bright = target->color.transfer == PL_COLOR_TRC_GAMMA22;
-+    const bool sdr = opts->cb1_sdr && target->color.primaries == PL_COLOR_PRIM_BT_709 &&
-+                     (bright || target->color.transfer == PL_COLOR_TRC_GAMMA24);
-+    frame_plan->fallback = NULL;
-+    if (!hdr10 && !sdr) return false;
-+    if (!image) frame_plan->fallback = "mix";
-+    else if (!image->repr.dovi) frame_plan->fallback = "no-dovi";
-+    else if (image->num_overlays) frame_plan->fallback = "blend-subs";
-+    else if (params->lut || image->lut || target->lut) frame_plan->fallback = "lut";
-+    else if (image->profile.len || image->icc || target->icc || target->profile.len) frame_plan->fallback = "icc";
-+    if (frame_plan->fallback) return false;
-+    frame_plan->fallback = "metadata";
-+
-+    const struct mp_image *mpi = image->user_data;
-+    const struct mp_image *el = image->enhancement_layer ? mpi->enhancement_layer : NULL;
-+    const AVBufferRef *metadata = cb1_frame_metadata(mpi);
-+    // 双轨原盘的 RPU 可以跟随增强层。仅在 BL 已继承同一个映射时读取。
-+    frame_plan->rpu_source = metadata && !mpi->params.rpu_from_el ? "base" : "enhancement";
-+    if (!metadata && el && mpi->dovi && el->dovi && mpi->dovi->data == el->dovi->data)
-+        metadata = cb1_frame_metadata(el);
-+    if (!metadata) {
-+        frame_plan->fallback = "no-rpu";
-+        return false;
-+    }
-+
-+    frame_plan->image = *image;
-+    if (sdr) {
-+        struct dvbridge_color *mapped = &frame_plan->sdr_source;
-+        struct dvbridge_sdr_profile profile = {
-+            .preset = bright ? DVBRIDGE_SDR_BRIGHT : DVBRIDGE_SDR_REFERENCE,
-+        };
-+        double peak, gamma, black;
-+        if (!dvbridge_sdr_target(&profile, &peak, &gamma, &black) ||
-+            !dvbridge_map_color(mapped, metadata->data, metadata->size, el != NULL))
-+            return false;
-+
-+        // 沿用输入帧的位深和范围，保留已配对的 FEL，只更新映射数据。
-+        frame_plan->image.color = mapped->color;
-+        frame_plan->image.repr.dovi = &mapped->dovi;
-+        // 沿用普通 SDR 的有效黑位，自动黑位由同一渲染路径推导。
-+        target->color.hdr.max_luma = peak;
-+        params->color_map_params = &pl_color_map_default_params;
-+        params->min_fbo_precision = 32;
-+        params->peak_detect_params = NULL;
-+        MP_TRACE(p, "CB1 SDR mapping: %.0f nit, gamma %.1f, L1=%d FEL=%d\n",
-+                 peak, gamma, mapped->color.hdr.max_pq_y > 0, el != NULL);
-+        return true;
-+    }
-+
-+    struct cb1_hdr10_expert_plan *plan = &frame_plan->hdr10;
-+    struct dvbridge_policy policy = {
-+        .mode = DVBRIDGE_MODE_HDR10_EXPERT,
-+        .tv = {.peak_nits = target->color.hdr.max_luma,
-+               .panel = DVBRIDGE_PANEL_OLED, .gamut = DVBRIDGE_GAMUT_BT2020},
-+        .expert_black_nits = target->color.hdr.min_luma,
-+    };
-+    if (!cb1_hdr10_expert_prepare(plan, &policy, metadata->data, metadata->size, el != NULL)) {
-+        MP_TRACE(p, "CB1 Expert metadata or output profile rejected; using standard mapping\n");
-+        return false;
-+    }
-+
-+    params->cb1_linear_trim = apply_cb1_linear_trim;
-+    params->cb1_trim_plan = plan;
-+    if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4) {
-+        MP_TRACE(p, "CB1 L8 peak=%.1f lower=%d upper=%d weight=%.6f\n",
-+                 policy.tv.peak_nits, plan->creative.cm4_lower.target.display_index,
-+                 plan->creative.cm4_upper.target.display_index, plan->creative.cm4_weight);
-+    }
-+    params->cb1_tone_map = &plan->tone;
-+    memcpy(params->cb1_tone_shape, plan->tone_shape, sizeof(params->cb1_tone_shape));
-+    params->peak_detect_params = NULL;
-+    MP_TRACE(p, "CB1 HDR10 frame pts=%.6f el=%.6f rpu=%s chroma=%.3f saturation=%.3f\n",
-+             mpi->pts, el ? el->pts : -1.0, frame_plan->rpu_source,
-+             plan->creative.codes[3], plan->creative.codes[4]);
-+    MP_TRACE(p, "CB1 Expert tone curve: %.1f nit, black %.6f nit, L1=%d L2-luma=%d FEL=%d\n",
-+             policy.tv.peak_nits, policy.expert_black_nits,
-+             !!(plan->creative.applied_levels & (1u << 1)),
-+             !!(plan->tone_shape[0] || plan->tone_shape[1] || plan->tone_shape[2]), el != NULL);
-+    return true;
-+}
-+
- bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
-                              const struct pl_swapchain_frame *swframe, int fb_depth,
-                              const struct pl_color_space *hint,
-@@ -1945,9 +2058,16 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
-             update_hook_opts_dynamic(p, p->hooks[i], frame->current);
-     }
- 
--    // Render frame
-+    // 渲染当前解码帧的 CB1 曲线。插帧时由现有路径处理各帧混合。
-     stats_time_start(p->stats, "render");
--    bool render_ok = pl_render_image_mix(p->rr, &mix, &target, &params);
-+    // 续播时队列可同时包含两帧；单帧输出沿用 libplacebo 的最近帧选择。
-+    const struct pl_frame *cb1_image = NULL;
-+    if (mix.num_frames == 1 || (!params.frame_mixer && !params.frame_interp_params))
-+        cb1_image = pl_frame_mix_nearest(&mix);
-+    struct cb1_frame_plan cb1_plan;
-+    bool cb1 = prepare_cb1_frame(p, cb1_image, &target, &params, &cb1_plan);
-+    bool render_ok = cb1 ? pl_render_image(p->rr, &cb1_plan.image, &target, &params)
-+                         : pl_render_image_mix(p->rr, &mix, &target, &params);
-     stats_time_end(p->stats, "render");
-     if (!render_ok) {
-         MP_ERR(p, "Failed rendering frame!\n");
-@@ -1957,7 +2077,12 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
-     struct pl_frame ref_frame;
-     pl_frames_infer_mix(p->rr, &mix, &target, &ref_frame);
- 
-+    const char *peak_origin;
-+    float source_peak = pl_vanta_rendered_peak(p->rr, &peak_origin);
-     *target_params = (struct mp_image_params){
-+        .hq_source_peak = source_peak,
-+        .hq_peak_origin = peak_origin,
-+        .cb1_fallback = cb1 ? NULL : cb1_plan.fallback,
-         .imgfmt_name = swframe->fbo->params.format
-                         ? swframe->fbo->params.format->name : NULL,
-         .w = mp_rect_w(p->dst),
-@@ -1965,6 +2090,10 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
-         .color = target.color,
-         .repr = target.repr,
-         .rotate = target.rotation,
-+        .cb1_l8_present = cb1 && params.cb1_tone_map && cb1_plan.hdr10.has_l8,
-+        .cb1_l8_applied = cb1 && params.cb1_tone_map && cb1_plan.hdr10.creative.backend == DVBRIDGE_CREATIVE_CM4,
-+        .cb1_rpu_source = cb1 ? cb1_plan.rpu_source : NULL,
-+        .cb1_mapping = cb1 ? (params.cb1_tone_map ? "hdr10" : "sdr") : NULL,
-     };
- 
-     p->is_interpolated = pts_offset != 0 && mix.num_frames > 1;
-@@ -2211,7 +2340,9 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
-         image.num_overlays = 0;
-     }
- 
--    if (!pl_render_image(p->rr, &image, &target, &params)) {
-+    struct cb1_frame_plan cb1_plan;
-+    bool cb1 = args->scaled && prepare_cb1_frame(p, &image, &target, &params, &cb1_plan);
-+    if (!pl_render_image(p->rr, cb1 ? &cb1_plan.image : &image, &target, &params)) {
-         MP_ERR(p, "Failed rendering frame!\n");
-         goto done;
-     }
 diff --git a/video/out/gpu_next/cb1/cb1_cmv40.h b/video/out/gpu_next/cb1/cb1_cmv40.h
 new file mode 100644
-index 0000000..8fd05ec
+index 0000000..853669d
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/cb1_cmv40.h
 @@ -0,0 +1,34 @@
@@ -492,7 +302,7 @@ index 0000000..8fd05ec
 +#endif
 diff --git a/video/out/gpu_next/cb1/cb1_dv_enhanced.c b/video/out/gpu_next/cb1/cb1_dv_enhanced.c
 new file mode 100644
-index 0000000..b150b61
+index 0000000..002ef97
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/cb1_dv_enhanced.c
 @@ -0,0 +1,176 @@
@@ -674,7 +484,7 @@ index 0000000..b150b61
 +}
 diff --git a/video/out/gpu_next/cb1/cb1_dv_enhanced.h b/video/out/gpu_next/cb1/cb1_dv_enhanced.h
 new file mode 100644
-index 0000000..9562e17
+index 0000000..a417093
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/cb1_dv_enhanced.h
 @@ -0,0 +1,50 @@
@@ -730,7 +540,7 @@ index 0000000..9562e17
 +#endif
 diff --git a/video/out/gpu_next/cb1/cb1_hdr10_expert.c b/video/out/gpu_next/cb1/cb1_hdr10_expert.c
 new file mode 100644
-index 0000000..562b085
+index 0000000..ecef2d9
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/cb1_hdr10_expert.c
 @@ -0,0 +1,288 @@
@@ -1024,7 +834,7 @@ index 0000000..562b085
 +}
 diff --git a/video/out/gpu_next/cb1/cb1_hdr10_expert.h b/video/out/gpu_next/cb1/cb1_hdr10_expert.h
 new file mode 100644
-index 0000000..26d2806
+index 0000000..736938f
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/cb1_hdr10_expert.h
 @@ -0,0 +1,35 @@
@@ -1096,7 +906,7 @@ index 0000000..b796fbc
 +#endif
 diff --git a/video/out/gpu_next/cb1/cb1_trim_math.h b/video/out/gpu_next/cb1/cb1_trim_math.h
 new file mode 100644
-index 0000000..8b8e2e1
+index 0000000..addb5d8
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/cb1_trim_math.h
 @@ -0,0 +1,48 @@
@@ -1150,7 +960,7 @@ index 0000000..8b8e2e1
 +#endif
 diff --git a/video/out/gpu_next/cb1/dvbridge_creative.c b/video/out/gpu_next/cb1/dvbridge_creative.c
 new file mode 100644
-index 0000000..4cc2fdb
+index 0000000..365dcf9
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/dvbridge_creative.c
 @@ -0,0 +1,961 @@
@@ -2117,7 +1927,7 @@ index 0000000..4cc2fdb
 +}
 diff --git a/video/out/gpu_next/cb1/dvbridge_creative.h b/video/out/gpu_next/cb1/dvbridge_creative.h
 new file mode 100644
-index 0000000..bb9ddc8
+index 0000000..3c26a77
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/dvbridge_creative.h
 @@ -0,0 +1,142 @@
@@ -2265,7 +2075,7 @@ index 0000000..bb9ddc8
 +#endif
 diff --git a/video/out/gpu_next/cb1/dvbridge_metadata.h b/video/out/gpu_next/cb1/dvbridge_metadata.h
 new file mode 100644
-index 0000000..f8875fc
+index 0000000..21c3e9e
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/dvbridge_metadata.h
 @@ -0,0 +1,316 @@
@@ -2664,7 +2474,7 @@ index 0000000..2807d51
 +#endif
 diff --git a/video/out/gpu_next/cb1/dvbridge_placebo.c b/video/out/gpu_next/cb1/dvbridge_placebo.c
 new file mode 100644
-index 0000000..390d596
+index 0000000..c229663
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/dvbridge_placebo.c
 @@ -0,0 +1,181 @@
@@ -2914,7 +2724,7 @@ index 0000000..aba870b
 +#endif
 diff --git a/video/out/gpu_next/cb1/dvbridge_policy.c b/video/out/gpu_next/cb1/dvbridge_policy.c
 new file mode 100644
-index 0000000..ed226c1
+index 0000000..5ebfbea
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/dvbridge_policy.c
 @@ -0,0 +1,74 @@
@@ -2994,7 +2804,7 @@ index 0000000..ed226c1
 +}
 diff --git a/video/out/gpu_next/cb1/dvbridge_policy.h b/video/out/gpu_next/cb1/dvbridge_policy.h
 new file mode 100644
-index 0000000..4d72633
+index 0000000..3b0bd62
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/dvbridge_policy.h
 @@ -0,0 +1,68 @@
@@ -3068,7 +2878,7 @@ index 0000000..4d72633
 +#endif
 diff --git a/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h b/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h
 new file mode 100644
-index 0000000..5509add
+index 0000000..244997a
 --- /dev/null
 +++ b/video/out/gpu_next/cb1/mpv_dvbridge_cm4.h
 @@ -0,0 +1,81 @@
@@ -3153,3 +2963,195 @@ index 0000000..5509add
 +    return (int)written;
 +}
 +#endif
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index 8e9a6a7..bed9d7a 100644
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -29,6 +29,7 @@
+ #include <libplacebo/shaders/icc.h>
+ #include <libplacebo/utils/libav.h>
+ #include <libplacebo/utils/frame_queue.h>
++#include "cb1/cb1_hdr10_expert.h"
+ 
+ #include "video.h"
+ #include "context.h"
+@@ -1095,6 +1096,7 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
+         .rotation = par.rotate / 90,
+         .user_data = mpi,
+         .vanta_scene = fp->scene,
++        .vanta_inferred_mastering_peak = mpi->params.inferred_mastering_peak,
+     };
+ 
+     float ref_luma;
+@@ -1890,6 +1892,117 @@ void mppl_video_skip_frame(struct mppl_video *p, struct vo_frame *frame)
+ 
+ // Render a frame to a target. hint is the color space requested for the
+ // target when hinting is in use, NULL otherwise.
++static const AVBufferRef *cb1_frame_metadata(const struct mp_image *mpi)
++{
++    for (int i = 0; i < mpi->num_ff_side_data; i++) {
++        if (mpi->ff_side_data[i].type == AV_FRAME_DATA_DOVI_METADATA)
++            return mpi->ff_side_data[i].buf;
++    }
++    return NULL;
++}
++
++struct cb1_frame_plan {
++    struct pl_frame image;
++    struct cb1_hdr10_expert_plan hdr10;
++    struct dvbridge_color sdr_source;
++    const char *rpu_source;
++    const char *fallback;
++};
++
++static bool apply_cb1_linear_trim(pl_shader sh, const void *creative,
++                                  enum pl_color_primaries primaries)
++{
++    return cb1_hdr10_apply_trim(sh, creative, primaries);
++}
++
++static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image,
++                              struct pl_frame *target, struct pl_render_params *params,
++                              struct cb1_frame_plan *frame_plan)
++{
++    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const bool hdr10 = opts->cb1_hdr10 && target->color.transfer == PL_COLOR_TRC_PQ &&
++                       target->color.primaries == PL_COLOR_PRIM_BT_2020;
++    const bool bright = target->color.transfer == PL_COLOR_TRC_GAMMA22;
++    const bool sdr = opts->cb1_sdr && target->color.primaries == PL_COLOR_PRIM_BT_709 &&
++                     (bright || target->color.transfer == PL_COLOR_TRC_GAMMA24);
++    frame_plan->fallback = NULL;
++    if (!hdr10 && !sdr) return false;
++    if (!image) frame_plan->fallback = "mix";
++    else if (!image->repr.dovi) frame_plan->fallback = "no-dovi";
++    else if (image->num_overlays) frame_plan->fallback = "blend-subs";
++    else if (params->lut || image->lut || target->lut) frame_plan->fallback = "lut";
++    else if (image->profile.len || image->icc || target->icc || target->profile.len) frame_plan->fallback = "icc";
++    if (frame_plan->fallback) return false;
++    frame_plan->fallback = "metadata";
++
++    const struct mp_image *mpi = image->user_data;
++    const struct mp_image *el = image->enhancement_layer ? mpi->enhancement_layer : NULL;
++    const AVBufferRef *metadata = cb1_frame_metadata(mpi);
++    // 双轨原盘的 RPU 可以跟随增强层。仅在 BL 已继承同一个映射时读取。
++    frame_plan->rpu_source = metadata && !mpi->params.rpu_from_el ? "base" : "enhancement";
++    if (!metadata && el && mpi->dovi && el->dovi && mpi->dovi->data == el->dovi->data)
++        metadata = cb1_frame_metadata(el);
++    if (!metadata) {
++        frame_plan->fallback = "no-rpu";
++        return false;
++    }
++
++    frame_plan->image = *image;
++    if (sdr) {
++        struct dvbridge_color *mapped = &frame_plan->sdr_source;
++        struct dvbridge_sdr_profile profile = {
++            .preset = bright ? DVBRIDGE_SDR_BRIGHT : DVBRIDGE_SDR_REFERENCE,
++        };
++        double peak, gamma, black;
++        if (!dvbridge_sdr_target(&profile, &peak, &gamma, &black) ||
++            !dvbridge_map_color(mapped, metadata->data, metadata->size, el != NULL))
++            return false;
++
++        // 沿用输入帧的位深和范围，保留已配对的 FEL，只更新映射数据。
++        frame_plan->image.color = mapped->color;
++        frame_plan->image.repr.dovi = &mapped->dovi;
++        // 沿用普通 SDR 的有效黑位，自动黑位由同一渲染路径推导。
++        target->color.hdr.max_luma = peak;
++        params->color_map_params = &pl_color_map_default_params;
++        params->min_fbo_precision = 32;
++        params->peak_detect_params = NULL;
++        MP_TRACE(p, "CB1 SDR mapping: %.0f nit, gamma %.1f, L1=%d FEL=%d\n",
++                 peak, gamma, mapped->color.hdr.max_pq_y > 0, el != NULL);
++        return true;
++    }
++
++    struct cb1_hdr10_expert_plan *plan = &frame_plan->hdr10;
++    struct dvbridge_policy policy = {
++        .mode = DVBRIDGE_MODE_HDR10_EXPERT,
++        .tv = {.peak_nits = target->color.hdr.max_luma,
++               .panel = DVBRIDGE_PANEL_OLED, .gamut = DVBRIDGE_GAMUT_BT2020},
++        .expert_black_nits = target->color.hdr.min_luma,
++    };
++    if (!cb1_hdr10_expert_prepare(plan, &policy, metadata->data, metadata->size, el != NULL)) {
++        MP_TRACE(p, "CB1 Expert metadata or output profile rejected; using standard mapping\n");
++        return false;
++    }
++
++    params->cb1_linear_trim = apply_cb1_linear_trim;
++    params->cb1_trim_plan = plan;
++    if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4) {
++        MP_TRACE(p, "CB1 L8 peak=%.1f lower=%d upper=%d weight=%.6f\n",
++                 policy.tv.peak_nits, plan->creative.cm4_lower.target.display_index,
++                 plan->creative.cm4_upper.target.display_index, plan->creative.cm4_weight);
++    }
++    params->cb1_tone_map = &plan->tone;
++    memcpy(params->cb1_tone_shape, plan->tone_shape, sizeof(params->cb1_tone_shape));
++    params->peak_detect_params = NULL;
++    MP_TRACE(p, "CB1 HDR10 frame pts=%.6f el=%.6f rpu=%s chroma=%.3f saturation=%.3f\n",
++             mpi->pts, el ? el->pts : -1.0, frame_plan->rpu_source,
++             plan->creative.codes[3], plan->creative.codes[4]);
++    MP_TRACE(p, "CB1 Expert tone curve: %.1f nit, black %.6f nit, L1=%d L2-luma=%d FEL=%d\n",
++             policy.tv.peak_nits, policy.expert_black_nits,
++             !!(plan->creative.applied_levels & (1u << 1)),
++             !!(plan->tone_shape[0] || plan->tone_shape[1] || plan->tone_shape[2]), el != NULL);
++    return true;
++}
++
+ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+                              const struct pl_swapchain_frame *swframe, int fb_depth,
+                              const struct pl_color_space *hint,
+@@ -2072,9 +2185,16 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+             update_hook_opts_dynamic(p, p->hooks[i], frame->current);
+     }
+ 
+-    // Render frame
++    // 渲染当前解码帧的 CB1 曲线。插帧时由现有路径处理各帧混合。
+     stats_time_start(p->stats, "render");
+-    bool render_ok = pl_render_image_mix(p->rr, &mix, &target, &params);
++    // 续播时队列可同时包含两帧；单帧输出沿用 libplacebo 的最近帧选择。
++    const struct pl_frame *cb1_image = NULL;
++    if (mix.num_frames == 1 || (!params.frame_mixer && !params.frame_interp_params))
++        cb1_image = pl_frame_mix_nearest(&mix);
++    struct cb1_frame_plan cb1_plan;
++    bool cb1 = prepare_cb1_frame(p, cb1_image, &target, &params, &cb1_plan);
++    bool render_ok = cb1 ? pl_render_image(p->rr, &cb1_plan.image, &target, &params)
++                         : pl_render_image_mix(p->rr, &mix, &target, &params);
+     stats_time_end(p->stats, "render");
+     if (!render_ok) {
+         MP_ERR(p, "Failed rendering frame!\n");
+@@ -2084,7 +2204,12 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+     struct pl_frame ref_frame;
+     pl_frames_infer_mix(p->rr, &mix, &target, &ref_frame);
+ 
++    const char *peak_origin;
++    float source_peak = pl_vanta_rendered_peak(p->rr, &peak_origin);
+     *target_params = (struct mp_image_params){
++        .hq_source_peak = source_peak,
++        .hq_peak_origin = peak_origin,
++        .cb1_fallback = cb1 ? NULL : cb1_plan.fallback,
+         .imgfmt_name = swframe->fbo->params.format
+                         ? swframe->fbo->params.format->name : NULL,
+         .w = mp_rect_w(p->dst),
+@@ -2092,6 +2217,10 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+         .color = target.color,
+         .repr = target.repr,
+         .rotate = target.rotation,
++        .cb1_l8_present = cb1 && params.cb1_tone_map && cb1_plan.hdr10.has_l8,
++        .cb1_l8_applied = cb1 && params.cb1_tone_map && cb1_plan.hdr10.creative.backend == DVBRIDGE_CREATIVE_CM4,
++        .cb1_rpu_source = cb1 ? cb1_plan.rpu_source : NULL,
++        .cb1_mapping = cb1 ? (params.cb1_tone_map ? "hdr10" : "sdr") : NULL,
+     };
+ 
+     p->is_interpolated = pts_offset != 0 && mix.num_frames > 1;
+@@ -2342,7 +2471,9 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
+         image.num_overlays = 0;
+     }
+ 
+-    if (!pl_render_image(p->rr, &image, &target, &params)) {
++    struct cb1_frame_plan cb1_plan;
++    bool cb1 = args->scaled && prepare_cb1_frame(p, &image, &target, &params, &cb1_plan);
++    if (!pl_render_image(p->rr, cb1 ? &cb1_plan.image : &image, &target, &params)) {
+         MP_ERR(p, "Failed rendering frame!\n");
+         goto done;
+     }

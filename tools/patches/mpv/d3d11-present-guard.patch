@@ -1,0 +1,44 @@
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index a26b97d..3ea44e3 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -20,6 +20,7 @@
+ #include <libplacebo/colorspace.h>
+ #include <libplacebo/swapchain.h>
+ 
++#include "config.h"
+ #include "common/common.h"
+ #include "common/msg.h"
+ #include "misc/bstr.h"
+@@ -31,6 +32,9 @@
+ #include "gpu/context.h"
+ #include "gpu_next/context.h"
+ #include "gpu_next/video.h"
++#if HAVE_D3D11
++#include "d3d11/ra_d3d11.h"
++#endif
+ 
+ struct priv {
+     struct mp_log *log;
+@@ -123,12 +127,20 @@ static void flip_page(struct vo *vo)
+ {
+     struct priv *p = vo->priv;
+ 
++    bool submitted = false;
+     if (p->frame_pending) {
+-        if (!pl_swapchain_submit_frame(p->sw))
++        submitted = pl_swapchain_submit_frame(p->sw);
++        if (!submitted)
+             MP_ERR(vo, "Failed presenting frame!\n");
+         p->frame_pending = false;
+     }
+ 
++#if HAVE_D3D11
++    // D3D11 由 mpv 调用 Present。没有拿到有效缓冲时，VO 仍可能进入翻页回调。
++    // 跳过空提交，避免在格式切换失败后显示尚未绘制的缓冲。
++    if (!submitted && ra_is_d3d11(p->ra_ctx->ra))
++        return;
++#endif
+     gpu_ctx_swap_buffers(p->context);
+ }
+ 

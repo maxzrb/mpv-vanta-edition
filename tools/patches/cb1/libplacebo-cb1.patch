@@ -1,5 +1,5 @@
 diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
-index 2344b56..39c87f8 100644
+index 2fd6289..fd17407 100644
 --- a/src/include/libplacebo/renderer.h
 +++ b/src/include/libplacebo/renderer.h
 @@ -73,6 +73,7 @@ PL_API pl_renderer pl_renderer_create(pl_log log, pl_gpu gpu);
@@ -24,7 +24,7 @@ index 2344b56..39c87f8 100644
      // Configures the settings used to dither to the output depth. Leaving this
      // as NULL disables dithering.
      const struct pl_dither_params *dither_params;
-@@ -360,6 +368,10 @@ struct pl_render_params {
+@@ -366,6 +374,10 @@ struct pl_render_params {
      // disabling linear scaling and sigmoidization.
      bool force_low_bit_depth_fbos;
  
@@ -35,7 +35,7 @@ index 2344b56..39c87f8 100644
      // If this is true, all shaders will be generated as "dynamic" shaders,
      // with any compile-time constants being replaced by runtime-adjustable
      // values. This is generally a performance loss, but has the advantage of
-@@ -700,6 +712,7 @@ struct pl_frame {
+@@ -719,6 +731,7 @@ struct pl_frame {
      // Ignored by libplacebo. May be useful for users.
      void *user_data;
      const struct pl_3fp_scene *vanta_scene;
@@ -44,7 +44,7 @@ index 2344b56..39c87f8 100644
  
  // Helper function to infer the chroma location offset for each plane in a
 diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
-index e42bf6f..4a4f35a 100644
+index 86b93b3..e9255ea 100644
 --- a/src/include/libplacebo/shaders/colorspace.h
 +++ b/src/include/libplacebo/shaders/colorspace.h
 @@ -366,6 +366,12 @@ struct pl_color_map_params {
@@ -90,8 +90,24 @@ index e42bf6f..4a4f35a 100644
  #define pl_color_map_args(...) (&(struct pl_color_map_args) { __VA_ARGS__ })
  
  // Maps `vec4 color` from one color space to another color space according
+diff --git a/src/opengl/gpu.c b/src/opengl/gpu.c
+index f197fe4..9243bd2 100644
+--- a/src/opengl/gpu.c
++++ b/src/opengl/gpu.c
+@@ -203,6 +203,11 @@ pl_gpu pl_gpu_create_gl(pl_log log, pl_opengl pl_gl, const struct pl_opengl_para
+     struct pl_gpu_limits *limits = &gpu->limits;
+     limits->thread_safe = params->make_current;
+     limits->callbacks = gl_test_ext(gpu, "GL_ARB_sync", 32, 30);
++#ifdef _WIN32
++    // 避开部分 AMD Windows 驱动的异步纹理上传崩溃。
++    if (vendor && (strcmp(vendor, "ATI Technologies Inc.") == 0 || strcmp(vendor, "AMD") == 0))
++        limits->callbacks = false;
++#endif
+     limits->align_vertex_stride = 1;
+     if (gl_test_ext(gpu, "GL_ARB_pixel_buffer_object", 31, 0)) {
+         limits->max_buf_size = SIZE_MAX; // no restriction imposed by GL
 diff --git a/src/renderer.c b/src/renderer.c
-index 6ede712..a987f76 100644
+index f788564..b3daab8 100644
 --- a/src/renderer.c
 +++ b/src/renderer.c
 @@ -29,6 +29,8 @@
@@ -103,7 +119,7 @@ index 6ede712..a987f76 100644
      uint64_t signature;
      uint64_t params_hash; // for detecting `pl_render_params` changes
      struct pl_color_space color;
-@@ -68,6 +70,8 @@ struct pl_renderer_t {
+@@ -69,6 +71,8 @@ struct pl_renderer_t {
      PL_ARRAY(uint64_t) disabled_hooks;
  
      // Shader resource objects and intermediate textures (FBOs)
@@ -112,7 +128,7 @@ index 6ede712..a987f76 100644
      pl_shader_obj vanta_curves;
      pl_shader_obj tone_map_state;
      pl_shader_obj dither_state;
-@@ -396,6 +400,8 @@ struct pass_state {
+@@ -397,6 +401,8 @@ struct pass_state {
      // corrected to make sure all rects etc. are properly defaulted/inferred.
      struct pl_frame image;
      struct pl_frame target;
@@ -121,7 +137,7 @@ index 6ede712..a987f76 100644
      float vanta_3fp_static_peak;
  
      // Cached copies of the `prev` / `next` frames, for deinterlacing.
-@@ -448,10 +454,13 @@ static void find_fbo_format(struct pass_state *pass)
+@@ -454,10 +460,13 @@ static void find_fbo_format(struct pass_state *pass)
  
      pl_fmt fmt = NULL;
      for (int i = 0; i < PL_ARRAY_SIZE(configs); i++) {
@@ -136,7 +152,7 @@ index 6ede712..a987f76 100644
                            PL_FMT_CAP_RENDERABLE | configs[i].caps);
          if (!fmt)
              continue;
-@@ -462,7 +471,7 @@ static void find_fbo_format(struct pass_state *pass)
+@@ -468,7 +477,7 @@ static void find_fbo_format(struct pass_state *pass)
          // back to the next biggest format
          for (int c = 3; c >= 1; c--) {
              pass->fbofmt[c] = pl_find_fmt(rr->gpu, configs[i].type, c,
@@ -145,7 +161,7 @@ index 6ede712..a987f76 100644
              pass->fbofmt[c] = PL_DEF(pass->fbofmt[c], pass->fbofmt[c+1]);
          }
          return;
-@@ -2525,7 +2534,7 @@ static bool map_3fp_color(struct pass_state *pass, pl_shader sh, bool prelineari
+@@ -2534,7 +2543,7 @@ static bool map_3fp_color(struct pass_state *pass, pl_shader sh, bool prelineari
          {.var = pl_var_float("vanta_sdr_peak"), .data = &sdr_peak, .dynamic = true},
          {.var = pl_var_float("vanta_sdr_white"), .data = &sdr_white, .dynamic = true},
      };
@@ -154,7 +170,7 @@ index 6ede712..a987f76 100644
          .header = vanta_3fp_hdr_glsl,
          .description = "3FP reference color conversion",
          .input = PL_SHADER_SIG_COLOR,
-@@ -2536,6 +2545,12 @@ static bool map_3fp_color(struct pass_state *pass, pl_shader sh, bool prelineari
+@@ -2545,6 +2554,12 @@ static bool map_3fp_color(struct pass_state *pass, pl_shader sh, bool prelineari
                  "VANTA_CL != 0, VANTA_FLOAT != 0, "
                  "vanta_peaks, vanta_sdr_peak, vanta_sdr_white);",
      });
@@ -167,7 +183,7 @@ index 6ede712..a987f76 100644
  }
  
  // Transforms image into the output color space (tone-mapping, ICC 3DLUT, etc)
-@@ -2632,7 +2647,7 @@ static void pass_convert_colors(struct pass_state *pass)
+@@ -2641,7 +2656,7 @@ static void pass_convert_colors(struct pass_state *pass)
      }
  
      const bool linear_xyz = target_encodes_linear_xyz(target);
@@ -176,7 +192,7 @@ index 6ede712..a987f76 100644
          struct pl_color_space target_csp = target->color;
          if (target->icc || linear_xyz)
              target_csp.transfer = PL_COLOR_TRC_LINEAR;
-@@ -2651,6 +2666,11 @@ static void pass_convert_colors(struct pass_state *pass)
+@@ -2660,6 +2675,11 @@ static void pass_convert_colors(struct pass_state *pass)
              .prelinearized = prelinearized,
              .state         = &rr->tone_map_state,
              .feature_map   = feature_map,
@@ -188,7 +204,7 @@ index 6ede712..a987f76 100644
          ));
  
          if (target->icc)
-@@ -3323,7 +3343,11 @@ static bool pass_output_target(struct pass_state *pass)
+@@ -3357,7 +3377,11 @@ static bool pass_output_target(struct pass_state *pass)
          // Ignore dithering for > 16-bit outputs by default, since it makes
          // little sense to do so (and probably just adds errors)
          int depth = target->repr.bits.color_depth, applied_dither = 0;
@@ -201,7 +217,7 @@ index 6ede712..a987f76 100644
              // Dither onto the sample grid, which is not 2^depth - 1 steps for
              // limited range codes in a deeper texture (shifted, not scaled)
              const float steps = snap ? grid / scale : ldexpf(1.0f, depth) - 1.0f;
-@@ -3353,8 +3377,13 @@ static bool pass_output_target(struct pass_state *pass)
+@@ -3387,8 +3411,13 @@ static bool pass_output_target(struct pass_state *pass)
              // Snap MSB-aligned formats (e.g. P010) to the sample grid, so the
              // unused low bits are zero instead of carrying sub-LSB error
              const char *comps = params->blend_params ? "rgb" : "rgba";
@@ -217,7 +233,7 @@ index 6ede712..a987f76 100644
          }
  
          swizzle_color(sh, plane->components, plane->component_mapping,
-@@ -3760,8 +3789,10 @@ static void pass_fix_frames(struct pass_state *pass)
+@@ -3816,8 +3845,10 @@ static void pass_fix_frames(struct pass_state *pass)
      if (image) {
          // libplacebo 可能按输出峰值重写 HLG；3FP 曲线使用原始静态源峰值。
          const struct pl_hdr_metadata *hdr = &image->color.hdr;
@@ -229,7 +245,7 @@ index 6ede712..a987f76 100644
          fix_frame(image);
          pl_color_space_infer_map(&image->color, &target->color);
          fix_frame(target); // do this only after infer_map
-@@ -3955,6 +3986,7 @@ bool pl_render_image(pl_renderer rr, const struct pl_frame *pimage,
+@@ -4012,6 +4043,7 @@ bool pl_render_image(pl_renderer rr, const struct pl_frame *pimage,
      struct pl_render_params fixed;
      params = fix_params(&fixed, params);
      pl_dispatch_mark_dynamic(rr->dp, params->dynamic_constants);
@@ -237,7 +253,7 @@ index 6ede712..a987f76 100644
      if (!pimage)
          return draw_empty_overlays(rr, ptarget, params);
  
-@@ -3983,6 +4015,8 @@ bool pl_render_image(pl_renderer rr, const struct pl_frame *pimage,
+@@ -4040,6 +4072,8 @@ bool pl_render_image(pl_renderer rr, const struct pl_frame *pimage,
      pass_convert_colors(&pass);
      if (!pass_output_target(&pass))
          goto error;
@@ -246,7 +262,7 @@ index 6ede712..a987f76 100644
  
      pass_uninit(&pass);
      return true;
-@@ -4199,6 +4233,7 @@ bool pl_render_image_mix(pl_renderer rr, const struct pl_frame_mix *images,
+@@ -4258,6 +4292,7 @@ bool pl_render_image_mix(pl_renderer rr, const struct pl_frame_mix *images,
                           const struct pl_frame *ptarget,
                           const struct pl_render_params *params)
  {
@@ -254,16 +270,16 @@ index 6ede712..a987f76 100644
      if (!images->num_frames)
          return pl_render_image(rr, NULL, ptarget, params);
  
-@@ -4492,6 +4527,8 @@ retry:
-                           inter_pass.img.repr,
-                           &shift);
+@@ -4558,6 +4593,8 @@ retry:
+             if (inter_pass.rotation % PL_ROTATION_180 == PL_ROTATION_90)
+                 PL_SWAP(src_w, src_h);
  
 +            f->hq_peak = inter_pass.hq_peak;
 +            f->hq_origin = inter_pass.hq_origin;
              f->params_hash = par_info.hash;
              f->crop = img->crop;
-             f->color = inter_pass.img.color;
-@@ -4508,6 +4545,10 @@ inter_pass_error:
+             f->src_scale = fminf(out_w / src_w, out_h / src_h);
+@@ -4575,6 +4612,10 @@ inter_pass_error:
          }
  
          pl_assert(fidx < MAX_MIX_FRAMES);
@@ -274,7 +290,7 @@ index 6ede712..a987f76 100644
          frames[fidx] = *f;
          weights[fidx] = weight;
          wsum += weight;
-@@ -4868,6 +4909,12 @@ void pl_frame_clear_rgba(pl_gpu gpu, const struct pl_frame *frame,
+@@ -4950,6 +4991,12 @@ void pl_frame_clear_rgba(pl_gpu gpu, const struct pl_frame *frame,
      }
  }
  
@@ -288,10 +304,10 @@ index 6ede712..a987f76 100644
  {
      return (struct pl_render_errors) {
 diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
-index ed63675..ad44466 100644
+index 232f1d9..e8ed510 100644
 --- a/src/shaders/colorspace.c
 +++ b/src/shaders/colorspace.c
-@@ -1180,6 +1180,7 @@ struct sh_color_map_obj {
+@@ -1184,6 +1184,7 @@ struct sh_color_map_obj {
      // Tone map state
      struct {
          struct pl_tone_map_params params;
@@ -299,7 +315,7 @@ index ed63675..ad44466 100644
          float exposure;                     // last dynamic-target exposure
          pl_shader_obj lut;
      } tone;
-@@ -1901,10 +1902,26 @@ static void sample_feature_map(pl_shader sh, pl_tex feature_map)
+@@ -1916,10 +1917,26 @@ static void sample_feature_map(pl_shader sh, pl_tex feature_map)
           lowres, lowres, lowres, lowres);
  }
  
@@ -328,7 +344,7 @@ index ed63675..ad44466 100644
  }
  
  static void fill_gamut_lut(void *data, const struct sh_lut_params *params)
-@@ -1931,12 +1948,54 @@ static void fill_gamut_lut(void *data, const struct sh_lut_params *params)
+@@ -1961,12 +1978,54 @@ static void fill_gamut_lut(void *data, const struct sh_lut_params *params)
      pl_free(tmp);
  }
  
@@ -383,7 +399,7 @@ index ed63675..ad44466 100644
      struct pl_color_space src = args->src, dst = args->dst;
      struct sh_color_map_obj *obj = NULL;
      if (args->state) {
-@@ -1959,7 +2018,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+@@ -1989,7 +2048,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
      }
  
      pl_color_space_infer_map(&src, &dst);
@@ -392,7 +408,7 @@ index ed63675..ad44466 100644
          if (args->prelinearized)
              pl_shader_delinearize(sh, &dst);
          return;
-@@ -1996,35 +2055,39 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+@@ -2026,35 +2085,39 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
          .out_max    = &tone.output_max,
      ));
  
@@ -461,7 +477,7 @@ index ed63675..ad44466 100644
          }
      }
  
-@@ -2044,7 +2107,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+@@ -2074,7 +2137,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
      // linearly: trading some average brightness buys headroom for the tone
      // mapping and the highlights, which gives far better results than
      // compressing e.g. a 10000 nits source directly into a 203 nits target.
@@ -470,7 +486,7 @@ index ed63675..ad44466 100644
          tone.input_max > tone.output_max + 1e-4f)
      {
          // Smooth maximum of the display peak and a fixed perceptual (PQ)
-@@ -2158,7 +2221,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+@@ -2188,7 +2251,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
          pl_unreachable();
      }
  
@@ -479,8 +495,8 @@ index ed63675..ad44466 100644
      if (!args->state) {
          // No state object provided, forcibly disable advanced methods
          can_fast = true;
-@@ -2171,10 +2234,10 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
-     pl_fmt gamut_fmt = pl_find_fmt(SH_GPU(sh), PL_FMT_UNORM, 4, 16, 16, PL_FMT_CAP_LINEAR);
+@@ -2203,10 +2266,10 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+         gamut_fmt = pl_find_fmt(SH_GPU(sh), PL_FMT_FLOAT, 4, 16, 32, PL_FMT_CAP_LINEAR);
      if (!gamut_fmt) {
          gamut.function = &pl_gamut_map_saturation;
 -        can_fast = true;
@@ -492,7 +508,7 @@ index ed63675..ad44466 100644
                           dt_exposure != 1.0f;
      bool need_gamut_map = !pl_gamut_map_params_noop(&gamut);
  
-@@ -2299,19 +2362,32 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+@@ -2331,19 +2394,32 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
          } else {
  
              pl_assert(obj);
@@ -527,7 +543,7 @@ index ed63675..ad44466 100644
              obj->tone.exposure = dt_exposure;
              if (!lut) {
                  SH_FAIL(sh, "Failed generating tone-mapping LUT!");
-@@ -2492,6 +2568,11 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+@@ -2524,6 +2600,11 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
      }
  
  done:
@@ -539,19 +555,3 @@ index ed63675..ad44466 100644
      pl_shader_delinearize(sh, &dst);
      GLSL("}\n");
  }
-diff --git a/src/opengl/gpu.c b/src/opengl/gpu.c
-index dcb8859..0b10bbf 100644
---- a/src/opengl/gpu.c
-+++ b/src/opengl/gpu.c
-@@ -203,6 +203,11 @@ pl_gpu pl_gpu_create_gl(pl_log log, pl_opengl pl_gl, const struct pl_opengl_para
-     struct pl_gpu_limits *limits = &gpu->limits;
-     limits->thread_safe = params->make_current;
-     limits->callbacks = gl_test_ext(gpu, "GL_ARB_sync", 32, 30);
-+#ifdef _WIN32
-+    // 避开部分 AMD Windows 驱动的异步纹理上传崩溃。
-+    if (vendor && (strcmp(vendor, "ATI Technologies Inc.") == 0 || strcmp(vendor, "AMD") == 0))
-+        limits->callbacks = false;
-+#endif
-     limits->align_vertex_stride = 1;
-     if (gl_test_ext(gpu, "GL_ARB_pixel_buffer_object", 31, 0)) {
-         limits->max_buf_size = SIZE_MAX; // no restriction imposed by GL

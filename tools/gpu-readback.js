@@ -3,9 +3,13 @@ const seen = new Set();
 let requested = null;
 let presentedChain = null;
 const textures = [];
-let chains = 0, factories = 0, presents = 0;
+// 仅记录诊断进程中 NV12/P010 资源成功建成的着色器视图，用于核对实际输入路径。
+const videoTextures = new Map();
+const videoViews = {direct: 0, copy: 0, last: null};
+let chains = 0, factories = 0, presents = 0, submitted = 0;
 const colorSpaces = new Map();
 const hdrMetadata = new Map();
+const masteringXY = new Map();
 const hdrMetadataCalls = new Map();
 function method(object, index) { return object.readPointer().add(index * Process.pointerSize).readPointer(); }
 function call(object, index, result, args) { return new NativeFunction(method(object, index), result, ['pointer', ...args]); }
@@ -40,10 +44,11 @@ function capture(chain, id) {
         const stride = map.add(8).readU32();
         if (stride * height > 67108864) throw new Error('诊断数据大小超限');
         const bytes = map.readPointer().readByteArray(stride * height);
-        send({capture: id, width, height, format, stride, color_space:colorSpaces.get(chain.toString()),
+        send({capture: id, submitted, width, height, format, stride, color_space:colorSpaces.get(chain.toString()),
             hdr_metadata: hdrMetadata.get(chain.toString()),
+            mastering_xy: masteringXY.get(chain.toString()),
             hdr_metadata_calls: hdrMetadataCalls.get(chain.toString()),
-            textures: textures.slice(-120), scope: '实际交换链呈现前原始存储值；非DWM或面板输出'}, bytes);
+            video_views: videoViews, textures: textures.slice(-120), scope: '实际交换链呈现前原始存储值；非DWM或面板输出'}, bytes);
     } catch (e) { send({capture: id, error: String(e)}); }
     finally {
         if (mapped) call(context, 15, 'void', ['pointer','uint'])(context, staging, 0);
@@ -54,6 +59,7 @@ function watchChain(object) {
     chains++;
     colorSpaces.set(object.toString(),0);
     hdrMetadata.delete(object.toString());
+    masteringXY.delete(object.toString());
     hdrMetadataCalls.set(object.toString(), 0);
     const guid=Memory.alloc(16), output=Memory.alloc(Process.pointerSize);
     guid.writeByteArray([0xdb,0x9b,0xd9,0x94,0xf8,0xf1,0xb0,0x4a,0xb2,0x36,0x7d,0xa0,0x17,0x0e,0xda,0xb1]);
@@ -76,7 +82,10 @@ function watchChain(object) {
                     this.chain = args[0].toString();
                     const type = args[1].toUInt32(), block = args[3];
                     this.data = {type};
+                    this.xy = null;
                     if (type === 1 && args[2].toUInt32() === 28 && !block.isNull()) {
+                        // 保留 DXGI 原始整数。前八个 16 位数依次为红、绿、蓝与白点的 xy。
+                        this.xy = Array.from({length: 8}, (_, i) => block.add(2 * i).readU16());
                         this.data.mastering_max = block.add(16).readU32();
                         this.data.mastering_min = block.add(20).readU32();
                         this.data.max_cll = block.add(24).readU16();
@@ -86,6 +95,7 @@ function watchChain(object) {
                 onLeave(result) {
                     if (result.toInt32() === 0) {
                         hdrMetadata.set(this.chain, this.data);
+                        masteringXY.set(this.chain, this.xy);
                         hdrMetadataCalls.set(this.chain, (hdrMetadataCalls.get(this.chain) || 0) + 1);
                     }
                 },
@@ -97,7 +107,10 @@ function watchChain(object) {
     if (seen.has(key)) return; seen.add(key);
     Interceptor.attach(address, {onEnter(args) {
         presents++;
-        if (!(args[2].toUInt32() & 1)) presentedChain = args[0].toString();
+        if (!(args[2].toUInt32() & 1)) {
+            submitted++;
+            presentedChain = args[0].toString();
+        }
         // 在呈现线程读取，避免与视频绘制并行访问同一 immediate context。
         if (requested !== null && !(args[2].toUInt32() & 1)) { const id = requested; requested = null; capture(args[0], id); }
     }});
@@ -107,11 +120,29 @@ function watchDevice(device) {
     if (seen.has(key)) return; seen.add(key);
     Interceptor.attach(address, {onEnter(args) {
         const d = args[1];
-        this.description = {width:d.readU32(), height:d.add(4).readU32(), format:d.add(16).readU32(), bind:d.add(32).readU32()};
+        this.output = args[3];
+        this.description = {width:d.readU32(), height:d.add(4).readU32(), arraySize:d.add(12).readU32(), format:d.add(16).readU32(),
+                            usage:d.add(28).readU32(), bind:d.add(32).readU32(), cpu:d.add(36).readU32()};
     }, onLeave(result) {
         const d = this.description;
+        if (result.toInt32() === 0 && !this.output.isNull()) {
+            const id = this.output.readPointer().toString();
+            videoTextures.delete(id);
+            if ((d.format === 103 || d.format === 104) && (d.bind & 8))
+                videoTextures.set(id, (d.bind & 512) ? 'direct' : 'copy');
+        }
         if (result.toInt32() === 0 && d.width >= 32 && d.height >= 32 && d.bind !== 0) {
             textures.push(d); if (textures.length > 240) textures.shift();
+        }
+    }});
+    const srv = method(device, 7), srvKey = 'view:' + srv;
+    if (seen.has(srvKey)) return; seen.add(srvKey);
+    Interceptor.attach(srv, {onEnter(args) {
+        this.path = videoTextures.get(args[1].toString());
+    }, onLeave(result) {
+        if (this.path && result.toInt32() === 0) {
+            videoViews[this.path]++;
+            videoViews.last = this.path;
         }
     }});
 }
@@ -145,7 +176,7 @@ Process.attachModuleObserver({onAdded(module) {
 }});
 rpc.exports = {
     arm(id) { requested = id; },
-    status() { return {chains,factories,presents,textures:textures.length}; },
+    status() { return {chains,factories,presents,submitted,textures:textures.length}; },
     // 暂停逐帧测试读取上一次成功提交的信令，避免读回操作额外推进一帧。
     hdrsignal() { return hdrMetadata.get(presentedChain) || null; },
 };

@@ -12,7 +12,7 @@
   "queue-edit": {"api": "d3d11", "context": "d3d11", "hwdec": "d3d11va", "sample": "finish/sub/samples/media/Show.S01E01.mkv"},
   "missing-entry": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/sub/samples/media/Show.S01E02.mkv"},
   "mixed-media": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/sub/samples/media/Show.S01E02.mkv"},
-  "decode-change": {"api": "d3d11", "context": "d3d11", "hwdec": "d3d11va", "sample": "finish/sub/samples/media/Show.S01E01.mkv"},
+  "decode-change": {"api": "d3d11", "context": "d3d11", "initial_hwdec": "auto-safe", "hwdec": "d3d11va", "sample": "finish/sub/samples/media/Show.S01E01.mkv"},
   "window-return": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/health/samples/video.mkv"},
   "minimize": {"api": "vulkan", "context": "winvk", "hwdec": "no", "sample": "finish/health/samples/video.mkv"},
   "color-transition": {"api": "vulkan", "context": "winvk", "hwdec": "no", "sample": "samples/cb1-cm4.mkv"},
@@ -58,5 +58,9 @@
   "cb1-controls": {"api": "d3d11", "context": "d3d11", "hwdec": "d3d11va", "sample": "samples/cb1-profile8.mkv"},
   "cb1-preferences": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/cb1-cm4.mkv"},
   "color-save-conflict": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/health/samples/video.mkv"},
-  "color-reference": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/hdr10-reference.mkv"}
+  "color-reference": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/hdr10-reference.mkv"},
+  "hdr-d3d11": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/cb1-cm4.mkv"},
+  "color-transition-d3d11": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/cb1-cm4.mkv"},
+  "pipeline-contrast-carry-d3d11": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "samples/cb1-cm4.mkv"},
+  "split-clear-ownership-d3d11": {"api": "d3d11", "context": "d3d11", "hwdec": "no", "sample": "finish/health/samples/video.mkv"}
 }

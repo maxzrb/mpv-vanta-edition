@@ -1,0 +1,6 @@
+standard hdr auto 10 sdr srgb yes HDR 桌面，按 sRGB 校正 SDR 暗部
+standard hdr no 10 sdr srgb no 普通 Rec.709 SDR，保留视频码值
+hq hdr no 10 sdr srgb no 普通 Rec.709 SDR，保留视频码值
+hq hdr auto 10 sdr srgb yes HDR 桌面，按 sRGB 校正 SDR 暗部
+hq hdr auto 8 sdr srgb yes HDR 桌面，按 sRGB 校正 SDR 暗部
+hq sdr auto 8 sdr auto no 普通 Rec.709 SDR，保留视频码值

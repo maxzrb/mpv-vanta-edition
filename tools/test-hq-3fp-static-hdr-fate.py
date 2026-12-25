@@ -49,39 +49,52 @@ def downscaled_fixture(source):
     return path
 
 
-def rendered_codes(backend, media, executable, color_args, system_white=None):
+def rendered_codes(backend, media, executable, color_args, system_white=None, mapping_nits=None):
     reader = 'gpu-readback.py' if backend == 'd3d11' else 'gpu-readback-vulkan.py'
     create_player = runpy.run_path(str(ROOT / 'tools' / reader))['create_player']
+    config = ['--no-config']
+    if mapping_nits is not None:
+        directory = OUT / f'mapping-{mapping_nits}'
+        (directory / 'files').mkdir(parents=True, exist_ok=True)
+        (directory / 'files/color-pipeline-preferences.json').write_text(json.dumps({
+            'pipeline': 'hq', 'custom': {'sdr_white': mapping_nits}}), encoding='utf-8')
+        config = ['--load-scripts=no', '--config-dir=' + str(directory)]
     if system_white is None:
         route = ['--dither=no', '--hdr-compute-peak=no', '--target-prim=bt.709', '--target-trc=srgb',
                  '--target-colorspace-hint=yes', '--treat-srgb-as-power22=no',
-                 f'--hdr-reference-white={SAMPLE["sdr_peak_nits"]}', str(media)]
+                 f'--hdr-reference-white={SAMPLE["reference_sdr_mapping_nits"]}']
     else:
-        route = ['--load-auto-profiles=no', '--config-dir=' + str(OUT),
+        route = ['--load-auto-profiles=no',
                  '--include=' + str(ROOT / 'portable_config/profiles.conf'),
                  '--script=' + str(ROOT / 'portable_config/scripts/color-target.lua'),
                  '--script=' + str(ROOT / 'portable_config/scripts/hdr-content-peak.lua'),
                  '--script-opts=color-target-pipeline=hq']
-    p, probe = create_player(['--no-config', '--vo=gpu-next', '--gpu-api=' + backend,
+    # 便携版的默认缓存路径独立于 --config-dir，读回样本使用自己的着色器和 ICC 缓存。
+    config += ['--gpu-shader-cache-dir=' + str(OUT / 'cache'), '--icc-cache-dir=' + str(OUT / 'icc-cache')]
+    p, probe = create_player([*config, '--vo=gpu-next', '--gpu-api=' + backend,
         '--hwdec=no', '--ao=null', '--pause=yes', '--geometry=256x256', '--osd-level=0', '--osc=no',
         *color_args, *route],
-        f'hq-3fp-static-hdr-{backend}-{media.stem}-{system_white}', executable=executable)
+        f'hq-3fp-static-hdr-{backend}-{media.stem}-{system_white}-{mapping_nits or "auto"}',
+        executable=executable, idle=True)
     try:
         if system_white is not None:
             p.command('set_property', 'user-data/display-info', {
                 'uid': 'fate-3fp', 'hdr-status': 'unsupported', 'hdr-supported': False, 'max-luminance': 270})
             p.command('set_property', 'user-data/display-color', {
                 'mode': 'sdr', 'identity': 'fate-3fp', 'sdr_white_nits': system_white})
-            assert p.command('loadfile', str(media), 'replace')['error'] == 'success'
+        reply = p.command('loadfile', str(media), 'replace')
+        assert reply['error'] == 'success', reply
         p.wait_video()
         deadline = time.monotonic() + 10
         advanced = False
         while True:
             target = p.get('video-target-params') or {}
             state = p.get('user-data/color-target') or {}
+            expected_white = system_white if system_white and system_white > 0 else 80
+            expected_mapping = mapping_nits if mapping_nits is not None else SAMPLE['default_sdr_mapping_nits']
             configured = system_white is None or (state.get('pipeline') == 'hq' and
-                state.get('mode') == 'sdr' and state.get('reference_white') == (system_white or 80) and
-                p.get('hq-3fp-sdr-peak') == (system_white or 80) and
+                state.get('mode') == 'sdr' and state.get('reference_white') == expected_white and
+                p.get('hq-3fp-sdr-peak') == expected_mapping and
                 not (p.get('user-data/hdr-content-peak') or {}).get('active'))
             if target.get('gamma') == 'srgb' and configured:
                 break
@@ -99,27 +112,55 @@ def rendered_codes(backend, media, executable, color_args, system_white=None):
         probe.close()
 
 
+def rendered_codes_with_retry(backend, media, executable, color_args, system_white, mapping_nits, attempts=3):
+    """只重试播放器未完成渲染器初始化，像素与参考比较仍不重试。"""
+    for attempt in range(1, attempts + 1):
+        try:
+            return rendered_codes(backend, media, executable, color_args,
+                                  system_white=system_white, mapping_nits=mapping_nits)
+        except RuntimeError as error:
+            if str(error) != '视频没有开始播放' or attempt == attempts:
+                raise
+            print(f'{backend} {media.stem} 初始化超时，第 {attempt} 次重试', flush=True)
+            time.sleep(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mpv', type=lambda path: Path(path).resolve(), default=ROOT / 'mpv.exe')
+    parser.add_argument('--backend', choices=('d3d11', 'vulkan'), help='仅验证指定输出后端，默认两个后端都验证')
     args = parser.parse_args()
     reference = json.loads((ROOT / 'tools/fate/ref/hq-3fp-static-hdr').read_text(encoding='utf-8'))
     outputs = {}
     media = {path.stem: path for path in fixtures()}
-    cases = [(name, path, SAMPLE['sdr_peak_nits']) for name, path in media.items()]
-    cases.append(('pq-420-downscale', downscaled_fixture(media['pq-cll-400']), SAMPLE['sdr_peak_nits']))
-    cases.extend([('system-white-fallback', media['pq-cll-97'], 0),
-                  ('system-white-120', media['pq-cll-97'], SAMPLE['alternate_system_white_nits'])])
-    for backend in ('d3d11', 'vulkan'):
+    default_mapping = SAMPLE['default_sdr_mapping_nits']
+    manual_mapping = SAMPLE['reference_sdr_mapping_nits']
+    alternate_mapping = SAMPLE['alternate_mapping_nits']
+    cases = [(name, path, 80, default_mapping, f'mapping-{default_mapping}-{name}')
+             for name, path in media.items()]
+    cases.append(('pq-420-downscale', downscaled_fixture(media['pq-cll-400']), 80, default_mapping,
+                  f'mapping-{default_mapping}-pq-cll-400'))
+    cases.extend([
+        ('system-white-fallback', media['pq-cll-97'], 0, default_mapping, f'mapping-{default_mapping}-pq-cll-97'),
+        ('system-white-120', media['pq-cll-97'], SAMPLE['alternate_system_white_nits'], default_mapping,
+         f'mapping-{default_mapping}-pq-cll-97'),
+        ('manual-mapping-80', media['pq-cll-97'], 80, manual_mapping, 'pq-cll-97'),
+        ('manual-mapping-120', media['pq-cll-97'], 80, alternate_mapping, 'system-white-120'),
+    ])
+    backends = (args.backend,) if args.backend else ('d3d11', 'vulkan')
+    for backend in backends:
         outputs[backend] = {}
-        for name, path, white in cases:
-            pixels = rendered_codes(backend, path, args.mpv, ['--linear-downscaling=yes', '--dscale=catmull_rom']
-                                    if name == 'pq-420-downscale' else [], system_white=white)
-            ref_name = {'system-white-fallback': 'pq-cll-97', 'pq-420-downscale': 'pq-cll-400'}.get(name, name)
+        for name, path, white, mapping, ref_name in cases:
+            override = None if mapping == default_mapping else mapping
+            pixels = rendered_codes_with_retry(
+                backend, path, args.mpv,
+                ['--linear-downscaling=yes', '--dscale=catmull_rom'] if name == 'pq-420-downscale' else [],
+                white, override)
             expected = reference[ref_name]
             error = max(abs(x - y) for a, b in zip(pixels, expected, strict=True) for x, y in zip(a, b, strict=True))
             outputs[backend][name] = dict(codes=pixels, max_error=error)
-    (OUT / 'actual.json').write_text(json.dumps(outputs, indent=2) + '\n', encoding='utf-8', newline='\n')
+    name_out = f'actual-{args.backend}.json' if args.backend else 'actual.json'
+    (OUT / name_out).write_text(json.dumps(outputs, indent=2) + '\n', encoding='utf-8', newline='\n')
     for backend, cases in outputs.items():
         for name, values in cases.items():
             assert values['max_error'] <= SAMPLE['max_code_error'], (backend, name, values)

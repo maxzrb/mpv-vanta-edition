@@ -9,8 +9,9 @@ function M.new(o)
         sync_supply_sample = nil, sync_supply_short = nil}
 
     function self:interrupt(now)
-        self.high_since, self.low_since = nil, nil
-        self.sync_since, self.drop_sample, self.drop_pressure = nil, nil, false
+        self.high_since, self.low_since, self.lag_sample = nil, nil, nil
+        self.sync_since, self.sync_base = nil, nil
+        self.drop_sample, self.drop_pressure = nil, false
         self.drop_seen, self.decoded_seen, self.drop_at = nil, nil, nil
         self.sync_supply_sample, self.sync_supply_short = nil, nil
         self.not_before = now + self.o.settle
@@ -72,6 +73,27 @@ function M.new(o)
         return self.sync_supply_short
     end
 
+    function self:lag_pressure(s, lag)
+        -- 声音领先也可能由输出阻塞或外部音轨引起。只有同一持续落后窗口
+        -- 确实少解出了帧，才允许自动切到参考帧。缺计数时保持完整解码。
+        local decoded, fps, speed = tonumber(s.decoded), tonumber(s.fps), tonumber(s.speed) or 1
+        if lag < self.o.enter_lag or not decoded or not fps or fps <= 0 or speed <= 0 then
+            self.lag_sample = nil
+            return false
+        end
+        local sample = self.lag_sample
+        if not sample or sample.fps ~= fps or sample.speed ~= speed
+            or decoded < sample.last or s.now < sample.now then
+            self.lag_sample = {now = s.now, decoded = decoded, last = decoded, fps = fps, speed = speed}
+            return false
+        end
+        sample.last = decoded
+        local elapsed = s.now - sample.now
+        if elapsed < self.o.enter_hold then return false end
+        self.lag_sample = nil
+        return decoded - sample.decoded < fps * speed * elapsed * (self.o.supply_ratio or .9)
+    end
+
     function self:decode_drop_pressure(s)
         local count, fps, speed = tonumber(s.dropped), tonumber(s.fps), tonumber(s.speed) or 1
         local decoded = tonumber(s.decoded)
@@ -116,15 +138,19 @@ function M.new(o)
         if s.reference or s.sync_only then
             self.high_since = nil
             local supply_short = self:decode_supply_short(s)
-            -- 控制持续落后时的重新同步频率。
+            -- 只在完整观测窗证明供帧充足、但落后仍没有改善时做限频补救。
+            -- 正在追上、计数缺失或解码器仍饱和时，重新定位会额外打断播放。
             if lag >= (self.o.sync_lag or .75) and not self.sync_suppressed
-                and not supply_short then
-                self.sync_since = self.sync_since or s.now
-                if s.now >= self.sync_at and s.now - self.sync_since >= (self.o.sync_hold or 2) then
+                and not supply_short and tonumber(s.decoded) then
+                if not self.sync_since or lag < self.sync_base - self.o.leave_lag then
+                    self.sync_since, self.sync_base = s.now, lag
+                end
+                if supply_short == false and s.now >= self.sync_at
+                    and s.now - self.sync_since >= (self.o.sync_hold or 2) then
                     return 'resync'
                 end
             else
-                self.sync_since = nil
+                self.sync_since, self.sync_base = nil, nil
             end
             if s.reference and (self.o.recover or s.recover_reference) and math.abs(lag) <= self.o.leave_lag then
                 self.low_since = self.low_since or s.now
@@ -136,7 +162,8 @@ function M.new(o)
         else
             self.low_since = nil
             local decode_drop = self:decode_drop_pressure(s)
-            if lag >= self.o.enter_lag or decode_drop then
+            if self:lag_pressure(s, lag) then return 'reference' end
+            if decode_drop then
                 self.high_since = self.high_since or s.now
                 if s.now - self.high_since >= self.o.enter_hold then return 'reference' end
             else

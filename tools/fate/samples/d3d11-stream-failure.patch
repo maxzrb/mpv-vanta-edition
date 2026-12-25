@@ -1,0 +1,23 @@
+--- a/src/d3d11/gpu_tex.c
++++ b/src/d3d11/gpu_tex.c
+@@ -281,6 +281,9 @@
+             .Usage = usage,
+             .BindFlags = bind_flags,
+         };
++        // 仅限测试构建。8 位样片的第一个色度平面模拟创建失败。
++        if (stream && params->w == 479 && (dxfmt == DXGI_FORMAT_R8_UNORM || dxfmt == DXGI_FORMAT_R8G8_UNORM))
++            goto error;
+         if (stream)
+             desc2d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+         D3D(ID3D11Device_CreateTexture2D(p->dev, &desc2d, pdata, &tex_p->tex2d));
+@@ -400,7 +403,9 @@
+ 
+     // DISCARD 仅适用于完整写入。按两侧的独立行跨度复制，不读源行的填充区。
+     D3D11_MAPPED_SUBRESOURCE dst = {0};
+-    HRESULT hr = ID3D11DeviceContext_Map(p->imm, t->res, 0, D3D11_MAP_WRITE_DISCARD, 0, &dst);
++    // 仅限测试构建。10 位样片的第一个色度平面模拟写入映射失败。
++    HRESULT hr = data->width == 479 && (dx == DXGI_FORMAT_R16_UNORM || dx == DXGI_FORMAT_R16G16_UNORM) ? E_FAIL :
++        ID3D11DeviceContext_Map(p->imm, t->res, 0, D3D11_MAP_WRITE_DISCARD, 0, &dst);
+     if (FAILED(hr)) {
+         hr = pl_d3d11_after_error(p->ctx, hr);
+         PL_WARN(gpu, "D3D11 stream Map failed (0x%08lx)", (unsigned long) hr);

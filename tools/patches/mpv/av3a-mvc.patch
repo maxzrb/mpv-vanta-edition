@@ -558,9 +558,9 @@
 +            if (!lace)
 +                continue;
 +            bstr raw = {lace->data, lace->size};
-+            bstr data = demux_mkv_decode(demuxer->log, track, raw, 1);
++            bstr data = demux_mkv_decode(demuxer, track, raw, 1);
 +            bool is_mvc = mkv_h264_packet_is_mvc(data.start, data.len, nal_len);
-+            talloc_free_children(track->parser_tmp);
++            // 解码缓冲区由 demuxer 复用，下一次解码前完成识别。
 +            if (is_mvc) {
 +                track->mvc_3d = true;
 +                track->stream->codec->mvc_3d = true;

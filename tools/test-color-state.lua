@@ -8,6 +8,8 @@ local props={['libplacebo-opts']={},['gpu-api']='d3d11',vo='gpu-next',vid=1,paus
     ['treat-srgb-as-power22']='no',['video-target-params']={gamma='srgb',pixelformat='rgb10a2'}}
 local messages,events,observers,timers,writes={},{},{},{},{}
 local now,fail_key,fail_value,fail_once=0,nil,nil,false
+local test_prefs_path='tmp/color-acm-reference-preferences.json'
+os.remove(test_prefs_path)
 local mp={}
 function mp.get_property_native(k,d) if props[k]==nil then return d end;return props[k] end
 function mp.get_property(k) return props[k] end
@@ -34,7 +36,16 @@ function mp.register_event(k,f) events[k]=f end
 function mp.register_script_message(k,f) messages[k]=f end
 package.loaded.mp=mp;package.loaded['mp.msg']={error=function() end}
 package.loaded['mp.options']={read_options=function(o) o.pipeline='hq' end}
-package.loaded['mp.utils']={parse_json=function() return {} end,format_json=function(t)
+package.loaded['mp.utils']={parse_json=function() return {} end,
+    split_path=function(path)
+        local dir,name=path:match('^(.*)[/\\]([^/\\]+)$')
+        return dir or '.',name or path
+    end,
+    join_path=function(dir,name)
+        if dir=='' or dir:sub(-1)=='/' or dir:sub(-1)=='\\' then return dir..name end
+        return dir..'/'..name
+    end,
+    format_json=function(t)
     local r={};for k,v in pairs(t) do r[#r+1]=tostring(k)..'='..tostring(v) end;table.sort(r);return table.concat(r,'|')
 end}
 dofile('portable_config/scripts/color-target.lua')
@@ -206,6 +217,17 @@ for i=vulkan_writes+1,#writes do
 end
 -- 协商未成功时不得把 10bit sRGB 输出误报为浮点 ACM。
 props['video-target-params']={gamma='srgb',pixelformat='rgb10a2',primaries='bt.709'}
+-- 网络续播先显示旧窗口画面，精确定位结束后才有新帧可验证。
+props.seeking=true
+messages['color-select']('sdr');tick(4)
+assert(status().status=='准备中' and props['target-trc']=='scrgb','网络定位期间不能按旧画面回退')
+props.seeking=false
+props['paused-for-cache']=true;tick(4)
+assert(status().status=='准备中','缓存停顿不计入输出协商超时')
+props['paused-for-cache']=false;tick(.2)
+props['video-target-params']={gamma='scrgb',pixelformat='rgba16hf',primaries='bt.709'}
+tick(.2);assert(status().mode=='sdr-acm','续播出帧后应完成浮点输出协商')
+props['video-target-params']={gamma='srgb',pixelformat='rgb10a2',primaries='bt.709'}
 messages['color-select']('sdr');tick(4)
 assert(status().mode=='sdr' and status().reason:find('未协商成功',1,true))
 assert(props.vid==1 and props.pause==false)
@@ -222,6 +244,25 @@ assert(status().pipeline=='standard' and status().mode=='standard')
 assert(props['target-trc']=='auto' and props['target-prim']=='auto' and props['hdr-contrast-recovery']==.30)
 assert(props['hdr-compute-peak']=='auto','切回标准模式应恢复原有场景分析策略')
 assert(props['libplacebo-opts'].lut3d_size_C=='32')
+do
+    local actual={}
+    for _,case in ipairs(dofile('tools/fate/samples/color-float32.lua')) do
+        props['hdr-contrast-recovery']=case[2]
+        local start,count=#writes,0
+        messages['color-pipeline']('standard')
+        for i=start+1,#writes do
+            if writes[i][1]=='hdr-contrast-recovery' then
+                assert(writes[i][2]==.30)
+                count=count+1
+            end
+        end
+        actual[#actual+1]=case[1]..' writes='..count
+    end
+    local ref=assert(io.open('tools/fate/ref/color-float32','r'))
+    local expected=ref:read('*a')
+    ref:close()
+    assert(table.concat(actual,'\n')..'\n'==expected,table.concat(actual,' / '))
+end
 messages['color-select']('hdr','legacy')
 assert(status().pipeline=='standard' and props['target-trc']=='auto','旧 HDR 脚本不得覆盖标准主模式')
 props['libplacebo-opts'].tone_map_metadata='cie_y'
@@ -230,7 +271,8 @@ assert(props['libplacebo-opts'].tone_map_metadata=='cie_y','主模式不能丢�
 props['user-data/display-color'].sdr_white_nits=120
 props['video-params']={gamma='pq',primaries='bt.2020',colormatrix='bt.2020-ncl'}
 observers['video-params']('video-params',props['video-params'])
-assert(status().mode=='sdr' and props['hq-3fp-sdr-peak']==120 and props['hdr-reference-white']==120)
+assert(status().mode=='sdr' and props['hq-3fp-sdr-peak']==203 and props['hdr-reference-white']==120,
+    '经典 SDR 的自动映射目标与系统 SDR 白位分离')
 props['video-params']['scene-avg']=30
 observers['video-params']('video-params',props['video-params'])
 assert(props['hq-3fp-sdr-peak']==0,'动态元数据出现时撤回静态路线')
@@ -238,8 +280,113 @@ props['video-params']['scene-avg']=nil
 observers['video-params']('video-params',props['video-params'])
 assert(props['hq-3fp-sdr-peak']==0,'同轨道动态元数据间歇缺失时应保留动态路线')
 events['start-file']();events['file-loaded']()
-assert(props['hq-3fp-sdr-peak']==120,'换片后重新判定片源元数据')
+assert(props['hq-3fp-sdr-peak']==203,'换片后重新判定片源元数据')
 messages['color-pipeline']('standard')
 assert(props['hq-3fp-sdr-peak']==0,'标准模式恢复原静态映射设置')
 events['shutdown']()
-io.write('色彩恢复重试／事务／免重建／覆盖／HDR 软件协商 PASS\n')
+
+-- 原生 3FP 的 SDR ACM：菜单只改映射白位，系统白点继续保持 scRGB 的显示标定。
+local function clear(t) for k in pairs(t) do t[k]=nil end end
+for _,t in ipairs({props,messages,events,observers,timers,writes}) do clear(t) end
+mp.command_native=function(a)
+    if a[1]=='expand-path' then
+        if a[2]=='~~/script-modules/safe-file.lua' then return 'portable_config/script-modules/safe-file.lua' end
+        return test_prefs_path
+    end
+    return true
+end
+props={
+    ['libplacebo-opts']={},['gpu-api']='d3d11',vo='gpu-next',vid=1,pause=true,seekable=true,['time-pos']=12,
+    ['video-params']={gamma='pq',primaries='bt.2020',colormatrix='bt.2020-ncl',['component-depth']=10},
+    ['video-target-params']={gamma='scrgb',primaries='bt.709',pixelformat='rgba16hf'},
+    ['target-trc']='srgb',['target-prim']='bt.709',['target-peak']='auto',['target-contrast']='auto',
+    ['target-gamut']='auto',['target-colorspace-hint']=false,['target-colorspace-hint-mode']='target',
+    ['target-colorspace-hint-strict']=true,['dither-depth']='auto',['icc-profile']='',['icc-profile-auto']=false,
+    ['icc-intent']=1,['d3d11-output-format']='auto',['d3d11-output-csp']='auto',
+    ['hdr-reference-white']='auto',['hdr-compute-peak']='no',['inverse-tone-mapping']=false,
+    ['hdr-contrast-recovery']=0,['treat-srgb-as-power22']='no',['sdr-adjust-gamma']='auto',
+    ['hq-3fp-color']=false,['hq-3fp-sdr-peak']=0,['user-data/display-info']={
+        uid='native-acm',['hdr-supported']=false,['hdr-status']='off',['max-luminance']=270,['min-luminance']=.01,['bit-depth']=8},
+    ['user-data/display-color']={mode='wcg',identity='native-acm',sdr_white_nits=80,bits=8},
+}
+dofile('portable_config/scripts/color-target.lua')
+tick(.2)
+assert(status().mode=='sdr-acm' and props['target-trc']=='scrgb')
+assert(props['target-peak']==80 and props['hdr-reference-white']==80 and props['hq-3fp-sdr-peak']==203)
+assert(status().reference_control.property=='hq-3fp-sdr-peak' and status().reference_control.value==203)
+assert(status().reference_control.label=='HDR→SDR 映射白' and status().reference_control.minimum==1
+    and status().reference_control.maximum==500)
+messages['color-custom']('hdr-compute-peak','yes')
+assert(props['hdr-compute-peak']=='yes','手动开启峰值分析仍须生效')
+messages['color-custom']('hdr-compute-peak','auto')
+assert(props['hdr-compute-peak']=='no','3FP 映射自动档应使用片源元数据，跳过额外直方图')
+messages['color-pipeline']('standard')
+assert(props['hdr-compute-peak']=='auto','标准模式自动档应使用原有峰值分析')
+messages['color-pipeline']('hq')
+tick(.2)
+assert(props['hdr-compute-peak']=='no','恢复 HQ 时须重新应用自动策略')
+messages['reference-white-set']('200')
+assert(props['hq-3fp-sdr-peak']==200 and props['hdr-reference-white']==80,'手动映射白位不能抬高 SDR ACM 输出白点')
+assert(status().custom.sdr_white==200 and status().reference_control.value==200)
+messages['reference-white-step']('1')
+assert(props['hq-3fp-sdr-peak']==201 and props['hdr-reference-white']==80,'微调也只能改映射白位')
+props['user-data/display-color']={mode='wcg',identity='native-acm',sdr_white_nits=120,bits=8}
+observers['user-data/display-color']('user-data/display-color',props['user-data/display-color'])
+tick(.2)
+assert(props['hq-3fp-sdr-peak']==201 and props['hdr-reference-white']==80,'SDR ACM 的输出基准固定 80，系统白位变化只影响映射候选')
+messages['reference-white-auto']()
+assert(props['hq-3fp-sdr-peak']==203 and props['hdr-reference-white']==80,'自动映射恢复 BT.2408 203，输出仍归一化且不受接口回报影响')
+messages['reference-white-set']('60')
+assert(props['hq-3fp-sdr-peak']==60 and props['hdr-reference-white']==80)
+messages['reference-white-set']('501')
+assert(props['hq-3fp-sdr-peak']==60,'HDR→SDR 映射白拒绝超过 500 nit')
+messages['reference-white-set']('0')
+assert(props['hq-3fp-sdr-peak']==60,'HDR→SDR 映射白拒绝低于 1 nit')
+props['user-data/display-info']={uid='native-acm',['hdr-supported']=true,['hdr-status']='on',
+    ['max-luminance']=1000,['min-luminance']=.01,['bit-depth']=10}
+props['user-data/display-color']={mode='hdr',identity='native-acm',sdr_white_nits=120,bits=10}
+observers['user-data/display-color']('user-data/display-color',props['user-data/display-color'])
+tick(.2);tick(.2)
+assert(status().reference_control.property=='target-peak' and props['hq-3fp-sdr-peak']==0,'HDR 输出不使用 SDR 映射白位')
+assert(props['hdr-reference-white']==120,'Windows HDR 桌面 SDR 内容继续使用系统 SDR 白位')
+messages['reference-white-set']('850')
+assert(props['target-peak']==850 and props['hq-3fp-sdr-peak']==0 and props['hdr-reference-white']==120,
+    'HDR 仍只调整输出峰值')
+props['user-data/display-info']={uid='native-acm',['hdr-supported']=false,['hdr-status']='off',
+    ['max-luminance']=270,['min-luminance']=.01,['bit-depth']=8}
+props['user-data/display-color']={mode='wcg',identity='native-acm',sdr_white_nits=120,bits=8}
+observers['user-data/display-color']('user-data/display-color',props['user-data/display-color'])
+tick(.2)
+assert(status().mode=='sdr-acm' and props['hq-3fp-sdr-peak']==60 and props['hdr-reference-white']==80,'返回 ACM 后保留手动映射且输出基准保持归一化')
+messages['reference-white-auto']()
+props['user-data/display-info']={uid='native-acm',['hdr-supported']=false,['hdr-status']='off',
+    ['max-luminance']=270,['min-luminance']=.01,['bit-depth']=8}
+props['user-data/display-color']={mode='sdr',identity='native-acm',sdr_white_nits=120,bits=8}
+observers['user-data/display-color']('user-data/display-color',props['user-data/display-color'])
+tick(.2)
+assert(status().mode=='sdr' and props['hq-3fp-sdr-peak']==203 and props['hdr-reference-white']==120,
+    '关闭 ACM 后自动映射仍为 203，参考白继续跟随系统值')
+messages['reference-white-set']('80')
+assert(props['hq-3fp-sdr-peak']==80 and props['hdr-reference-white']==120,
+    '经典 SDR 手动映射也只改映射目标')
+do
+    local actual={}
+    for _,case in ipairs(dofile('tools/fate/samples/hdr-desktop-sdr.lua')) do
+        local pipeline,desktop,setting,depth=(table.unpack or unpack)(case)
+        props['video-params']={gamma='bt.1886',primaries='bt.709',colormatrix='bt.709',['component-depth']=depth}
+        props['user-data/display-color']={mode=desktop,identity='native-acm',sdr_white_nits=80,bits=10}
+        display(true,desktop=='hdr','native-acm')
+        messages['color-pipeline'](pipeline)
+        messages['color-custom']('desktop',setting)
+        local state=status()
+        actual[#actual+1]=table.concat({state.pipeline,desktop,setting,depth,state.mode,props['target-trc'],
+            props['sdr-adjust-gamma'],state.reason},' ')
+    end
+    local ref=assert(io.open('tools/fate/ref/hdr-desktop-sdr','r'))
+    local expected=ref:read('*a')
+    ref:close()
+    assert(table.concat(actual,'\n')..'\n'==expected,table.concat(actual,' / '))
+end
+events['shutdown']()
+os.remove(test_prefs_path)
+io.write('色彩恢复重试／事务／免重建／覆盖／HDR 软件协商／原生 ACM 白点与映射分离 PASS\n')

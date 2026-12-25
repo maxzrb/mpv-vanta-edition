@@ -1,6 +1,6 @@
 # 3FP 软解诊断属性
 
-基线：mpv `1eab28e7b5adab874dbe3dc5bb3883ec34be3d94`。
+初始测量使用 mpv `1eab28e7b5adab874dbe3dc5bb3883ec34be3d94`。当前补丁已移植到 `af4a2cd74959d5f734f3d772dae7362c661cf740`，以[源清单](../../core-build/manifest.json)的顺序为准。
 
 应用顺序：
 

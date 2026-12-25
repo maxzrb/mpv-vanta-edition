@@ -1,0 +1,24 @@
+{
+  "source": "pq-tiles",
+  "size": "640x360",
+  "routes": [
+    "standard-hdr",
+    "hq-hdr"
+  ],
+  "sequences": [
+    [
+      "srgb",
+      "scrgb",
+      "srgb",
+      "scrgb",
+      "srgb"
+    ],
+    [
+      "scrgb",
+      "srgb",
+      "scrgb",
+      "srgb",
+      "scrgb"
+    ]
+  ]
+}

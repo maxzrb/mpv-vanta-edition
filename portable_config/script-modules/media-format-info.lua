@@ -163,29 +163,26 @@ local function dolby_vision_label(snapshot, context)
     return profile and profile > 0 and ('Dolby Vision P' .. tostring(profile)) or 'Dolby Vision'
 end
 
+local function scene_present(p)
+    return positive(p['scene-max-r']) or positive(p['scene-max-g']) or positive(p['scene-max-b'])
+end
+
+local function mastering_present(p)
+    return positive(p['max-cll']) or positive(p['max-fall'])
+        or positive(p['min-luma']) or positive(p['max-luma'])
+end
+
 local function has_hdr10_plus(track, params, context)
     return track.hdr10plus == true
         or params.hdr10plus == true
-        or positive(track['scene-max-r'])
-        or positive(track['scene-max-g'])
-        or positive(track['scene-max-b'])
-        or positive(params['scene-max-r'])
-        or positive(params['scene-max-g'])
-        or positive(params['scene-max-b'])
+        or scene_present(track) or scene_present(params)
         or contains(context, 'scenemax')
         or contains(context, 'hdr10plus')
         or contains(context, 'hdr10p')
 end
 
 local function has_hdr10_static_metadata(track, params, context)
-    return positive(track['max-cll'])
-        or positive(track['max-fall'])
-        or positive(track['min-luma'])
-        or positive(track['max-luma'])
-        or positive(params['max-cll'])
-        or positive(params['max-fall'])
-        or positive(params['min-luma'])
-        or positive(params['max-luma'])
+    return mastering_present(track) or mastering_present(params)
         or contains(context, 'maxcll')
         or contains(context, 'maxfall')
         or contains(context, 'minluma')
@@ -563,6 +560,20 @@ local function format_fps(value)
     if math.abs(fps - rounded) < 0.015 then return tostring(rounded) .. 'FPS' end
     local precision = math.abs(fps * 1001 / 1000 - rounded) < 0.02 and 3 or 2
     return string.format('%.' .. tostring(precision) .. 'fFPS', fps)
+end
+
+-- 胶囊只展示格式名称。场景峰值、静态亮度的具体数值由色彩管线独立处理。
+function M.same_video_labels(a, b)
+    if type(a) ~= 'table' or type(b) ~= 'table' then return a == b end
+    return (a.w or a.dw or a.width) == (b.w or b.dw or b.width)
+        and (a.h or a.dh or a.height) == (b.h or b.dh or b.height)
+        and a.rotate == b.rotate
+        and (a.gamma or a.transfer) == (b.gamma or b.transfer)
+        and a['dolby-vision-profile'] == b['dolby-vision-profile']
+        and (a['dolby-vision-level'] ~= nil) == (b['dolby-vision-level'] ~= nil)
+        and a['hdr-vivid'] == b['hdr-vivid'] and a.hdr10plus == b.hdr10plus
+        and scene_present(a) == scene_present(b)
+        and mastering_present(a) == mastering_present(b)
 end
 
 function M.from_snapshot(snapshot)

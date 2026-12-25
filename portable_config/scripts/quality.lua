@@ -311,7 +311,7 @@ local function source_is_hdr(source)
     return (profile and profile>0) or source['dolby-vision-paired']==true
         or track['dolby-vision-paired']==true or source.colormatrix=='dolbyvision'
 end
-local function target_is_hdr(target)
+local function target_is_hdr(target,source)
     local gamma=tostring(target.gamma or ''):lower()
     if gamma=='pq' or gamma=='hlg' then return true end
     if gamma~='scrgb' then return false end
@@ -319,14 +319,15 @@ local function target_is_hdr(target)
     if mp.get_property_bool('inverse-tone-mapping',false) then return true end
     local peak=tonumber(target['max-luma'])
     if peak and peak>203.5 then return true end
-    return source_is_hdr(mp.get_property_native('video-params',{}) or {})
+    return source_is_hdr(source)
 end
 local function visual_target()
+    local source=mp.get_property_native('video-params')
+    if not source then return 'no-video' end
+    if mp.get_property_bool('dovi-tunnel',false) then return 'tv-led' end
     local target=mp.get_property_native('video-target-params')
         or mp.get_property_native('video-out-params') or {}
-    local blocked=mp.get_property_bool('dovi-tunnel',false)
-    local hdr=target_is_hdr(target)
-    return not mp.get_property_native('video-params') and 'no-video' or blocked and 'tv-led' or hdr and 'hdr' or nil
+    if target_is_hdr(target,source) then return 'hdr' end
 end
 local function rgb_gains(kelvin)
     local function rgb(value)
@@ -410,17 +411,20 @@ local function same_shader_paths(left,right)
     for index,path in ipairs(left) do if path~=right[index] then return false end end
     return true
 end
-local function sync_visual_shader(force)
+local function sync_visual_shader(settings_changed)
     local reason=visual_target()
-    local wanted=not reason and make_visual_shader() or nil
     local current=mp.get_property_native('glsl-shaders',{}) or {}
-    local desired=shader_with_visual(current,wanted)
-    if force or not same_shader_paths(current,desired) then
+    local wanted=not reason and make_visual_shader() or nil
+    local desired=current
+    if wanted or #current>0 then desired=shader_with_visual(current,wanted) end
+    if not same_shader_paths(current,desired) then
         local ok,err=mp.set_property_native('glsl-shaders',desired)
         if not ok then msg.error('应用视觉着色器失败：'..tostring(err));wanted=nil;reason='error'
         elseif visual_shader and visual_shader~=wanted then os.remove(visual_shader) end
     end
     visual_shader=wanted
+    -- 输出参数可能逐帧通知。仍校正着色器顺序，只在效果或手动设置变化时广播状态。
+    if not settings_changed and visual_exports.active==(wanted~=nil) and visual_exports.waiting==reason then return end
     visual_exports={active=wanted~=nil,waiting=reason,temperature=tonumber(visual.temperature) or 0,
         detail=tonumber(visual.detail) or 0,denoise=tonumber(visual.denoise) or 0}
     if publish then publish() end
@@ -445,7 +449,7 @@ local function set_visual(key,value)
         end
         return false,save_err
     end
-    sync_visual_shader(false)
+    sync_visual_shader(true)
     return true
 end
 local function reset_visual(key)
@@ -465,7 +469,7 @@ local function reset_visual(key)
     end
     if had_visual then save_visual() end
     visual_loaded=next(visual)~=nil
-    sync_visual_shader(false)
+    sync_visual_shader(true)
     return #errors==0,table.concat(errors,'；')
 end
 local function svp_passthrough(selection)
@@ -507,7 +511,9 @@ local function warn_color()
         and '本增强的 HDR／广色域色彩保真尚未验证' or ''
 end
 local function write_option(key,value)
-    if baseline[key]==nil then baseline[key]=mp.get_property_native(key) end
+    local current=mp.get_property_native(key)
+    -- 用户在两次主动切换之间修改过选项时，恢复到用户最新选择。
+    if written[key]==nil or written[key]~=current then baseline[key]=current end
     local ok,err=mp.set_property_native(key,value)
     if ok then written[key]=mp.get_property_native(key) end
     return ok,err
@@ -526,6 +532,71 @@ local function restore_options(keys)
         end
     end
     return #errors==0,table.concat(errors,'\n')
+end
+-- 新核心的插值可以是布尔值或字符串 motion，不能用布尔接口读取三态。
+local function interpolation_mode()
+    return mp.get_property_native('interpolation',false)
+end
+local function set_interpolation(mode)
+    local sync=mp.get_property_native('video-sync','audio')
+    local changed_sync=false
+    if mode and not sync:match('^display%-') then
+        local ok,err=write_option('video-sync','display-resample')
+        if not ok then return false,'启用显示同步失败：'..tostring(err) end
+        changed_sync=true
+    end
+    if interpolation_mode()~=mode then
+        local ok,err=write_option('interpolation',mode)
+        if not ok then
+            local reason='设置播放器插值失败：'..tostring(err)
+            if changed_sync then
+                local restored,why=restore_options({'video-sync'})
+                if not restored then reason=reason..'\n'..why end
+            end
+            return false,reason
+        end
+    end
+    if not mode then return restore_options({'video-sync'}) end
+    return true,''
+end
+-- VS 会异步初始化。连续切换时复用首个未完成操作的原值和选项归属，
+-- 不用重新启用内置补帧来推算原状态，以免改掉用户原有的同步方式。
+local function switch_filter_interpolation(op,mode)
+    local saved=op.previous_options or {}
+    for _,key in ipairs({'interpolation','video-sync'}) do
+        local current=mp.get_property_native(key)
+        if not saved[key] or saved[key].applied~=current then
+            saved[key]={value=current,baseline=baseline[key],written=written[key]}
+        end
+    end
+    op.previous_options=saved
+    local ok,err=set_interpolation(mode)
+    for key,old in pairs(saved) do old.applied=mp.get_property_native(key) end
+    return ok,err
+end
+local function rollback_interpolation(saved)
+    if not saved then return '' end
+    local errors={}
+    for _,key in ipairs({'video-sync','interpolation'}) do
+        local old=saved[key]
+        -- 失败回调到达前，用户可能已经手动改过其中一项。
+        if mp.get_property_native(key)==old.applied then
+            local ok,err=true
+            if old.applied~=old.value then ok,err=mp.set_property_native(key,old.value) end
+            if ok then
+                baseline[key],written[key]=old.baseline,old.written
+            else
+                errors[#errors+1]='恢复补帧选项失败：'..key..' '..tostring(err)
+            end
+        end
+    end
+    return table.concat(errors,'\n')
+end
+local function interpolation_error(reason)
+    state,last_error='失败',reason
+    msg.error(reason)
+    mp.osd_message(reason,4)
+    publish()
 end
 local function shaders_without_owned()
     local r={}
@@ -607,8 +678,7 @@ local function fail_attempt(error_text)
     local ok,err=mp.set_property_native('vf',filters_for(op.before_active))
     local shader=active.shader
     active=copy(op.before_active);active.shader=shader;stable_active=copy(active)
-    local restore_error=''
-    if not active.memc then local _;_,restore_error=restore_options({'interpolation'}) end
+    local restore_error=rollback_interpolation(op.previous_options)
     state,last_error='失败',op.title..'：'..tostring(error_text)
     if not ok then last_error=last_error..'\n原链恢复失败：'..tostring(err) end
     if restore_error~='' then last_error=last_error..'\n'..restore_error end
@@ -636,12 +706,14 @@ local function arm_ai_warmup_timer(op)
     end
     op.verify_timer=mp.add_timeout(interval,tick)
 end
-local function apply_filters(selection,title)
+local function apply_filters(selection,title,next_mode)
+    local previous=attempt and not attempt.completed and attempt.previous_options
     cancel_attempt()
     local filters=filters_for(selection)
     local expected=0
     for _,filter in ipairs(filters) do if managed(filter) then expected=expected+1 end end
-    attempt={generation=generation,before_active=copy(stable_active),title=title,expected=expected,initialized=0}
+    attempt={generation=generation,before_active=copy(stable_active),title=title,
+        expected=expected,initialized=0,previous_options=previous}
     if is_ai_preset(selection.memc) and ai_verify_enabled() and ai_core then
         local started=mp.get_time()
         local warmup=ai_core.new_warmup({timeout=tonumber(o.ai_verify_timeout) or 12})
@@ -668,10 +740,11 @@ local function apply_filters(selection,title)
     if had_managed then mp.set_property_native('pause',paused) end
     if not ok then fail_attempt(err or '实际滤镜加载失败'); return false end
     active=selection
-    if active.memc then
-        local changed,change_err=write_option('interpolation',false)
-        if not changed then fail_attempt('关闭播放器插值失败：'..tostring(change_err));return false end
-    else
+    if active.memc then next_mode=false end
+    if next_mode~=nil then
+        local changed,change_err=switch_filter_interpolation(attempt,next_mode)
+        if not changed then fail_attempt(change_err);return false end
+    elseif attempt.before_active.memc and ai_selecting then
         local restored,restore_err=restore_options({'interpolation'})
         if not restored then attempt.restore_error=restore_err end
     end
@@ -892,7 +965,7 @@ local function select_preset(id,from_rule)
         end
     end
 end
-local function disable_group(group)
+local function disable_group(group,next_mode)
     if group:match('^shader%-') then
         if not adaptive_selecting then manual,automatic=true,false end
         blocked_script_upscale=nil
@@ -908,12 +981,25 @@ local function disable_group(group)
     end
     group=group:gsub('^vs%-',''):gsub('^nv%-','')
     if group=='upscale' then blocked_script_upscale=nil end
+    if group=='memc' and not active.memc then
+        -- 关闭内置补帧不应重建正在运行的其他视频滤镜。
+        local ok,err=set_interpolation(false)
+        if not ok then interpolation_error(err);return false end
+        if not ai_selecting and opt_bool(o.ai_auto,false) then ai_blocked=true end
+        if not attempt and not (active.upscale or active.denoise or active.shader) then
+            state,last_error='未启用',''
+        end
+        publish()
+        return true
+    end
     local selection=copy(active); selection[group]=nil
-    local ok=apply_filters(selection,'关闭此类增强')
+    local ok=apply_filters(selection,'关闭此类增强',next_mode)
     if ok and group=='memc' and not ai_selecting then
         ai_owned_id=nil;ai_runtime.owned=false
+        if opt_bool(o.ai_auto,false) then ai_blocked=true end
         publish()
     end
+    return ok
 end
 mp.register_script_message('quality-select',function(id,from_rule)
     if id=='rife' then id='rife-dml' end
@@ -939,7 +1025,11 @@ mp.register_script_message('quality-menu',function(group)
     local items={{title='关闭此类增强',value={'script-message','quality-disable',close_group}}}
     if category=='memc' then
         items[#items+1]={title='mpv 轻量插值',value={'script-message','quality-interpolation'},selectable=true,
-            active=mp.get_property_bool('interpolation',false)}
+            active=interpolation_mode()==true}
+        if mp.get_property_native('option-info/motion-algo') then
+            items[#items+1]={title='mpv 运动补偿',value={'script-message','quality-interpolation','motion'},
+                selectable=true,active=interpolation_mode()=='motion'}
+        end
     elseif category=='denoise' then
         items[#items+1]={title='去色带',value={'script-message','quality-deband'},selectable=true,
             active=mp.get_property_bool('deband',false)}
@@ -1012,10 +1102,10 @@ mp.register_script_message('quality-clear-filters',function()
     stable_active=copy(active)
     ai_owned_id,adaptive_owned_id=nil,nil
     ai_runtime.owned,adaptive_runtime.owned=false,false
-    local restored,restore_err=restore_options({'interpolation'})
+    local restored,restore_err=restore_options({'interpolation','video-sync'})
     state,last_error=restored and '未启用' or '失败',restore_err;publish()
 end)
-mp.register_script_message('quality-disable',disable_group)
+mp.register_script_message('quality-disable',function(group) disable_group(group) end)
 mp.register_script_message('quality-reset',function()
     manual,automatic=true,false
     reset(false)
@@ -1025,11 +1115,45 @@ mp.register_script_message('quality-reset',function()
     publish()
 end)
 mp.register_script_message('quality-cancel',function() if attempt then fail_attempt('用户取消启用') end; cancel_attempt() end)
-mp.register_script_message('quality-interpolation',function()
-    if active.memc then disable_group('memc') end
-    local enabled=not mp.get_property_bool('interpolation',false)
-    write_option('interpolation',enabled)
-    if enabled then write_option('video-sync','display-resample') else restore_options({'video-sync'}) end
+mp.register_script_message('quality-interpolation',function(request)
+    local target=true
+    if request=='motion' then
+        target='motion'
+    elseif request and request~='' and request~='yes' then
+        interpolation_error('未知的播放器插值模式：'..request)
+        return
+    end
+    if not active.memc and interpolation_mode()==target then target=false end
+    if target=='motion' then
+        if not mp.get_property_native('option-info/motion-algo') then
+            interpolation_error('当前核心不支持运动补偿，请同时更新基础包和配置包')
+            return
+        end
+        local vo=mp.get_property_native('current-vo')
+        if vo and vo~='gpu-next' then
+            interpolation_error('运动补偿需要 gpu-next 渲染器')
+            return
+        end
+    end
+    if active.memc then
+        -- 卸下 VS 与启用内置补帧必须共同成功，写入失败时一并恢复。
+        if not disable_group('memc',target) then return end
+    else
+        local ok,err=set_interpolation(target)
+        if not ok then interpolation_error(err);return end
+    end
+    if opt_bool(o.ai_auto,false) then ai_blocked=true end
+    if not attempt then
+        last_error=''
+        state=(target or active.upscale or active.denoise or active.shader) and '已添加' or '未启用'
+    end
+    local label=target=='motion' and 'mpv 运动补偿' or target and 'mpv 轻量插值' or '已关闭补帧'
+    if target and (mp.get_property_native('video-target-params/cb1-mapping')
+        or (mp.get_property_bool('dovi-tunnel',false)
+            and mp.get_property_native('video-params/colormatrix')=='dolbyvision')) then
+        label=label..'已选择，当前杜比视界映射保留原帧'
+    end
+    mp.osd_message(label,1.5)
     publish()
 end)
 mp.register_script_message('quality-deband',function()
@@ -1161,12 +1285,24 @@ do
     if err then msg.error('恢复色度重建失败：'..tostring(err)) end
 end
 apply_saved_visual()
-publish()
-sync_visual_shader(false)
-for _,name in ipairs({'video-params','video-target-params','video-out-params','dovi-tunnel'}) do
+sync_visual_shader(true)
+-- 完整参数包含会逐帧变化的场景元数据，甚至可能带 NaN。仅比较上面
+-- visual_target 使用的字段，变化时再读取当前完整状态，避免依赖通知顺序。
+for _,name in ipairs({'video-params','video-target-params','video-out-params','current-tracks/video'}) do
+    local present,gamma,matrix,profile,paired,bright
+    mp.observe_property(name,'native',function(_,value)
+        local p=value or {}
+        local high=(tonumber(p['max-luma']) or 0)>203.5
+        if present==(value~=nil) and gamma==p.gamma and matrix==p.colormatrix and
+           profile==p['dolby-vision-profile'] and paired==p['dolby-vision-paired'] and bright==high then return end
+        present,gamma,matrix=value~=nil,p.gamma,p.colormatrix
+        profile,paired,bright=p['dolby-vision-profile'],p['dolby-vision-paired'],high
+        sync_visual_shader(false)
+    end)
+end
+for _,name in ipairs({'dovi-tunnel','inverse-tone-mapping','glsl-shaders'}) do
     mp.observe_property(name,'native',function() sync_visual_shader(false) end)
 end
-mp.register_event('video-reconfig',function() sync_visual_shader(false) end)
 
 -- 视界 vision_video.lua 的三个分流条件。手动选择只覆盖当前片，切片恢复规则。
 local function folder()
@@ -1379,26 +1515,38 @@ local function refresh_capabilities()
     return true
 end
 
+local function pass_cost(passes)
+    local ns=0
+    if type(passes)=='table' then
+        for _,pass in ipairs(passes) do
+            ns=ns+(tonumber(pass.avg) or tonumber(pass.last) or 0)
+        end
+    end
+    return ns
+end
 local function render_ratio()
     local fps=mp.get_property_number('estimated-vf-fps',0) or 0
     if fps<=0 then fps=mp.get_property_number('container-fps',0) or 0 end
-    local speed=math.max(0.01,mp.get_property_number('speed',1) or 1)
-    fps=fps*speed
-    if mp.get_property_bool('interpolation',false) or active.memc then
+    fps=fps*math.max(0.01,mp.get_property_number('speed',1) or 1)
+    local passes=mp.get_property_native('vo-passes')
+    if type(passes)~='table' then return nil end
+    local fresh=pass_cost(passes.fresh)
+    if fresh<=0 then return nil end
+    local mode=interpolation_mode()
+    if mode or active.memc then
         local display=mp.get_property_number('display-fps',0) or 0
         if display<=0 then display=mp.get_property_number('estimated-display-fps',0) or 0 end
-        if display>0 then fps=display end
+        if mode=='motion' then
+            -- 每个源帧只处理一次，运动补偿的合成与输出才按屏幕刷新率执行。
+            if fps>0 and display>0 and mp.get_property_bool('display-sync-active',false) then
+                local blend=pass_cost(passes.redraw)
+                local motion=pass_cost(passes.motion)
+                return ((fresh+motion)*fps+blend*display)/1e9
+            end
+        elseif display>0 then fps=display end
     end
     if fps<=0 then return nil end
-    local passes=mp.get_property_native('vo-passes')
-    local fresh=type(passes)=='table' and passes.fresh or nil
-    if type(fresh)~='table' or #fresh==0 then return nil end
-    local total=0
-    for _,pass in ipairs(fresh) do
-        total=total+(tonumber(pass.avg) or tonumber(pass.last) or 0)
-    end
-    if total<=0 then return nil end
-    return total/(1000000000/fps)
+    return fresh*fps/1e9
 end
 
 local function playback_sample()
@@ -1675,7 +1823,7 @@ refresh_ai=function()
         stop_ai_owned('auto-off')
         owned_active=false
     end
-    local manual_active=active.memc~=nil and not owned_active
+    local manual_active=(active.memc~=nil or interpolation_mode()~=false) and not owned_active
     local active_preset=manual_active and active.memc or nil
     local preset_cap=active_preset and capability.presets and capability.presets[active_preset] or nil
     local video=video_snapshot()

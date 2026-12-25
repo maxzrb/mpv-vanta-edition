@@ -1,0 +1,425 @@
+diff --git a/video/d3d.c b/video/d3d.c
+index 49cd555..c1bdfea 100644
+--- a/video/d3d.c
++++ b/video/d3d.c
+@@ -99,46 +99,55 @@ static const struct d3d11_codec_blocklist_entry {
+                                D3D_DRIVER_VERSION(23, 20, 16, 5044)},
+ };
+ 
+-static bool d3d11_is_codec_allowed(AVBufferRef *device_ref, int av_codec_id)
++static bool get_driver_info(ID3D11Device *device, DXGI_ADAPTER_DESC *desc,
++                            uint64_t *version)
+ {
+-    AVHWDeviceContext *ctx = (void *)device_ref->data;
+-    AVD3D11VADeviceContext *hwctx = ctx->hwctx;
+-    ID3D11Device *device = hwctx->device;
+-
+-    bool allowed = true;
+     IDXGIDevice *dxgi_dev = NULL;
+     IDXGIAdapter *adapter = NULL;
++    LARGE_INTEGER umd_version;
++    bool ok = false;
++
++    if (SUCCEEDED(ID3D11Device_QueryInterface(device, &IID_IDXGIDevice,
++                                               (void **)&dxgi_dev)) &&
++        SUCCEEDED(IDXGIDevice_GetAdapter(dxgi_dev, &adapter)) &&
++        SUCCEEDED(IDXGIAdapter_GetDesc(adapter, desc)) &&
++        SUCCEEDED(IDXGIAdapter_CheckInterfaceSupport(adapter, &IID_IDXGIDevice,
++                                                       &umd_version))) {
++        *version = umd_version.QuadPart;
++        ok = true;
++    }
++    SAFE_RELEASE(adapter);
++    SAFE_RELEASE(dxgi_dev);
++    return ok;
++}
+ 
+-    if (FAILED(ID3D11Device_QueryInterface(device, &IID_IDXGIDevice,
+-                                           (void **)&dxgi_dev)))
+-        goto done;
+-    if (FAILED(IDXGIDevice_GetAdapter(dxgi_dev, &adapter)))
+-        goto done;
+-
++bool d3d11_verified_video_paths(ID3D11Device *device)
++{
++    // 驱动对解码数组的着色器视图支持不一致。只给通过整帧读回的组合放行。
+     DXGI_ADAPTER_DESC desc;
+-    if (FAILED(IDXGIAdapter_GetDesc(adapter, &desc)))
+-        goto done;
++    uint64_t version;
++    return get_driver_info(device, &desc, &version) &&
++           desc.VendorId == 0x1002 && desc.DeviceId == 0x73ff &&
++           desc.Revision == 0xc7 && version == D3D_DRIVER_VERSION(32, 0, 21045, 35002);
++}
+ 
+-    LARGE_INTEGER umd_version;
+-    if (FAILED(IDXGIAdapter_CheckInterfaceSupport(adapter, &IID_IDXGIDevice,
+-                                                  &umd_version)))
+-        goto done;
+-    uint64_t version = umd_version.QuadPart;
++static bool d3d11_is_codec_allowed(AVBufferRef *device_ref, int av_codec_id)
++{
++    AVHWDeviceContext *ctx = (void *)device_ref->data;
++    AVD3D11VADeviceContext *hwctx = ctx->hwctx;
++    DXGI_ADAPTER_DESC desc;
++    uint64_t version;
++    if (!get_driver_info(hwctx->device, &desc, &version))
++        return true;
+ 
+     for (int i = 0; i < MP_ARRAY_SIZE(d3d11_codec_blocklist); i++) {
+         const struct d3d11_codec_blocklist_entry *e = &d3d11_codec_blocklist[i];
+         if (av_codec_id == e->av_codec_id && desc.VendorId == e->vendor_id &&
+             version >= e->min_version && version <= e->max_version)
+-        {
+-            allowed = false;
+-            break;
+-        }
++            return false;
+     }
+ 
+-done:
+-    SAFE_RELEASE(adapter);
+-    SAFE_RELEASE(dxgi_dev);
+-    return allowed;
++    return true;
+ }
+ 
+ static void d3d11_refine_hwframes(AVBufferRef *hw_frames_ctx)
+diff --git a/video/d3d.h b/video/d3d.h
+index 0058905..7bc504d 100644
+--- a/video/d3d.h
++++ b/video/d3d.h
+@@ -32,6 +32,7 @@ extern PFN_D3D11_CREATE_DEVICE d3d11_D3D11CreateDevice;
+ void d3d_load_dlls(void);
+ 
+ bool d3d11_check_decoding(ID3D11Device *dev);
++bool d3d11_verified_video_paths(ID3D11Device *device);
+ 
+ struct AVBufferRef;
+ struct IDirect3DDevice9;
+diff --git a/video/out/d3d11/hwdec_d3d11va.c b/video/out/d3d11/hwdec_d3d11va.c
+index 80a58ec..fbf74be 100644
+--- a/video/out/d3d11/hwdec_d3d11va.c
++++ b/video/out/d3d11/hwdec_d3d11va.c
+@@ -70,12 +70,13 @@ const struct m_sub_options d3d11va_conf = {
+         {"d3d11va-zero-copy", OPT_BOOL(zero_copy)},
+         {0}
+     },
+-    .defaults = &(const struct d3d11va_opts) {0},
++    .defaults = &(const struct d3d11va_opts) { .zero_copy = true },
+     .size = sizeof(struct d3d11va_opts)
+ };
+ 
+ struct priv_owner {
+-    struct d3d11va_opts *opts;
++    struct m_config_cache *opts_cache;
++    bool verified;
+ 
+     struct mp_hwdec_ctx hwctx;
+     ID3D11Device *device;
+@@ -88,6 +89,8 @@ struct priv {
+     // 1-copy path
+     ID3D11DeviceContext1 *ctx;
+     ID3D11Texture2D *copy_tex;
++    struct ra_tex *copy_view[4];
++    DXGI_FORMAT format;
+ 
+     // zero-copy path
+     int num_planes;
+@@ -114,7 +117,8 @@ static int init(struct ra_hwdec *hw)
+     if (!p->device)
+         return -1;
+ 
+-    p->opts = mp_get_config_group(hw->priv, hw->global, &d3d11va_conf);
++    p->opts_cache = m_config_cache_alloc(hw->priv, hw->global, &d3d11va_conf);
++    p->verified = d3d11_verified_video_paths(p->device);
+ 
+     // D3D11VA requires Direct3D 11.1, so this should always succeed
+     hr = ID3D11Device_QueryInterface(p->device, &IID_ID3D11Device1,
+@@ -166,16 +170,14 @@ static void mapper_uninit(struct ra_hwdec_mapper *mapper)
+ {
+     struct priv *p = mapper->priv;
+     for (int i = 0; i < 4; i++)
+-        ra_tex_free(mapper->ra, &mapper->tex[i]);
++        ra_tex_free(mapper->ra, &p->copy_view[i]);
+     SAFE_RELEASE(p->copy_tex);
+     SAFE_RELEASE(p->ctx);
+ }
+ 
+ static int mapper_init(struct ra_hwdec_mapper *mapper)
+ {
+-    struct priv_owner *o = mapper->owner->priv;
+     struct priv *p = mapper->priv;
+-    HRESULT hr;
+ 
+     mapper->dst_params = mapper->src_params;
+     mapper->dst_params.imgfmt = mapper->src_params.hw_subfmt;
+@@ -199,14 +201,22 @@ static int mapper_init(struct ra_hwdec_mapper *mapper)
+         p->num_planes++;
+     }
+ 
+-    // In the zero-copy path, we create the ra_tex objects in the map operation,
+-    // so storing the per-plane formats above is all that's needed.
+-    if (o->opts->zero_copy)
+-        return 0;
+-
+-    // Minimal alignment requirement for NV12 and P010
++    p->format = fmt->dxfmt;
++    struct priv_owner *o = mapper->owner->priv;
++    mapper->supports_bounded = o->verified && p->num_planes == 2 &&
++        (p->format == DXGI_FORMAT_NV12 || p->format == DXGI_FORMAT_P010) &&
++        !(mapper->src_params.w & 1) && !(mapper->src_params.h & 1);
++    // 两条路径共享相同的逻辑尺寸。实际纹理尺寸只用于归一化采样坐标。
+     mapper->dst_params.w = MP_ALIGN_UP(mapper->dst_params.w, 2);
+     mapper->dst_params.h = MP_ALIGN_UP(mapper->dst_params.h, 2);
++    return 0;
++}
++
++static int init_copy(struct ra_hwdec_mapper *mapper)
++{
++    struct priv_owner *o = mapper->owner->priv;
++    struct priv *p = mapper->priv;
++    HRESULT hr;
+ 
+     struct mp_image layout = {0};
+     mp_image_set_params(&layout, &mapper->dst_params);
+@@ -217,7 +227,7 @@ static int mapper_init(struct ra_hwdec_mapper *mapper)
+         .MipLevels = 1,
+         .ArraySize = 1,
+         .SampleDesc.Count = 1,
+-        .Format = fmt->dxfmt,
++        .Format = p->format,
+         .BindFlags = D3D11_BIND_SHADER_RESOURCE,
+     };
+     hr = ID3D11Device_CreateTexture2D(o->device, &copy_desc, NULL,
+@@ -228,10 +238,11 @@ static int mapper_init(struct ra_hwdec_mapper *mapper)
+     }
+ 
+     for (int i = 0; i < p->num_planes; i++) {
+-        mapper->tex[i] = ra_d3d11_wrap_tex_video(mapper->ra, p->copy_tex,
++        p->copy_view[i] = ra_d3d11_wrap_tex_video(mapper->ra, p->copy_tex,
+             mp_image_plane_w(&layout, i), mp_image_plane_h(&layout, i), 0,
+             p->fmt[i]);
+-        if (!mapper->tex[i]) {
++        if (!p->copy_view[i]) {
++            mapper_uninit(mapper);
+             MP_FATAL(mapper, "Could not create RA texture view\n");
+             return -1;
+         }
+@@ -243,6 +254,25 @@ static int mapper_init(struct ra_hwdec_mapper *mapper)
+     return 0;
+ }
+ 
++static void mapper_unmap(struct ra_hwdec_mapper *mapper)
++{
++    // 复制视图的寿命与映射器相同，直接视图只能持有到本帧释放。
++    for (int i = 0; i < 4; i++) {
++        if (mapper->direct)
++            ra_tex_free(mapper->ra, &mapper->tex[i]);
++        mapper->tex[i] = NULL;
++    }
++    mapper->direct = false;
++}
++
++static bool can_direct(struct ra_hwdec_mapper *mapper)
++{
++    struct priv_owner *o = mapper->owner->priv;
++    m_config_cache_update(o->opts_cache);
++    const struct d3d11va_opts *opts = o->opts_cache->opts;
++    return opts->zero_copy;
++}
++
+ static int mapper_map(struct ra_hwdec_mapper *mapper)
+ {
+     struct priv *p = mapper->priv;
+@@ -250,50 +280,50 @@ static int mapper_map(struct ra_hwdec_mapper *mapper)
+     int subresource = (intptr_t)mapper->src->planes[1];
+     D3D11_TEXTURE2D_DESC desc2d;
+     ID3D11Texture2D_GetDesc(tex, &desc2d);
+-
+-    if (p->copy_tex) {
+-        mp_require(desc2d.Width >= mapper->dst_params.w &&
+-                   desc2d.Height >= mapper->dst_params.h);
+-        ID3D11DeviceContext1_CopySubresourceRegion1(p->ctx,
+-            (ID3D11Resource *)p->copy_tex, 0, 0, 0, 0,
+-            (ID3D11Resource *)tex, subresource, (&(D3D11_BOX) {
+-                .left = 0,
+-                .top = 0,
+-                .front = 0,
+-                .right = mapper->dst_params.w,
+-                .bottom = mapper->dst_params.h,
+-                .back = 1,
+-            }), D3D11_COPY_DISCARD);
+-
+-        // We no longer need the original texture after copying it.
+-        mp_image_unrefp(&mapper->src);
+-    } else {
++    mp_require(desc2d.Width >= mapper->dst_params.w &&
++               desc2d.Height >= mapper->dst_params.h);
++
++    if (mapper->allow_direct && !mapper->direct_failed &&
++        (desc2d.BindFlags & D3D11_BIND_SHADER_RESOURCE) &&
++        (desc2d.BindFlags & D3D11_BIND_DECODER) && desc2d.Format == p->format &&
++        desc2d.MipLevels == 1 && desc2d.SampleDesc.Count == 1 &&
++        desc2d.Usage == D3D11_USAGE_DEFAULT && subresource >= 0 &&
++        subresource < desc2d.ArraySize) {
++        mapper->direct = true;
+         for (int i = 0; i < p->num_planes; i++) {
+-            // The video decode texture may include padding, so the size of the
+-            // ra_tex needs to be determined by the actual size of the Tex2D
+-            bool chroma = i >= 1;
+-            int w = desc2d.Width / (chroma ? 2 : 1);
+-            int h = desc2d.Height / (chroma ? 2 : 1);
+-
+             mapper->tex[i] = ra_d3d11_wrap_tex_video(mapper->ra, tex,
+-                w, h, subresource, p->fmt[i]);
+-            if (!mapper->tex[i])
+-                return -1;
++                desc2d.Width >> i, desc2d.Height >> i, subresource, p->fmt[i]);
++            if (!mapper->tex[i]) {
++                MP_WARN(mapper, "D3D11VA direct view unavailable, using copy.\n");
++                mapper->direct_failed = true;
++                mapper_unmap(mapper);
++                break;
++            }
+         }
++        if (mapper->direct)
++            return 0;
+     }
+ 
++    // 已映射过直接帧也可能因切换滤镜或驱动拒绝绑定而需要在本帧回退。
++    if (!p->copy_tex && init_copy(mapper) < 0)
++        return -1;
++    for (int i = 0; i < p->num_planes; i++)
++        mapper->tex[i] = p->copy_view[i];
++
++    ID3D11DeviceContext1_CopySubresourceRegion1(p->ctx,
++        (ID3D11Resource *)p->copy_tex, 0, 0, 0, 0,
++        (ID3D11Resource *)tex, subresource, (&(D3D11_BOX) {
++            .left = 0,
++            .top = 0,
++            .front = 0,
++            .right = mapper->dst_params.w,
++            .bottom = mapper->dst_params.h,
++            .back = 1,
++        }), D3D11_COPY_DISCARD);
++    mp_image_unrefp(&mapper->src);
+     return 0;
+ }
+ 
+-static void mapper_unmap(struct ra_hwdec_mapper *mapper)
+-{
+-    struct priv *p = mapper->priv;
+-    if (p->copy_tex)
+-        return;
+-    for (int i = 0; i < 4; i++)
+-        ra_tex_free(mapper->ra, &mapper->tex[i]);
+-}
+-
+ const struct ra_hwdec_driver ra_hwdec_d3d11va = {
+     .name = "d3d11va",
+     .priv_size = sizeof(struct priv_owner),
+@@ -305,6 +335,7 @@ const struct ra_hwdec_driver ra_hwdec_d3d11va = {
+         .priv_size = sizeof(struct priv),
+         .init = mapper_init,
+         .uninit = mapper_uninit,
++        .can_direct = can_direct,
+         .map = mapper_map,
+         .unmap = mapper_unmap,
+     },
+diff --git a/video/out/gpu/hwdec.h b/video/out/gpu/hwdec.h
+index ea29b0d..a7d67dd 100644
+--- a/video/out/gpu/hwdec.h
++++ b/video/out/gpu/hwdec.h
+@@ -71,6 +71,13 @@ struct ra_hwdec_mapper {
+     // The common code won't mess with these, so you can e.g. set them in the
+     // .init() callback.
+     struct ra_tex *tex[4];
++
++    // 默认走普通映射。gpu-next 按本次渲染路径授权，
++    // 映射器另行报告是否实际直接使用了解码表面。
++    bool supports_bounded;
++    bool allow_direct;
++    bool direct;
++    bool direct_failed;
+ };
+ 
+ // This can be used to map frames of a specific hw format as GL textures.
+@@ -84,6 +91,9 @@ struct ra_hwdec_mapper_driver {
+     // Destroy the mapper. unmap is called before this.
+     void (*uninit)(struct ra_hwdec_mapper *mapper);
+ 
++    // 每次获取时重新检查开关，暂停时改变选项也不能沿用上一次映射。
++    bool (*can_direct)(struct ra_hwdec_mapper *mapper);
++
+     // Map mapper->src as texture, and set mapper->frame to textures using it.
+     // It is expected that the textures remain valid until the next unmap
+     // or uninit call.
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index 7949168..40ab94e 100644
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -937,7 +937,14 @@ static bool slot_acquire(struct mppl_video *p, struct hwdec_slot *s,
+                          struct mp_image *owner, struct mp_image *mpi,
+                          struct pl_frame *frame)
+ {
+-    if (s->owner != owner) {
++    frame->vanta_visible_w = frame->vanta_visible_h = 0;
++    const bool bounded = frame->vanta_allow_padded && s->mapper->supports_bounded;
++    bool allow_direct = bounded && !s->mapper->direct_failed &&
++                        s->mapper->driver->can_direct && s->mapper->driver->can_direct(s->mapper);
++    // 暂停时同一帧可能改用去色带、用户着色器或另一条色度重建路线。
++    // 映射也必须同步切换，不能复用不再符合条件的直接视图。
++remap:
++    if (s->owner != owner || s->mapper->allow_direct != allow_direct) {
+         // With one frame per role acquired at a time the previous owner is
+         // not in use and can be evicted. Interlaced sources would break this
+         // (prev and next are acquired alongside the image), see hwdec_slot.
+@@ -947,6 +954,7 @@ static bool slot_acquire(struct mppl_video *p, struct hwdec_slot *s,
+         }
+         slot_unmap(p, s);
+ 
++        s->mapper->allow_direct = allow_direct;
+         stats_time_start(p->stats, "hwdec-map");
+         timer_pool_start(s->timer);
+         int ret = ra_hwdec_mapper_map(s->mapper, mpi);
+@@ -970,12 +978,27 @@ static bool slot_acquire(struct mppl_video *p, struct hwdec_slot *s,
+         if (!s->tex[n])
+             s->tex[n] = gpu_ctx_wrap_ra_tex(p->gpu, s->mapper->ra, s->mapper->tex[n]);
+         if (!s->tex[n]) {
++            if (s->mapper->direct) {
++                MP_WARN(p, "D3D11VA direct wrapping failed, using copy.\n");
++                s->mapper->direct_failed = true;
++                allow_direct = false;
++                ra_hwdec_mapper_end_access(s->mapper);
++                s->acquired = false;
++                slot_unmap(p, s);
++                goto remap;
++            }
+             MP_ERR(p, "Failed mapping hwdec frame? Open a bug!\n");
+             return false;
+         }
+         frame->planes[n].texture = s->tex[n];
+     }
+ 
++    // 两种传输方式共用采样着色器，避免播放中首次切换时出现精度漂移。
++    if (bounded) {
++        frame->vanta_visible_w = s->mapper->dst_params.w;
++        frame->vanta_visible_h = s->mapper->dst_params.h;
++    }
++
+     return true;
+ }
+ 
+@@ -992,6 +1015,11 @@ static bool hwdec_acquire(pl_gpu gpu, struct pl_frame *frame)
+     struct mp_image *mpi = frame->user_data;
+     struct frame_priv *fp = mpi->priv;
+     struct mppl_video *p = fp->p;
++    // CB1 稳定性分析直接读取完整纹理。让分析和呈现共用同一次复制，
++    // 避免同一帧从复制路径切回直采，也不改变分析网格的采样坐标。
++    const struct gl_video_opts *opts = p->opts_cache->opts;
++    if (frame->repr.dovi && p->next_opts->cb1_stability && (opts->cb1_sdr || opts->cb1_hdr10))
++        frame->vanta_allow_padded = false;
+     return slot_reconfig(p, &p->hwdec, fp->hwdec, &mpi->params) &&
+            slot_acquire(p, &p->hwdec, mpi, mpi, frame);
+ }

@@ -1,0 +1,56 @@
+--- a/src/dxgi/swapchain.h
++++ b/src/dxgi/swapchain.h
+@@ -52,6 +52,7 @@
+     // Currently requested or applied swap chain configuration.
+     struct dxgi_csp_mapping csp_map;
+     bool format_invalid;
++    bool fate_refuse_next_rollback;
+ 
+     // The fullscreen state that the buffers were last resized for
+     BOOL fullscreen;
+--- a/src/dxgi/swapchain.c
++++ b/src/dxgi/swapchain.c
+@@ -65,6 +65,19 @@
+         if (p->release_buffers)
+             p->release_buffers(sw);
+ 
++        // 仅限测试构建。按固定窗口宽度分别拒绝初次切换和失败后的回滚。
++        if (format_changed && w == 640 && p->csp_map.fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
++            PL_INFO(sw, "FATE format refusal");
++            return false;
++        }
++        // 只拒绝切到 FP16 后紧接着的回滚。下一次显式请求 SDR 时已解除故障。
++        if (format_changed && w == 704 && p->csp_map.fmt == DXGI_FORMAT_R16G16B16A16_FLOAT)
++            p->fate_refuse_next_rollback = true;
++        if (format_changed && p->csp_map.fmt == DXGI_FORMAT_R10G10B10A2_UNORM && p->fate_refuse_next_rollback) {
++            p->fate_refuse_next_rollback = false;
++            PL_INFO(sw, "FATE rollback refusal");
++            return false;
++        }
+         HRESULT hr = IDXGISwapChain_ResizeBuffers(p->swapchain, 0, w, h,
+                                                   p->csp_map.fmt, desc.Flags);
+         if (FAILED(hr)) {
+@@ -84,6 +97,8 @@
+ {
+     struct dxgi_swapchain *p = PL_PRIV(sw);
+ 
++    if (p->format_invalid)
++        PL_INFO(sw, "FATE unconfirmed format");
+     if (p->format_invalid)
+         return false;
+ 
+@@ -163,6 +178,14 @@
+     DXGI_HDR_METADATA_HDR10 hdr10 = is_hdr ?
+         set_hdr10_metadata(&csp_map->out_csp.hdr) : (DXGI_HDR_METADATA_HDR10){ 0 };
+ 
++    // 仅限测试构建。在已换成浮点缓冲后，模拟系统拒绝新的色彩空间。
++    DXGI_SWAP_CHAIN_DESC desc = {0};
++    IDXGISwapChain3_GetDesc(swapchain3, &desc);
++    if (desc.BufferDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT &&
++        (desc.BufferDesc.Width == 672 || desc.BufferDesc.Width == 704)) {
++        PL_INFO(sw, "FATE color refusal");
++        return false;
++    }
+     DXGI(IDXGISwapChain3_SetColorSpace1(swapchain3, csp_map->csp));
+ 
+     // if we succeeded to set the color space, it's good enough,

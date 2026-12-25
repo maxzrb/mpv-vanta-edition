@@ -1,7 +1,8 @@
 diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index d63f02c..befc169 100644
 --- a/DOCS/man/options.rst
 +++ b/DOCS/man/options.rst
-@@ -2870,9 +2870,18 @@
+@@ -2870,9 +2870,18 @@ Subtitles
      canvas size. Can be useful to test broken subtitles, which often happen
      when the video was transcoded, while attempting to keep the old subtitles.
  
@@ -22,7 +23,7 @@ diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
      ``video`` uses all video metadata including peak detection,
      ``video-dynamic`` uses only per-scene video metadata,
      ``video-static`` uses only static video metadata, (``--vo=gpu-next`` only)
-@@ -2880,9 +2889,13 @@
+@@ -2880,9 +2889,13 @@ Subtitles
      This also affects image subtitle brightness in HDR tone mapping with
      ``--blend-subtitles=<yes|video>``.
  
@@ -39,9 +40,10 @@ diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
      white level used for SDR content. ``sdr`` forces 203 cd/m² for standard SDR
      white. (``--vo=gpu-next`` only)
 diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+index 33b3878..f8154ee 100644
 --- a/sub/dec_sub.c
 +++ b/sub/dec_sub.c
-@@ -65,6 +65,7 @@
+@@ -65,6 +65,7 @@ struct dec_sub {
      struct attachment_list *attachments;
  
      struct sh_stream *sh;
@@ -49,7 +51,7 @@ diff --git a/sub/dec_sub.c b/sub/dec_sub.c
      int play_dir;
      int order;
      double last_pkt_pts;
-@@ -205,6 +206,7 @@
+@@ -205,6 +206,7 @@ struct dec_sub *sub_create(struct mpv_global *global, struct track *track,
          .opts_cache = m_config_cache_alloc(sub, global, &mp_subtitle_sub_opts),
          .shared_opts_cache = m_config_cache_alloc(sub, global, &mp_subtitle_shared_sub_opts),
          .sh = track->stream,
@@ -57,11 +59,10 @@ diff --git a/sub/dec_sub.c b/sub/dec_sub.c
          .codec = track->stream->codec,
          .lang = track->lang,
          .attachments = talloc_steal(sub, attachments),
-@@ -434,6 +436,15 @@
-     if (!(sub->end != MP_NOPTS_VALUE && pts >= sub->end) &&
+@@ -435,6 +437,15 @@ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
          sub->sd->driver->get_bitmaps)
          res = sub->sd->driver->get_bitmaps(sub->sd, dim, format, pts);
-+
+ 
 +    // 来源随每条字幕单独传递，主副轨和分段切换无需共享全局状态。
 +    if (res) {
 +        res->layer = SUB_LAYER_TEXT;
@@ -70,13 +71,15 @@ diff --git a/sub/dec_sub.c b/sub/dec_sub.c
 +            res->layer = pgs && !sub->external ? SUB_LAYER_EMBEDDED_PGS : SUB_LAYER_BITMAP;
 +        }
 +    }
- 
++
      mp_mutex_unlock(&sub->lock);
      return res;
+ }
 diff --git a/sub/osd.h b/sub/osd.h
+index b62836e..261b870 100644
 --- a/sub/osd.h
 +++ b/sub/osd.h
-@@ -94,6 +94,12 @@
+@@ -94,6 +94,12 @@ struct sub_bitmaps {
      int change_id;  // Incremented on each change (0 is never used)
  
      bool video_color_space; // True if the bitmap is in video color space
@@ -90,9 +93,10 @@ diff --git a/sub/osd.h b/sub/osd.h
  
  struct sub_bitmap_list {
 diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index c18ca28..291efa4 100644
 --- a/video/out/gpu_next/video.c
 +++ b/video/out/gpu_next/video.c
-@@ -60,6 +60,7 @@
+@@ -60,6 +60,7 @@ struct osd_entry {
      struct pl_overlay_part *parts;
      int num_parts;
      int change_id;
@@ -100,7 +104,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
  };
  
  struct overlay_state {
-@@ -200,10 +201,18 @@
+@@ -206,10 +207,18 @@ struct mppl_video {
  static void update_render_options(struct mppl_video *p);
  static void update_lut(struct mppl_video *p, struct user_lut *lut);
  
@@ -119,7 +123,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      int image_subs_hdr_peak;
      int border_background;
      float background_blur_radius;
-@@ -242,7 +251,12 @@
+@@ -253,7 +262,12 @@ const struct m_sub_options gl_next_conf = {
          {"tone-mapping-exposure", OPT_FLOAT(tone_constants.exposure), M_RANGE(0, 10)},
          {"sub-hdr-peak", OPT_CHOICE(sub_hdr_peak, {"auto", 0}, {"sdr", PL_COLOR_SDR_WHITE}),
              M_RANGE(10, 10000)},
@@ -133,17 +137,17 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
              {"video", -1}, {"video-static", -2}, {"video-dynamic", -3}),  M_RANGE(10, 10000)},
          {"allow-delayed-peak-detect", OPT_BOOL(delayed_peak)},
          {"border-background", OPT_CHOICE(border_background,
-@@ -270,7 +284,8 @@
-         .border_background = BACKGROUND_COLOR,
-         .background_blur_radius = 16.0f,
-         .inter_preserve = true,
+@@ -313,7 +327,8 @@ const struct m_sub_options gl_next_conf = {
+ #if PL_API_VER >= 418
+         .frame_interp_params = { PL_FRAME_INTERP_DEFAULTS },
+ #endif
 -        .image_subs_hdr_peak = 1000,
 +        .image_subs_colorspace = IMAGE_SUBS_AUTO,
 +        .image_subs_hdr_peak = 0,
          .target_hint = -1,
          .target_hint_strict = true,
      },
-@@ -351,8 +366,51 @@
+@@ -395,8 +410,51 @@ struct mp_image *mppl_video_get_image(struct mppl_video *p, int imgfmt, int w, i
      return mpi;
  }
  
@@ -196,7 +200,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
  {
      pl_fmt tex_fmt = p->osd_fmt[item->format];
      if (!entry->tex)
-@@ -377,25 +435,35 @@
+@@ -421,25 +479,35 @@ static bool upload_overlay_tex(struct mppl_video *p, struct osd_entry *entry,
              return false;
          }
      }
@@ -222,10 +226,9 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      if (p->gpu->limits.callbacks) {
          upload_params.callback = talloc_free;
 -        upload_params.priv = mp_image_new_ref(item->packed);
--    }
--    if (!pl_tex_upload(p->gpu, &upload_params)) {
 +        upload_params.priv = mapped ? mapped : mp_image_new_ref(img);
-+    }
+     }
+-    if (!pl_tex_upload(p->gpu, &upload_params)) {
 +    bool ok = pl_tex_upload(p->gpu, &upload_params);
 +    if (!upload_params.callback)
 +        talloc_free(mapped);
@@ -239,7 +242,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      entry->change_id = item->change_id;
      return true;
  }
-@@ -427,9 +495,16 @@
+@@ -471,17 +539,24 @@ static struct pl_color_space bgra_overlay_color(struct mppl_video *p,
                                                  const struct sub_bitmaps *item,
                                                  const struct sub_bitmap *b,
                                                  const struct mp_image *src,
@@ -247,17 +250,17 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
 +                                                float ref_luma, bool srgb, bool hdr)
  {
      struct pl_color_space color = pl_color_space_srgb;
-+
+ 
 +    // 仅处理字幕，保留原盘菜单和用户图层的显式色彩标记。
 +    if (srgb) {
 +        int peak = p->next_opts->image_subs_hdr_peak;
 +        color.hdr.max_luma = hdr ? (peak > 0 ? peak : PL_COLOR_SDR_WHITE) : ref_luma;
 +        return color;
 +    }
- 
++
      if (src && (item->video_color_space || b->bgra.video_color_space)) {
          // Muxed image subtitles and overlays tagged with video_colorspace
-@@ -437,7 +512,7 @@
+         // are in the video's colorspace
          color = src->params.color;
          if (pl_color_transfer_is_hdr(color.transfer)) {
              // Don't apply `image_subs_hdr_peak` for overlays.
@@ -266,7 +269,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
                  bool use_static = p->next_opts->image_subs_hdr_peak == -2;
                  if (use_static || p->next_opts->image_subs_hdr_peak == -3) {
                      float max;
-@@ -450,7 +525,7 @@
+@@ -494,7 +569,7 @@ static struct pl_color_space bgra_overlay_color(struct mppl_video *p,
                      color.hdr = (struct pl_hdr_metadata) {
                          .max_luma = max,
                      };
@@ -275,7 +278,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
                      color.hdr = (struct pl_hdr_metadata) {
                          .max_luma = p->next_opts->image_subs_hdr_peak,
                      };
-@@ -469,6 +544,18 @@
+@@ -513,6 +588,18 @@ static struct pl_color_space bgra_overlay_color(struct mppl_video *p,
              color.hdr.max_luma = ref_luma;
      }
  
@@ -294,7 +297,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      // Explicit luminance peak overrides every other metadata
      if (b->bgra.max_luma) {
          color.hdr = (struct pl_hdr_metadata) {
-@@ -482,17 +569,16 @@
+@@ -526,17 +613,16 @@ static struct pl_color_space bgra_overlay_color(struct mppl_video *p,
  static struct pl_color_space libass_overlay_color(struct mppl_video *p,
                                                    const struct sub_bitmaps *item,
                                                    const struct mp_image *src,
@@ -316,7 +319,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
          };
      } else if (ref_luma && !pl_color_transfer_is_hdr(color.transfer)) {
          color.hdr.max_luma = ref_luma;
-@@ -539,6 +625,8 @@
+@@ -583,6 +669,8 @@ static void update_overlays(struct mppl_video *p, struct mp_osd_res res,
          return;
      }
  
@@ -325,7 +328,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      double pts = src ? src->pts : 0;
      int div[2];
      mp_get_3d_side_by_side(stereo_mode, div);
-@@ -553,7 +641,12 @@
+@@ -597,7 +685,12 @@ static void update_overlays(struct mppl_video *p, struct mp_osd_res res,
          if (!item->num_parts || !item->packed)
              continue;
          struct osd_entry *entry = &state->entries[item->render_index];
@@ -339,7 +342,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
              break;
  
          MP_TARRAY_GROW(p, entry->parts, item->num_parts * div[0] * div[1]);
-@@ -565,8 +658,15 @@
+@@ -609,8 +702,15 @@ static void update_overlays(struct mppl_video *p, struct mp_osd_res res,
              if (b->dw == 0 || b->dh == 0)
                  continue;
              struct pl_color_space part_color = item->format == SUBBITMAP_BGRA

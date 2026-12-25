@@ -1,0 +1,41 @@
+{
+  "width": 958,
+  "height": 538,
+  "fps": 24,
+  "frames": 12,
+  "maxscl": [4000, 10000, 6000, 12000],
+  "planar": {
+    "ffv1":        ["yuv444p12le", 12, 1, 1],
+    "ffv1-422":    ["yuv422p10le", 10, 2, 1],
+    "ffv1-444-16": ["yuv444p16le", 16, 1, 1],
+    "ffv1-420-16": ["yuv420p16le", 16, 2, 2]
+  },
+  "cases": [
+    ["motion-sdr", "h264", "standard"],
+    ["motion-sdr-hq", "h264", "hq"],
+    ["motion-hdr10plus", "hevc", "standard"],
+    ["motion-hdr10plus-hq", "hevc", "hq"],
+    ["motion-pq10", "hevc", "pq10"],
+    ["motion-pq10-hq", "hevc", "hq-pq10"],
+    ["motion-av1", "av1", "standard"],
+    ["motion-av1-hq", "av1", "hq"],
+    ["motion-vp9", "vp9", "standard"],
+    ["motion-vp9-hq", "vp9", "hq"],
+    ["motion-spline36", "hevc", "standard", ["--cscale=spline36"]],
+    ["motion-spline36-hq", "hevc", "hq", ["--cscale=spline36"]],
+    ["motion-spline36-sdr", "h264", "standard", ["--cscale=spline36"]],
+    ["motion-spline36-sdr-hq", "h264", "hq", ["--cscale=spline36"]],
+    ["motion-444-12", "ffv1", "standard"],
+    ["motion-444-12-hq", "ffv1", "hq"],
+    ["motion-422-10", "ffv1-422", "standard"],
+    ["motion-422-10-hq", "ffv1-422", "hq", ["--cscale=spline36"]],
+    ["motion-444-16", "ffv1-444-16", "standard"],
+    ["motion-444-16-hq", "ffv1-444-16", "hq"],
+    ["motion-420-16-flip", "ffv1-420-16", "standard", ["--vf=lavfi=[vflip]"]],
+    ["motion-420-16-hq", "ffv1-420-16", "hq", ["--cscale=spline36"]],
+    ["motion-desktop", "hevc", "desktop"],
+    ["motion-desktop-fine", "hevc", "desktop", ["--cscale=spline36"]],
+    ["motion-acm", "hevc", "hq-acm"],
+    ["motion-acm-fine", "hevc", "hq-acm", ["--cscale=spline36"]]
+  ]
+}

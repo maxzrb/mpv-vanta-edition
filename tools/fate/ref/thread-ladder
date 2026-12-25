@@ -5,6 +5,45 @@ plan name=4k-fixed8 initial=8 ceiling=12 boundary=0 ladder=4/8/16/24/32
 plan name=4k-fixed8-cores8 initial=4 ceiling=4 boundary=0 ladder=4/8/16/24/32
 plan name=4k-boundary12 initial=4 ceiling=20 boundary=12 ladder=4/8/16/24/32
 plan name=8k-16 initial=4 ceiling=12 boundary=0 ladder=4/8/16/24/32
+processors name=whole count=16 source=affinity
+processors name=six-low count=6 source=affinity
+processors name=high-bits count=2 source=affinity
+processors name=multi-group count=80 source=affinity
+processors name=second-group count=16 source=affinity
+processors name=defaults-mask count=2 source=cpu-sets
+processors name=conflict count=2 source=affinity
+processors name=exclusive count=7 source=affinity
+processors name=duplicate count=8 source=affinity
+processors name=missing count=6 source=fallback
+startup name=ordinary initial=4 ceiling=12 delay=0
+startup name=4k-420 initial=8 ceiling=12 delay=8
+startup name=4k-unknown initial=8 ceiling=12 delay=0
+startup name=4k-unknown-light initial=4 ceiling=12 delay=0
+startup name=8k-unknown initial=8 ceiling=12 delay=0
+startup name=8k-unknown-low-budget initial=4 ceiling=12 delay=0
+startup name=4k-12bit initial=16 ceiling=16 delay=16
+startup name=4k-12bit-reserve initial=12 ceiling=12 delay=12
+startup name=4k-12bit-memory initial=4 ceiling=12 delay=0
+startup name=4k-12bit-boundary initial=8 ceiling=16 delay=8
+startup name=4k-12bit-cap initial=10 ceiling=10 delay=10
+startup name=4k-12bit-low-core initial=2 ceiling=2 delay=0
+startup name=4k-12bit-custom-delay initial=16 ceiling=16 delay=0
+startup name=4k-12bit-disabled initial=4 ceiling=12 delay=0
+startup name=4k-12bit-hevc initial=16 ceiling=16 delay=0
+startup name=4k-12bit-vp9 initial=16 ceiling=16 delay=0
+startup name=4k-10bit-h264 initial=8 ceiling=12 delay=0
+startup name=4k-8bit-mpeg2 initial=4 ceiling=12 delay=0
+startup name=4k-mpeg2-unknown initial=4 ceiling=12 delay=0
+startup name=4k-mpeg2-small initial=2 ceiling=2 delay=0
+startup name=4k-mpeg2-heavy initial=16 ceiling=16 delay=0
+startup name=4k-422-vvc initial=8 ceiling=12 delay=0
+startup name=4k-double-speed initial=16 ceiling=16 delay=0
+startup name=8k-420 initial=8 ceiling=12 delay=0
+startup name=8k-420-reserve initial=6 ceiling=6 delay=0
+startup name=8k-no-fps initial=4 ceiling=12 delay=0
+startup name=single-cpu initial=1 ceiling=1 delay=0
+startup name=four-cpu initial=3 ceiling=3 delay=0
+startup name=many-cpu initial=32 ceiling=32 delay=0
 frame-delay name=1080p24-light delay=4
 frame-delay name=2160p60-16c delay=8
 frame-delay name=2160p24-8c-1gib delay=0
@@ -17,4 +56,6 @@ dynamic name=decode-short-with-vo-backlog steps=0.0:4:hold,1.1:4:hold,3.2:8:clim
 dynamic name=decode-meets-demand-with-vo-drops steps=0.0:4:hold,2.1:4:hold,4.3:4:healthy changes=0 final=4 healthy
 dynamic name=idle steps=0.0:4:hold,1.1:4:hold,3.2:4:hold changes=0 final=4 hold
 dynamic name=blocked-reset steps=0.0:4:hold,1.1:4:hold,3.2:12:climb,3.5:12:hold,5.0:12:hold,7.1:12:cap changes=1 final=12 cap
+dynamic name=speed-change steps=0.0:4:hold,2.0:4:hold,4.0:4:healthy,6.0:8:climb changes=1 final=8 climb
+dynamic name=missing-decoder-counter steps=0.0:4:hold,2.0:4:hold,4.0:4:hold,6.0:4:healthy changes=0 final=4 healthy
 dynamic name=counter-reset steps=0.0:4:hold,2.1:4:hold,4.2:4:healthy,6.3:12:climb changes=1 final=12 climb

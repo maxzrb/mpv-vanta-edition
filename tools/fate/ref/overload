@@ -1,16 +1,40 @@
-d3d11 av1 reference-full-user-hwdec-file-restart PASS
-d3d11 h264 reference-full-user-hwdec-file-restart PASS
-d3d11 hevc reference-full-user-hwdec-file-restart PASS
-d3d11 vp9 reference-full-user-hwdec-file-restart PASS
-d3d11 user-interruption-override-video-only-quality PASS
+software av1 planes=exact retained=189/192 opens=1
+software h264 planes=exact retained=105/192 opens=1
+software hevc planes=exact retained=97/192 opens=1
+software mpeg2video planes=exact retained=65/192 opens=1
+software vp9 planes=exact retained=192/192 opens=1
+software mpeg1video planes=exact retained=65/192 opens=1
+software mpeg4 planes=exact retained=65/192 opens=1
+software vp8 planes=exact retained=104/192 opens=1
+d3d11 av1 live-reference-full-user-hwdec-file-restart PASS
+d3d11 h264 live-reference-full-user-hwdec-file-restart PASS
+d3d11 hevc live-reference-full-user-hwdec-file-restart PASS
+d3d11 mpeg2video live-reference-full-user-hwdec-file-restart PASS
+d3d11 vp9 sync-only-user-hwdec-file-restart PASS
+d3d11 av1 software-thread-climb opens=2 selection=preserved
+d3d11 h264 software-thread-climb opens=2 selection=preserved
+d3d11 hevc software-thread-climb opens=2 selection=preserved
+d3d11 mpeg2video software-thread-climb opens=2 selection=preserved
+d3d11 vp9 software-thread-climb opens=2 selection=preserved
+d3d11 queued-software-hardware-software-vp9-h264 PASS
+d3d11 notice-top-left-clear-osd-off PASS
+d3d11 user-interruption-override-video-only-quality-motion PASS
 d3d11 sustained-drops-sticky-single-sync-no-decoder-reopen PASS
-d3d11 hardware-nonref-frames av1=192/192 h264=192/105 hevc=192/97 vp9=192/192
+d3d11 hardware-nonref-frames av1=192/192 h264=192/105 hevc=192/97 mpeg2video=192/65 vp9=192/192
 d3d11 hardware-reference-recover-and-sync-only PASS
-vulkan av1 reference-full-user-hwdec-file-restart PASS
-vulkan h264 reference-full-user-hwdec-file-restart PASS
-vulkan hevc reference-full-user-hwdec-file-restart PASS
-vulkan vp9 reference-full-user-hwdec-file-restart PASS
-vulkan user-interruption-override-video-only-quality PASS
+vulkan av1 live-reference-full-user-hwdec-file-restart PASS
+vulkan h264 live-reference-full-user-hwdec-file-restart PASS
+vulkan hevc live-reference-full-user-hwdec-file-restart PASS
+vulkan mpeg2video live-reference-full-user-hwdec-file-restart PASS
+vulkan vp9 sync-only-user-hwdec-file-restart PASS
+vulkan av1 software-thread-climb opens=2 selection=preserved
+vulkan h264 software-thread-climb opens=2 selection=preserved
+vulkan hevc software-thread-climb opens=2 selection=preserved
+vulkan mpeg2video software-thread-climb opens=2 selection=preserved
+vulkan vp9 software-thread-climb opens=2 selection=preserved
+vulkan queued-software-hardware-software-vp9-h264 PASS
+vulkan notice-top-left-clear-osd-off PASS
+vulkan user-interruption-override-video-only-quality-motion PASS
 vulkan sustained-drops-sticky-single-sync-no-decoder-reopen PASS
-vulkan hardware-nonref-frames av1=192/192 h264=192/105 hevc=192/97 vp9=192/192
+vulkan hardware-nonref-frames av1=192/192 h264=192/105 hevc=192/97 mpeg2video=192/65 vp9=192/192
 vulkan hardware-reference-recover-and-sync-only PASS

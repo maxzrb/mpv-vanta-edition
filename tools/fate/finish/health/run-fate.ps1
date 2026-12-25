@@ -63,6 +63,12 @@ $syncRaw = & $luajit `
 if ($LASTEXITCODE -ne 0) { throw "同步健康纯函数 FATE 运行失败`n$syncRaw" }
 Invoke-TextCase 'sync-health' $syncRaw (Join-Path $refs 'sync-health')
 
+$samplingRaw = & $luajit `
+    (Join-Path $samples 'gpu-sampling.lua') `
+    (Join-Path $candidate 'script-modules/system_metrics.lua') 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { throw "GPU 区间采样 FATE 运行失败`n$samplingRaw" }
+Invoke-TextCase 'gpu-sampling' $samplingRaw (Join-Path $refs 'gpu-sampling')
+
 $musicRaw = & $luajit `
     (Join-Path $samples 'music-mode-run.lua') `
     (Join-Path $candidate 'script-modules/music-mode-core.lua') `

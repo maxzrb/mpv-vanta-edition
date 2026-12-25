@@ -69,7 +69,7 @@ local mapping={{'色调映射算法','tone-mapping',{{'auto', '自动', 'mpv 默
                 {'hable', 'Hable', '偏暗、对比强'},
                 {'mobius', 'Mobius', '保留中间调'},
                 {'clip', '截断', '超出部分直接截掉，亮处丢细节'}}},
-    {'动态峰值检测','hdr-compute-peak',{{'auto', '自动', 'mpv 默认'},
+    {'动态峰值检测','hdr-compute-peak',{{'auto', '自动', 'HQ 的 3FP HDR 转 SDR 使用片源峰值，其他路线跟随 mpv'},
                 {'yes', '开', '按每帧实际亮度动态调整映射'},
                 {'no', '关', '使用片源峰值元数据'}}},
     {'输出色彩空间提示','target-colorspace-hint-mode',{{'target', '按显示器能力 · 默认', '按显示器上报的峰值、黑位与原色构建输出目标，由播放器做色调和色域映射'},

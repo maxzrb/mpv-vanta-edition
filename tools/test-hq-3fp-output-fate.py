@@ -117,47 +117,87 @@ def hdr10plus_fixtures(base):
         yield media
 
 
+def wait_for_output(p, path, mode, gammas):
+    deadline = time.monotonic() + 8
+    while True:
+        state = p.get('user-data/color-target') or {}
+        target = p.get('video-target-params') or {}
+        # 状态可能仍来自打开视频前的空闲窗口，必须等脚本和真实输出均已完成协商。
+        if (state.get('mode') == mode and target.get('gamma') in gammas
+                and (state.get('actual_target') or {}).get('gamma') == target['gamma']):
+            return state
+        assert time.monotonic() < deadline, (path.stem, state, target)
+        p.command('frame-step')
+        time.sleep(.08)
+
+
+def read_tiles(frame, backend, floating):
+    assert frame.meta['format'] == (10 if floating else 24), frame.meta
+    if backend == 'd3d11':
+        assert frame.meta['color_space'] == (1 if floating else 0), frame.meta
+    rgb = [frame.pixel((i % 4) * 64 + 32, (i // 4) * 64 + 32)[:3] for i in range(16)]
+    return rgb if floating else [[round(value * 1023) for value in pixel] for pixel in rgb]
+
+
+def read_desktop_sdr(p, probe, path, backend):
+    state = wait_for_output(p, path, 'sdr', ('srgb',))
+    assert state['pipeline'] == 'hq' and state['hdr_active'] and state['status'] == '可用', state
+    assert not state['manual'] and state['requested'] == 'auto', state
+    frame = probe.read(p)
+    if backend == 'd3d11':
+        assert frame.meta['hdr_metadata'] == {'type': 0}, frame.meta
+    return dict(rgb=read_tiles(frame, backend, False), reason=state['reason'], settings=state['actual_settings'])
+
+
 def measure(backend, path, executable, display):
     reader = 'gpu-readback.py' if backend == 'd3d11' else 'gpu-readback-vulkan.py'
     create_player = runpy.run_path(str(ROOT / 'tools' / reader))['create_player']
-    p, probe = create_player(['--no-config', '--config-dir=' + str(OUT), '--load-auto-profiles=no',
+    config = ['--load-scripts=no', '--config-dir=' + str(OUT)]
+    if 'mapping_nits' in display:
+        # 让 ~~ 指向独立配置，验证手动映射偏好恢复，避免 --no-config 忽略配置目录。
+        directory = OUT / 'mapping-override'
+        (directory / 'files').mkdir(parents=True, exist_ok=True)
+        (directory / 'files/color-pipeline-preferences.json').write_text(json.dumps({
+            'pipeline': 'hq', 'custom': {'sdr_white': display['mapping_nits']}}), encoding='utf-8')
+        config = ['--load-scripts=no', '--config-dir=' + str(directory)]
+    # 便携版的默认缓存路径独立于 --config-dir，读回样本使用自己的着色器和 ICC 缓存。
+    config += ['--gpu-shader-cache-dir=' + str(OUT / 'cache'), '--icc-cache-dir=' + str(OUT / 'icc-cache')]
+    p, probe = create_player([*config, '--load-auto-profiles=no',
         '--include=' + str(ROOT / 'portable_config/profiles.conf'), '--vo=gpu-next', '--gpu-api=' + backend,
         '--hwdec=no', '--ao=null', '--pause=yes', '--geometry=256x256', '--osd-level=0', '--osc=no',
         '--script=' + str(ROOT / 'portable_config/scripts/color-target.lua'),
         '--script-opts=color-target-pipeline=hq'], f'hq-3fp-output-{backend}-{display["mode"]}-{path.stem}',
-        executable=executable)
+        executable=executable, idle=True)
     try:
         p.command('set_property', 'user-data/display-info', {'uid': 'fate-output',
             'hdr-status': 'on' if display['hdr'] else 'unsupported', 'hdr-supported': display['hdr'],
             'bit-depth': 10 if display['hdr'] else 8, 'max-luminance': display['peak_nits']})
         p.command('set_property', 'user-data/display-color', {'mode': display['mode'], 'identity': 'fate-output',
                                                             'sdr_white_nits': display['white_nits']})
-        assert p.command('loadfile', str(path), 'replace')['error'] == 'success'
+        reply = p.command('loadfile', str(path), 'replace')
+        assert reply['error'] == 'success', reply
         p.wait_video()
-        deadline = time.monotonic() + 8
         acm = display['mode'] == 'wcg'
         floating = acm or display['hdr']
-        gamma = 'scrgb' if floating else 'srgb'
+        desktop_sdr = display['hdr'] and path.stem in SAMPLE['hdr_desktop_sdr_sources']
+        if desktop_sdr:
+            # HDR 桌面自动走 SDR 窗口。显式选择 HDR 验证原有 FP16 参考，不启用反向色调映射。
+            auto = read_desktop_sdr(p, probe, path, backend)
+            reply = p.command('script-message', 'color-select', 'hdr')
+            assert reply['error'] == 'success', reply
         mode = 'sdr-acm' if acm else 'hdr-scrgb' if display['hdr'] else 'sdr'
-        while True:
-            state = p.get('user-data/color-target') or {}
-            target = p.get('video-target-params') or {}
-            if target.get('gamma') in (gamma, 'bt.1886' if not floating else gamma):
-                if state.get('mode') == mode:
-                    break
-            assert time.monotonic() < deadline, (path.stem, state, target)
-            p.command('frame-step')
-            time.sleep(.08)
+        state = wait_for_output(p, path, mode, ('scrgb',) if floating else ('srgb', 'bt.1886'))
         frame = probe.read(p)
         depth = 16 if floating else 10
-        assert frame.meta['format'] == (10 if floating else 24), frame.meta
-        if backend == 'd3d11':
-            assert frame.meta['color_space'] == (1 if floating else 0), frame.meta
-        rgb = [frame.pixel((i % 4) * 64 + 32, (i // 4) * 64 + 32)[:3] for i in range(16)]
-        if not floating:
-            rgb = [[round(value * 1023) for value in pixel] for pixel in rgb]
+        rgb = read_tiles(frame, backend, floating)
         result = dict(depth=depth, rgb=rgb, state=state, source=p.get('video-params'),
                       metadata=frame.meta.get('hdr_metadata'))
+        if desktop_sdr:
+            assert state['manual'] and state['requested'] == 'hdr' and state['hdr_active'], state
+            assert state['actual_settings']['inverse-tone-mapping'] is False, state
+            reply = p.command('script-message', 'color-select', 'auto')
+            assert reply['error'] == 'success', reply
+            result['desktop_sdr'] = [auto, read_desktop_sdr(p, probe, path, backend)]
         if path.stem == 'hdr10plus-sequence':
             assert backend == 'd3d11' and display['hdr']
             signals, calls = [], []
@@ -206,8 +246,18 @@ def linear_reference(codes, white=80):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mpv', type=lambda path: Path(path).resolve(), default=ROOT / 'mpv.exe')
+    parser.add_argument('--routes', nargs='+', choices=('sdr', 'hdr', 'acm'),
+                        default=['sdr', 'hdr', 'acm'], help='只验证指定输出路线，默认全部')
+    parser.add_argument('--names', nargs='+', help='只验证指定样本，默认全部')
+    parser.add_argument('--backend', choices=('d3d11', 'vulkan'), help='仅验证指定输出后端，默认两个后端都验证')
     args = parser.parse_args()
+    routes = set(args.routes)
+    names = set(args.names or ())
     reference = json.loads((ROOT / 'tools/fate/ref/hq-3fp-output').read_text(encoding='utf-8'))
+    static_sample = STATIC_HDR['SAMPLE']
+    default_mapping = static_sample['default_sdr_mapping_nits']
+    reference_mapping = static_sample['reference_sdr_mapping_nits']
+    mapping_overrides = {}
     sdr = {path.stem: path for path in sdr_fixtures()}
     all_media = {**sdr, **{path.stem: path for path in STATIC_HDR['fixtures']()}}
     tests = [('sdr', name, path) for name, path in sdr.items()]
@@ -219,9 +269,22 @@ def main():
     for name in ('rec709-10', 'rec709-12', 'hdr10plus-static'):
         reference['acm'][name] = linear_reference(reference['sdr'][name]['rgb'])
     for name in ('pq-cll-97', 'hlg'):
-        reference['acm'][name] = linear_reference(hdr_sdr_ref[name])
-    reference['acm']['rec709-10-white120'] = linear_reference(reference['sdr']['rec709-10']['rgb'], 120)
-    acm_media = {**all_media, **dynamic, 'rec709-10-white120': sdr['rec709-10']}
+        reference['acm'][name] = linear_reference(hdr_sdr_ref[f'mapping-{default_mapping}-{name}'])
+    # SDR ACM 按显示最大白归一化，接口回报 120 不放大 scRGB 输出。
+    reference['acm']['rec709-10-white120'] = linear_reference(reference['sdr']['rec709-10']['rgb'])
+    # 手动覆盖沿用原版 3FP 固定参考，输出端仍按显示最大白归一化。
+    override = SAMPLE['acm_mapping_nits']
+    reference['acm']['pq-manual'] = linear_reference(hdr_sdr_ref[f'system-white-{override}'],
+                                                    SAMPLE['acm_display']['white_nits'])
+    mapping_overrides[('acm', 'pq-manual')] = override
+    reference['acm']['pq-manual80'] = linear_reference(
+        hdr_sdr_ref['pq-cll-97'], SAMPLE['acm_display']['white_nits'])
+    mapping_overrides[('acm', 'pq-manual80')] = reference_mapping
+    # 另一台 SDR ACM 设备的接口回报不参与原生 3FP 的默认映射或输出标定。
+    reference['acm']['pq-report120'] = reference['acm']['pq-cll-97']
+    acm_media = {**all_media, **dynamic, 'rec709-10-white120': sdr['rec709-10'],
+                 'pq-manual': all_media['pq-cll-97'], 'pq-manual80': all_media['pq-cll-97'],
+                 'pq-report120': all_media['pq-cll-97']}
     tests.extend(('acm', name, acm_media[name]) for name in reference['acm'])
     dynamic_ref = json.loads((ROOT / 'tools/fate/ref/hq-3fp-dynamic').read_text(encoding='utf-8'))
     for name, ref in dynamic_ref.items():
@@ -230,14 +293,25 @@ def main():
         reference['hdr'][name] = {'depth': 16, 'rgb': reference['hdr'][ref['hdr_base']]['rgb'],
                                   'd3d11_metadata': ref['hdr_metadata']}
         tests.extend((route, name, dynamic[name]) for route in ('sdr', 'acm', 'hdr'))
+        mapping_overrides[('sdr', name)] = reference_mapping
+        mapping_overrides[('acm', name)] = reference_mapping
     results = {}
-    for backend in ('d3d11', 'vulkan'):
+    backends = (args.backend,) if args.backend else ('d3d11', 'vulkan')
+    for backend in backends:
         for route, name, path in tests:
+            if route not in routes:
+                continue
+            if names and name not in names:
+                continue
             label = f'{backend} {route} {name}'
             expected = reference[route][name]
             display = SAMPLE[f'{route}_display']
             if name.endswith('-white120'):
                 display = {**display, 'white_nits': 120}
+            if (route, name) in mapping_overrides:
+                display = {**display, 'mapping_nits': mapping_overrides[(route, name)]}
+            if name == 'pq-report120':
+                display = {**display, 'white_nits': SAMPLE['acm_report_nits']}
             print(label, flush=True)
             actual = measure_with_retry(backend, path, args.mpv, display)
             assert actual['depth'] == expected['depth'], (label, actual)
@@ -245,6 +319,16 @@ def main():
                 assert actual['metadata'] == expected.get('d3d11_metadata', {'type': 0}), (label, actual['metadata'])
             if route == 'hdr':
                 assert actual['state']['actual_settings']['target-peak'] == 1000, actual['state']
+            if route == 'hdr' and name in SAMPLE['hdr_desktop_sdr_sources']:
+                desktop = reference['hdr_desktop_sdr']
+                for step, window in zip(('auto', 'return'), actual['desktop_sdr'], strict=True):
+                    assert desktop['settings'].items() <= window['settings'].items(), (label, step, window)
+                    if 'reason' in desktop[name]:
+                        assert window['reason'] == desktop[name]['reason'], (label, step, window)
+                    delta = max(abs(x - y) for a, b in zip(window['rgb'], desktop[name]['rgb'], strict=True)
+                                for x, y in zip(a, b, strict=True))
+                    assert delta <= SAMPLE['max_code_error'], (label, step, delta, window)
+                    window['max_error'] = delta
             if route == 'acm' and name in SAMPLE['acm_wide_sources']:
                 assert any(c < 0 or c > 1 for p in actual['rgb'] for c in p), (label, actual['rgb'])
             if 'gray_steps' in actual:
@@ -259,13 +343,15 @@ def main():
             failures = [(x, y, limit) for (x, y), limit in zip(pairs, limits, strict=True)
                         if abs(x - y) > limit]
             results[label] = dict(max_error=max(abs(x - y) for x, y in pairs), failures=failures, **actual)
-    sequence = measure('d3d11', dynamic['hdr10plus-sequence'], args.mpv, SAMPLE['hdr_display'])
-    expected_cll = reference['scene_signal_cll']
-    assert [h['max_cll'] for h in sequence['scene_signals']] == expected_cll, sequence['scene_signals']
-    assert sequence['scene_call_offsets'] == reference['scene_call_offsets'], sequence['scene_call_offsets']
-    assert all(h['mastering_max'] == 1000 and h['max_fall'] == 200 for h in sequence['scene_signals'])
-    results['d3d11 hdr scene-signaling'] = dict(failures=[], **sequence)
-    (OUT / 'actual.json').write_text(json.dumps(results, ensure_ascii=False, indent=2) + '\n',
+    if 'hdr' in routes and 'd3d11' in backends:
+        sequence = measure('d3d11', dynamic['hdr10plus-sequence'], args.mpv, SAMPLE['hdr_display'])
+        expected_cll = reference['scene_signal_cll']
+        assert [h['max_cll'] for h in sequence['scene_signals']] == expected_cll, sequence['scene_signals']
+        assert sequence['scene_call_offsets'] == reference['scene_call_offsets'], sequence['scene_call_offsets']
+        assert all(h['mastering_max'] == 1000 and h['max_fall'] == 200 for h in sequence['scene_signals'])
+        results['d3d11 hdr scene-signaling'] = dict(failures=[], **sequence)
+    name_out = f'actual-{args.backend}.json' if args.backend else 'actual.json'
+    (OUT / name_out).write_text(json.dumps(results, ensure_ascii=False, indent=2) + '\n',
                                     encoding='utf-8', newline='\n')
     for label, result in results.items():
         assert not result['failures'], (label, result['failures'])

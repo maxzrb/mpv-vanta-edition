@@ -1,0 +1,12 @@
+--- a/video/d3d.c
++++ b/video/d3d.c
+@@ -126,7 +126,8 @@
+     // 驱动对解码数组的着色器视图支持不一致。只给通过整帧读回的组合放行。
+     DXGI_ADAPTER_DESC desc;
+     uint64_t version;
+-    return get_driver_info(device, &desc, &version) &&
++    // 仅限测试构建。模拟同一显卡更换为未通过读回校验的驱动版本。
++    return get_driver_info(device, &desc, &version) && false &&
+            desc.VendorId == 0x1002 && desc.DeviceId == 0x73ff &&
+            desc.Revision == 0xc7 && version == D3D_DRIVER_VERSION(32, 0, 21045, 35002);
+ }

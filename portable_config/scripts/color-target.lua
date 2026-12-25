@@ -150,12 +150,19 @@ end
 local function SdrWhiteForOutput()
     return math.floor((SystemSdrWhite() or 80)+.5)
 end
-local function ValidReferenceValue(value)
+-- 上游 3FP 的 HDR→SDR 映射目标默认采用 BT.2408 的 203 nit，与设备回报分离。
+local default_sdr_mapping=203
+-- SDR ACM 的 scRGB 输出按显示最大白 1.0 归一化。着色器按 sdr_white/80 输出，
+-- 这里传 80 表示不附加整图增益，不代表面板物理白点只有 80 nit。
+local scrgb_white=80
+local sdr_mapping_min,sdr_mapping_max=1,500
+local function ValidReferenceValue(value,low,high)
     if value=='auto' then return true end
     value=tonumber(value)
-    return value~=nil and value>=10 and value<=10000
+    low=low or 10;high=high or 10000
+    return value~=nil and value>=low and value<=high
 end
----返回当前实际输出方向。HDR 目标用 target-peak，SDR 目标用 hdr-reference-white。
+---返回当前实际输出方向。scRGB 既能承载 HDR，也能承载 SDR ACM。
 ---@param values table|nil
 ---@return 'hdr'|'sdr'
 local function ReferenceKind(values)
@@ -179,6 +186,37 @@ local function ReferenceKind(values)
     end
     return 'sdr'
 end
+local function ReferenceProperty(kind,settings)
+    if kind=='hdr' then return 'target-peak' end
+    -- 3FP 的非零 SDR 目标只驱动 HDR→SDR 映射曲线。写进 hdr-reference-white
+    -- 会在 scRGB 输出端再乘一次手动白位 / 80，造成整幅画面过曝。
+    if (tonumber(settings['hq-3fp-sdr-peak']) or 0)>0 then
+        return 'hq-3fp-sdr-peak'
+    end
+    return 'hdr-reference-white'
+end
+local function ReferenceLabel(kind,property)
+    if kind=='hdr' then return 'HDR 输出峰值' end
+    if property=='hq-3fp-sdr-peak' then return 'HDR→SDR 映射白' end
+    return 'SDR 参考白'
+end
+local function ReferenceRange(kind,property)
+    if kind=='sdr' and property=='hq-3fp-sdr-peak' then
+        return sdr_mapping_min,sdr_mapping_max
+    end
+    return 10,10000
+end
+local function ReferenceTargets(kind,settings,value)
+    local property=ReferenceProperty(kind,settings)
+    local marker='hq-3fp-sdr-peak'
+    local targets={}
+    if property~=marker then targets[1]={property=property,value=value} end
+    if kind=='sdr' and (tonumber(settings[marker]) or 0)>0 then
+        local fallback=property==marker and default_sdr_mapping or SdrWhiteForOutput()
+        targets[#targets+1]={property=marker,value=value=='auto' and fallback or value}
+    end
+    return targets
+end
 local function ReferenceValue(kind,actual,target)
     local property=kind=='hdr' and 'target-peak' or 'hdr-reference-white'
     local current=tonumber(actual and actual[property]) or tonumber(mp.get_property_native(property))
@@ -199,6 +237,7 @@ local function Preference()
     return type(p)=='table' and p or {}
 end
 local function SavePreference(key,value)
+    if not has_store then return false,tostring(safe_file) end
     local id=DisplayKey()
     if not id then return false,'显示器身份未知，不能保存此显示器偏好' end
     local previous=preferences[id]
@@ -232,6 +271,7 @@ local function Cancel()
     generation=generation+1
     if timer then timer:kill();timer=nil end
 end
+local has_ffi,ffi=pcall(require,'ffi')
 local SameNative
 local function Same(a,b)
     if type(a)=='table' or type(b)=='table' then return SameNative(a,b) end
@@ -321,9 +361,15 @@ local function Customize(v)
         if custom.desktop~='no' then v['target-contrast']=profile.contrast end
     end
     for _,key in ipairs(global_keys) do if custom[key]~=nil then v[key]=custom[key] end end
-    for _,key in ipairs({'hdr-compute-peak','target-colorspace-hint-mode'}) do
-        if custom[key] then v[key]=custom[key] end
+    -- 3FP 直接读取片源峰值。已保存的自动档应继承这条路线的设置，避免逐帧重复统计亮度。
+    local peak_mode=custom['hdr-compute-peak']
+    -- ACM 在首帧到来前就确定输出，片源类型这时仍可能显示为 SDR。
+    local mapped_3fp=pipeline=='hq' and source_kind~='dv' and (tonumber(v['hq-3fp-sdr-peak']) or 0)>0
+        and (v['image-lut'] or '')=='' and (v['target-lut'] or '')==''
+    if peak_mode and not (mapped_3fp and peak_mode=='auto') then
+        v['hdr-compute-peak']=peak_mode
     end
+    if custom['target-colorspace-hint-mode'] then v['target-colorspace-hint-mode']=custom['target-colorspace-hint-mode'] end
     if hdr and source_kind=='sdr' and custom.sdr=='hdr' then v['inverse-tone-mapping']=true end
     if hdr and source_kind=='hdr' and custom.hdr=='source' then
         v['target-colorspace-hint-mode']='source';v['tone-mapping']='clip';v['gamut-mapping-mode']='clip'
@@ -331,16 +377,25 @@ local function Customize(v)
     end
     local values=presets.values(entry,tuning_mode)
     local reference_kind=ReferenceKind(v)
-    if reference_kind=='hdr' and ValidReferenceValue(custom.hdr_peak) then
-        v['target-peak']=custom.hdr_peak
-    elseif reference_kind=='sdr' and ValidReferenceValue(custom.sdr_white) then
-        v['hdr-reference-white']=custom.sdr_white
-        local sdr_peak=tonumber(v['hq-3fp-sdr-peak'])
-        if has_3fp_sdr and sdr_peak and sdr_peak>0 and custom.sdr_white~='auto' then
-            v['hq-3fp-sdr-peak']=custom.sdr_white
+    local reference_property=ReferenceProperty(reference_kind,v)
+    local reference_min,reference_max=ReferenceRange(reference_kind,reference_property)
+    local override=custom[reference_kind=='hdr' and 'hdr_peak' or 'sdr_white']
+    if ValidReferenceValue(override,reference_min,reference_max) then
+        for _,target in ipairs(ReferenceTargets(reference_kind,v,override)) do
+            v[target.property]=target.value
         end
     end
     return values
+end
+local function SameSetting(key,current,wanted)
+    if Same(current,wanted) then return true end
+    -- 这两个 OPT_FLOAT 选项在核心内只存单精度。按相同格式比较，
+    -- 避免把 0.30 与其单精度回读值判为变化，同时保留相邻值之间的区别。
+    if has_ffi and (key=='hdr-contrast-recovery' or key=='hdr-peak-percentile')
+        and type(current)=='number' and type(wanted)=='number' then
+        return current==tonumber(ffi.cast('float',wanted))
+    end
+    return false
 end
 local function Update(values)
     local tune=values and Customize(values)
@@ -353,7 +408,7 @@ local function Update(values)
     for _,key in ipairs(keys) do
         local current=Read(key)
         if values and values[key]~=nil then
-            if not Same(current,values[key]) then changes[key]=values[key]; previous[key]=current end
+            if not SameSetting(key,current,values[key]) then changes[key]=values[key]; previous[key]=current end
         elseif owned[key]~=nil then
             if Same(current,owned[key]) then
                 if not Same(current,baseline[key]) then changes[key]=baseline[key];previous[key]=current end
@@ -503,9 +558,11 @@ Publish=function(status)
     local entry,key,profile=Monitor()
     local tunnel=actual['dovi-tunnel'] and (target['cb1-mapping']=='tv-led' and '直出中' or source_kind=='dv' and '播放器映射' or '待机') or '关闭'
     local reference_kind=ReferenceKind(actual)
-    local reference_property=reference_kind=='hdr' and 'target-peak' or 'hdr-reference-white'
+    local reference_property=ReferenceProperty(reference_kind,actual)
     local reference_value=ReferenceValue(reference_kind,actual,target) or tonumber(peak) or 0
+    local reference_min,reference_max=ReferenceRange(reference_kind,reference_property)
     local reference_override=custom[reference_kind=='hdr' and 'hdr_peak' or 'sdr_white'] or 'auto'
+    if not ValidReferenceValue(reference_override,reference_min,reference_max) then reference_override='auto' end
     local payload={tunnel=tunnel,custom=custom,preset=profile.preset,monitor_key=key,signal=source_kind,tuning_mode=tuning_mode,
         tune=presets.values(entry,tuning_mode),icc=Preference().icc,
         pipeline=pipeline,pipeline_name=pipeline_names[pipeline],
@@ -522,7 +579,8 @@ Publish=function(status)
         actual_target=target,
         reference_control={kind=reference_kind,property=reference_property,
             value=reference_value,override=reference_override,
-            label=reference_kind=='hdr' and 'HDR 输出峰值' or 'SDR 参考白'},
+            minimum=reference_min,maximum=reference_max,
+            label=ReferenceLabel(reference_kind,reference_property)},
         swapchain=target.pixelformat or '未知',
         intermediate='gpu-next 自动选择；实际纹理格式见日志',
     }
@@ -665,9 +723,8 @@ local function Sdr(failure,icc,static_3fp)
         v['target-colorspace-hint']=true
     end
     if static_3fp then
-        local reference_white=SdrWhiteForOutput()
-        v['hq-3fp-sdr-peak']=reference_white
-        v['hdr-reference-white']=reference_white
+        v['hq-3fp-sdr-peak']=default_sdr_mapping
+        v['hdr-reference-white']=SdrWhiteForOutput()
         v['target-colorspace-hint']=true
         -- 3FP 在 SDR 链尾按交换链精度直接量化。
         v['dither-depth']='no'
@@ -675,7 +732,10 @@ local function Sdr(failure,icc,static_3fp)
     if type(icc)=='string' then v['icc-profile']=icc end
     local ok,err=Update(v)
     reason=failure or ''
-    if preserve and reason=='' then reason='普通 Rec.709 SDR，保留视频码值' end
+    if preserve and reason=='' then
+        -- HDR 桌面可能已在 Customize 中改用 sRGB 校正，提示跟随最终设置。
+        reason=v['sdr-adjust-gamma']=='yes' and 'HDR 桌面，按 sRGB 校正 SDR 暗部' or '普通 Rec.709 SDR，保留视频码值'
+    end
     if static_3fp and reason=='' then
         reason=native and '3FP HDR→SDR，按片源曲线与峰值映射' or '3FP 静态 HDR→SDR，按 SDR 峰值映射'
     end
@@ -699,14 +759,16 @@ local function SdrManaged(failure,icc)
     local v=SdrValues(false)
     v.__reference_kind='sdr'
     v['target-prim'],v['target-trc']='bt.709','scrgb'
-    -- 显式传入有效系统白位，让目标与参考白使用同一来源，避免混用核心默认值。
-    -- 只有系统白位缺失时才使用 scRGB 的名义 80 nits 兜底。
+    -- 系统白位保留为旧核心的参考白，原生 3FP 的 SDR ACM 输出则按显示最大白归一化。
+    -- 固定按 scRGB 的 80 基准交接，不能把接口回报直接变成整幅画面的放大倍数。
     local reference_white=SdrWhiteForOutput()
     v['target-peak'],v['hdr-reference-white']=reference_white,reference_white
     if native and DolbyProfile()~=5 then
         v['hq-3fp-color']=true
-        -- 非零 SDR 目标让核心区分 ACM 工作空间和真实 HDR 直出。
-        v['hq-3fp-sdr-peak']=reference_white
+        v['target-peak']=scrgb_white
+        v['hdr-reference-white']=scrgb_white
+        -- 映射目标采用上游 3FP 默认值；输出仍归一化到显示最大白 1.0。
+        v['hq-3fp-sdr-peak']=default_sdr_mapping
     end
     -- 此处是交给系统的标准工作色彩空间，不再次做物理面板黑位补偿。
     v['target-contrast']='inf'
@@ -734,6 +796,13 @@ local function SdrManaged(failure,icc)
     local function Check()
         if token~=generation then return end
         if SystemColor().mode~='wcg' then timer=nil;Sdr('SDR ACM 状态已改变，恢复 SDR 基线',icc,static_3fp);return end
+        -- 网络续播定位、缓存期间仍可能读到启动页或上一帧的交换链，等新帧可用再验证。
+        if mp.get_property_bool('seeking',false) or mp.get_property_bool('paused-for-cache',false) then
+            started=nil
+            timer=mp.add_timeout(.2,Check)
+            return
+        end
+        started=started or mp.get_time()
         local p=mp.get_property_native('video-target-params',{}) or {}
         if p.gamma=='scrgb' and p.pixelformat=='rgba16hf' and p.primaries=='bt.709' then
             timer=nil;mode='sdr-acm';Publish('可用')
@@ -1082,33 +1151,25 @@ mp.register_script_message('color-custom',function(key,value,feedback)
     local ok,err=SavePipeline()
     if not ok then msg.error(err);mp.osd_message(err,3) end
 end)
-local reference_labels={hdr='HDR 输出峰值',sdr='SDR 参考白'}
 local function ReferenceState()
     local kind=ReferenceKind()
-    local property=kind=='hdr' and 'target-peak' or 'hdr-reference-white'
     local key=kind=='hdr' and 'hdr_peak' or 'sdr_white'
     local state=mp.get_property_native('user-data/color-target',{}) or {}
     local actual=state.actual_settings or {}
     local target=mp.get_property_native('video-target-params',{}) or {}
     local value=ReferenceValue(kind,actual,target) or tonumber(Peak()) or 80
-    return kind,property,key,math.max(10,math.min(10000,math.floor(value+.5)))
+    local property=ReferenceProperty(kind,actual)
+    local low,high=ReferenceRange(kind,property)
+    return kind,actual,key,math.max(low,math.min(high,math.floor(value+.5))),low,high,property
 end
 local function SetReferenceOverride(value)
-    if not ValidReferenceValue(value) then
-        mp.osd_message('参考白／峰值必须是 auto 或 10～10000 nit',4)
+    local kind,actual,key,_,low,high,property=ReferenceState()
+    if not ValidReferenceValue(value,low,high) then
+        mp.osd_message(ReferenceLabel(kind,property)..'必须是 auto 或 '..low..'～'..high..' nit',4)
         return false
     end
-    local kind,property,key=ReferenceState()
     local normalized=value=='auto' and 'auto' or math.floor(tonumber(value)+.5)
-    local targets={{property=property,value=normalized=='auto' and 'auto' or normalized}}
-    if kind=='sdr' and has_3fp_sdr then
-        local marker='hq-3fp-sdr-peak'
-        local marker_value=tonumber(Read(marker))
-        if marker_value and marker_value>0 then
-            targets[#targets+1]={property=marker,
-                value=normalized=='auto' and SdrWhiteForOutput() or normalized}
-        end
-    end
+    local targets=ReferenceTargets(kind,actual,normalized)
     local previous_custom=custom
     local updated=CopyCustom()
     updated[key]=normalized
@@ -1171,15 +1232,15 @@ local function SetReferenceOverride(value)
     end
     Publish('可用')
     local shown=normalized=='auto' and '自动' or (tostring(normalized)..' nit')
-    mp.osd_message(reference_labels[kind]..'：'..shown,3)
+    mp.osd_message(ReferenceLabel(kind,property)..'：'..shown,3)
     mp.commandv('script-message-to','uosc','reference-white-refresh')
     return true
 end
 mp.register_script_message('reference-white-step',function(delta)
     delta=tonumber(delta)
     if not delta or delta==0 or delta~=math.floor(delta) or math.abs(delta)>1000 then return end
-    local _,_,_,current=ReferenceState()
-    SetReferenceOverride(math.max(10,math.min(10000,current+delta)))
+    local _,_,_,current,low,high=ReferenceState()
+    SetReferenceOverride(math.max(low,math.min(high,current+delta)))
 end)
 mp.register_script_message('reference-white-set',function(value)
     SetReferenceOverride(value)

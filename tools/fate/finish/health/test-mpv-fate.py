@@ -212,6 +212,10 @@ def case_sync_health(runtime, run):
             ),
         },
     )
+    summary = config / 'files/playback-diagnostics.log'
+    # 固定长度的旧记录占满上限，滚动时必须保留完整的 UTF-8 行。
+    old_line = '旧记录' + '.' * 54 + '\n'
+    summary.write_text(old_line * 2048, encoding='utf-8', newline='\n')
     player = MpvIPC(
         runtime,
         config,
@@ -289,6 +293,13 @@ def case_sync_health(runtime, run):
             and value.get('drops_30s') == 0,
             timeout=4,
         )
+        records = summary.read_text(encoding='utf-8').splitlines()
+        samples = [line for line in records if f'pid={player.process.pid} ' in line]
+        bounded = (summary.stat().st_size <= 128 * 1024 and 0 < len(records) - len(samples) < 2048
+                   and records[0] == old_line.rstrip()
+                   and all(line == old_line.rstrip() or line in samples for line in records))
+        playback = any('vo=null ' in line and 'hwdec=no ' in line and 'render_ms=-' in line
+                       and 'drop=' in line for line in samples)
         return finish_case(player, [
             f'sync-health.sample={sampled.get("status")}',
             f'sync-health.reset={reset_status}',
@@ -297,6 +308,8 @@ def case_sync_health(runtime, run):
             'sync-health.seek-clean=' + yes_no(seek_state.get('unstable') is False),
             'sync-health.menu-health-row=' + yes_no('同步健康' in titles),
             'sync-health.menu-drop-row=' + yes_no('近 30 秒丢帧' in titles),
+            'sync-health.summary-bounded=' + yes_no(bounded),
+            'sync-health.summary-playback=' + yes_no(playback),
         ])
     except BaseException:
         errors = player.close()

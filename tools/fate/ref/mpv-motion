@@ -1,0 +1,16 @@
+d3d11va standard motion display-resample gather
+d3d11va standard yes display-resample mix
+d3d11va standard motion display-resample gather
+d3d11va standard off audio plain
+no standard motion display-resample gather
+no standard yes display-resample mix
+no standard motion display-resample gather
+no standard off audio plain
+d3d11va hq motion display-resample gather
+d3d11va hq yes display-resample mix
+d3d11va hq motion display-resample gather
+d3d11va hq off audio plain
+no hq motion display-resample gather
+no hq yes display-resample mix
+no hq motion display-resample gather
+no hq off audio plain

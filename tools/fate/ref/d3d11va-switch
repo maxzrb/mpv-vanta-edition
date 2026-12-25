@@ -1,0 +1,7 @@
+multi-tap copy pixels=0
+spline36 direct pixels=0
+bilinear direct pixels=0
+hook copy pixels=0
+no-hook direct pixels=0
+disabled copy pixels=0
+enabled direct pixels=0

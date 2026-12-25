@@ -905,7 +905,60 @@ def scenario_speaker_ownership(session, spec):
             {'shared': shared, 'manual': manual, 'headphones': headphones})
 
 
+def scenario_hold_speed(session, spec):
+    """实际长按右键，观察变速进出时有无重开设备、音频欠载和集中丢帧。"""
+    # 重复封装既有 24 fps 画面和 48 kHz 立体声 PCM，测试期间不跨越文件末尾。
+    media = session.run_dir / 'hold-speed.mkv'
+    subprocess.run([
+        str(session.root / 'runtimes/ffmpeg/ffmpeg.exe'), '-nostdin', '-v', 'error',
+        '-stream_loop', '9', '-i', str(session.media()), '-map', '0:v:0', '-map', '0:a:2',
+        '-c', 'copy', str(media),
+    ], cwd=session.run_dir, check=True, timeout=30)
+    session.spec = dict(spec, media=str(media))
+    player = session.open('main')
+    try:
+        assert player.get('audio-params/format') == 's16'
+        assert player.get('audio-pitch-correction') is True
+        original = player.get('gapless-audio')
+        set_property(player, 'pause', False)
+        wait(player, 'time-pos', lambda v: v is not None and v >= 2.0)
+        begin = player.get('audio-pts')
+        drops = player.get('frame-drop-count')
+        command(player, 'keydown', 'RIGHT')
+        try:
+            peak = wait(player, 'speed', spec['peak'], timeout=4)
+            high = player.get('audio-pts')
+        finally:
+            command(player, 'keyup', 'RIGHT')
+        wait(player, 'speed', 1.0, timeout=4)
+        # 按音频时间戳确认变速末端已播放完，再核对完整的进入和退出过程。
+        restored = player.get('audio-pts')
+        end = wait(player, 'audio-pts', lambda v: v is not None and v > restored + 0.5)
+        assert begin < high < restored < end, (begin, high, restored, end)
+        dropped = player.get('frame-drop-count') - drops
+        assert player.get('audio-pitch-correction') is True
+        command(player, 'stop')
+        wait(player, 'idle-active', True)
+        unchanged = player.get('gapless-audio') == original
+    finally:
+        session.close(player)
+
+    log = player.log.read_text(encoding='utf-8', errors='replace')
+    opens = log.count('AO: [null]')
+    # 起播徽标在按键前也可能占用播放线程，单列记录，倍速区间要求零欠载。
+    startup, down, tail = log.partition('Run command: keydown,')
+    transition, stop, _ = tail.partition('Run command: stop,')
+    assert down and stop and 'Run command: keyup,' in transition, player.log
+    underruns = transition.count('Audio device underrun detected')
+    startup_underruns = startup.count('Audio device underrun detected')
+    assert opens >= 1, player.log
+    line = (f'hold-speed: right=1>{peak:g}>1 ao-opens={opens} underruns={underruns} '
+            f'drops={dropped} restored={int(unchanged)}')
+    return line, {'audio_pts': [begin, high, restored, end], 'original': original, 'startup_underruns': startup_underruns}
+
+
 SCENARIO_FUNCTIONS = {
+    'hold-speed': scenario_hold_speed,
     'speaker-ownership': scenario_speaker_ownership,
     'layout-track-switch': scenario_layout_track_switch,
     'eq-mono-volume-chain': scenario_eq_mono_volume_chain,
@@ -1065,7 +1118,7 @@ def main():
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 5:
+    if len(sys.argv) == 5 and sys.argv[3].startswith('VantaSound_'):
         run_folder, case_name, desktop_name, root_arg = sys.argv[1:]
         ROOT = Path(root_arg).resolve()
         with (Path(run_folder) / (case_name + '.txt')).open(

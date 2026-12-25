@@ -1,0 +1,40 @@
+diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
+index dff2707..f4e064d 100644
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -1743,6 +1743,13 @@ static int demux_mkv_open_video(demuxer_t *demuxer, mkv_track_t *track, int idx)
+ 
+     sh_v->extradata = talloc_memdup(sh_v, extradata, extradata_size);
+     sh_v->extradata_size = extradata_size;
++    // Matroska 的 V_AV1 使用 av1C。只识别标记和保留位有效的专业档
++    // 12 位全色度输入，供预加载阶段分配软解预算。实际解码仍以码流为准。
++    if (!strcmp(track->codec_id, "V_AV1") && extradata_size >= 4 &&
++        extradata[0] == 0x81 && (extradata[1] >> 5) == 2 &&
++        (extradata[2] & 0x7f) == 0x60 && !(extradata[3] & 0xe0) &&
++        ((extradata[3] & 0x10) || !(extradata[3] & 0x0f)))
++        sh_v->format_name = talloc_strdup(sh_v, "yuv444p12le");
+     if (!sh_v->codec) {
+         MP_WARN(demuxer, "Unknown/unsupported CodecID (%s) or missing/bad "
+                 "CodecPrivate data (track %d).\n",
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+index 5e96c3b..5aa0667 100644
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -569,6 +569,17 @@ static void select_and_set_hwdec(struct mp_filter *vd)
+                 if (hwdec_auto_safe && !(hwdec->flags & HWDEC_FLAG_WHITELIST))
+                     continue;
+ 
++                // 随包 FFmpeg 原生 av1 仅为 12 位 4:4:4 列出 Vulkan。
++                // 不干预显式指定的后端或其它 AV1 解码器。
++                if (hwdec_auto && !strcmp(hwdec->codec->name, "av1") &&
++                    ctx->codec->format_name &&
++                    !strcmp(ctx->codec->format_name, "yuv444p12le") &&
++                    hwdec->lavc_device != AV_HWDEVICE_TYPE_VULKAN) {
++                    MP_VERBOSE(vd, "Skipping unsupported AV1 4:4:4 12-bit hwdec: %s\n",
++                               hwdec->name);
++                    continue;
++                }
++
+                 MP_VERBOSE(vd, "Looking at hwdec %s...\n", hwdec->name);
+ 
+                 /*

@@ -1,0 +1,120 @@
+diff --git a/common/av_common.c b/common/av_common.c
+index b3ca3d3..bd9df65 100644
+--- a/common/av_common.c
++++ b/common/av_common.c
+@@ -40,6 +40,68 @@
+ #include "av_common.h"
+ #include "codecs.h"
+ 
++#ifdef _WIN32
++#include <windows.h>
++#include <libavutil/hash.h>
++#include "osdep/threads.h"
++
++// 同一版本串可以对应不同补丁集。只在首次请求时核对注册 AV1
++// 解码器所属的实际模块，避免普通启动时扫描文件或按搜索路径猜测。
++static bool avcodec_module_hash(char dst[65])
++{
++    const AVCodec *codec = avcodec_find_decoder_by_name("av1");
++    HMODULE dll;
++    if (!codec || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
++                                       GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                                       (LPCWSTR)codec, &dll))
++        return false;
++
++    wchar_t *path = talloc_array(NULL, wchar_t, 32768);
++    DWORD len = GetModuleFileNameW(dll, path, 32768);
++    HANDLE file = INVALID_HANDLE_VALUE;
++    if (len && len < 32768)
++        file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
++                           NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
++    talloc_free(path);
++    if (file == INVALID_HANDLE_VALUE)
++        return false;
++
++    bool ok = false;
++    struct AVHashContext *hash = NULL;
++    if (av_hash_alloc(&hash, "SHA256") == 0) {
++        av_hash_init(hash);
++        uint8_t buf[16384];
++        DWORD n;
++        while (ReadFile(file, buf, sizeof(buf), &n, NULL)) {
++            if (!n) {
++                av_hash_final_hex(hash, (uint8_t *)dst, 65);
++                ok = true;
++                break;
++            }
++            av_hash_update(hash, buf, n);
++        }
++        av_hash_freep(&hash);
++    }
++    CloseHandle(file);
++    return ok;
++}
++
++static char avcodec_sha256[65];
++
++static void init_avcodec_hash(void)
++{
++    if (!avcodec_module_hash(avcodec_sha256))
++        avcodec_sha256[0] = 0;
++}
++
++const char *mp_avcodec_module_sha256(void)
++{
++    static mp_once once = MP_STATIC_ONCE_INITIALIZER;
++    mp_exec_once(&once, init_avcodec_hash);
++    return avcodec_sha256;
++}
++#endif
++
+ enum AVMediaType mp_to_av_stream_type(int type)
+ {
+     switch (type) {
+diff --git a/common/av_common.h b/common/av_common.h
+index 1947f68..58d1dd6 100644
+--- a/common/av_common.h
++++ b/common/av_common.h
+@@ -25,6 +25,10 @@
+ #include <libavutil/rational.h>
+ #include <libavcodec/avcodec.h>
+ 
++#ifdef _WIN32
++const char *mp_avcodec_module_sha256(void);
++#endif
++
+ struct mp_decoder_list;
+ struct demux_packet;
+ struct mp_codec_params;
+diff --git a/player/command.c b/player/command.c
+index 6020859..75b2a40 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -4217,6 +4217,17 @@ static int mp_property_ffmpeg(void *ctx, struct m_property *prop,
+     return m_property_strdup_ro(action, arg, av_version_info());
+ }
+ 
++#ifdef _WIN32
++static int mp_property_avcodec_sha256(void *ctx, struct m_property *prop,
++                                       int action, void *arg)
++{
++    const char *hash = action == M_PROPERTY_GET ? mp_avcodec_module_sha256() : "";
++    if (action == M_PROPERTY_GET && !hash[0])
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_strdup_ro(action, arg, hash);
++}
++#endif
++
+ static int mp_property_libass_version(void *ctx, struct m_property *prop,
+                                       int action, void *arg)
+ {
+@@ -5081,6 +5092,9 @@ static const struct m_property mp_properties_base[] = {
+     {"mpv-version", mp_property_version},
+     {"mpv-configuration", mp_property_configuration},
+     {"ffmpeg-version", mp_property_ffmpeg},
++#ifdef _WIN32
++    {"ffmpeg-avcodec-sha256", mp_property_avcodec_sha256},
++#endif
+     {"libass-version", mp_property_libass_version},
+     {"libplacebo-version", mp_property_libplacebo_version},
+     {"subrandr-version", mp_property_subrandr_version},

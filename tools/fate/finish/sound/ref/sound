@@ -5,3 +5,4 @@ spatial-mode-cycle: start=off/native pad=speakers/native/12 pad-config=yes dirac
 auto-mode-restore: upmix_off=mode:off/af:none/native/2 spatial_off=mode:off/config-restored/native/2
 close-reopen-clean: first=pad/speakers/native/loud1/vol77/mute0/delay0.2/downmix1/ch:mono close=normal/owned-removed reopen=pad/speakers/native/loud1/vol77/mute0/delay0/downmix0/ch:auto cleanup=off/native/loud0/config-restored/owned-removed
 omniphony-formats: eac3=orender/12 truehd=orender/12 dts=orender/12 iamf=orender/12 binaural=orender/2 tracks=eac3>truehd>dts>truehd>eac3/x2 pid=kept output=12
+hold-speed: right=1>3>1 ao-opens=1 underruns=0 drops=0 restored=1

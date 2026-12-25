@@ -1,0 +1,67 @@
+diff --git a/src/dxgi/swapchain.c b/src/dxgi/swapchain.c
+index 21ccb78..7c22b15 100644
+--- a/src/dxgi/swapchain.c
++++ b/src/dxgi/swapchain.c
+@@ -34,7 +34,11 @@ bool pl_dxgi_sw_resize(pl_swapchain sw, int *width, int *height)
+     struct dxgi_swapchain *p = PL_PRIV(sw);
+ 
+     DXGI_SWAP_CHAIN_DESC desc = {0};
+-    IDXGISwapChain_GetDesc(p->swapchain, &desc);
++    HRESULT result = IDXGISwapChain_GetDesc(p->swapchain, &desc);
++    if (FAILED(result)) {
++        PL_ERR(sw, "Failed to query the swapchain: %s", pl_hresult_to_str(result));
++        return false;
++    }
+     int w = PL_DEF(*width, desc.BufferDesc.Width);
+     int h = PL_DEF(*height, desc.BufferDesc.Height);
+     bool format_changed = p->csp_map.fmt != desc.BufferDesc.Format;
+@@ -80,6 +84,9 @@ bool pl_dxgi_sw_start_frame(pl_swapchain sw,
+ {
+     struct dxgi_swapchain *p = PL_PRIV(sw);
+ 
++    if (p->format_invalid)
++        return false;
++
+     if (p->backbuffer) {
+         PL_ERR(sw, "Attempted calling `pl_swapchain_start_frame` while a frame "
+                "was already in progress! Call `pl_swapchain_submit_frame` first.");
+@@ -321,8 +328,12 @@ static void update_swapchain_color_config(pl_swapchain sw,
+     // Set format first, as not all colorspaces are supported with each formats
+     int w = 0, h = 0;
+     p->csp_map.fmt = csp_map.fmt;
+-    if (!pl_dxgi_sw_resize(sw, &w, &h))
++    if (!pl_dxgi_sw_resize(sw, &w, &h)) {
+         p->csp_map.fmt = csp_map.fmt = old_map.fmt;
++        if (!is_internal)
++            goto cleanup;
++    }
++    p->format_invalid = false;
+ 
+     pick_colorspace(sw, &csp_map, csp, swapchain3);
+ 
+@@ -343,9 +354,11 @@ static void update_swapchain_color_config(pl_swapchain sw,
+         goto cleanup;
+ 
+     if (!set_swapchain_metadata(sw, swapchain3, &p->csp_map)) {
+-        // The buffers have the new format, the color space is the old one
++        // 未能设置新色彩空间时恢复原格式。回滚也失败时，等下一次协商
++        // 确认实际格式后再允许开帧，防止用旧色彩标签提交新格式。
+         p->csp_map = old_map;
+-        p->csp_map.fmt = csp_map.fmt;
++        if (csp_map.fmt != old_map.fmt)
++            p->format_invalid = !pl_dxgi_sw_resize(sw, &w, &h);
+     }
+ 
+     pl_dxgi_flush_message_queue(p->dbg, "After colorspace hint");
+diff --git a/src/dxgi/swapchain.h b/src/dxgi/swapchain.h
+index e260e0b..7758b81 100644
+--- a/src/dxgi/swapchain.h
++++ b/src/dxgi/swapchain.h
+@@ -51,6 +51,7 @@ struct dxgi_swapchain {
+ 
+     // Currently requested or applied swap chain configuration.
+     struct dxgi_csp_mapping csp_map;
++    bool format_invalid;
+ 
+     // The fullscreen state that the buffers were last resized for
+     BOOL fullscreen;

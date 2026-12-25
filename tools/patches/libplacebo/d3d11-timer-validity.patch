@@ -1,0 +1,14 @@
+diff --git a/src/d3d11/gpu.c b/src/d3d11/gpu.c
+index a4a003d..9a18a75 100644
+--- a/src/d3d11/gpu.c
++++ b/src/d3d11/gpu.c
+@@ -146,7 +146,8 @@ static uint64_t d3d11_timer_query(pl_gpu gpu, pl_timer timer)
+ 
+         // There was a discontinuity during the queries, so a timestamp can't be
+         // produced. Skip it and try the next one.
+-        if (dj.Disjoint || !dj.Frequency)
++        // 倒序读数无法表示时间间隔，避免无符号回绕污染整组计时。
++        if (dj.Disjoint || !dj.Frequency || end < start)
+             continue;
+ 
+         // We got a result. Return it to the caller.

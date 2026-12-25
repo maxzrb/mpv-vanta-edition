@@ -1,0 +1,15 @@
+{
+  "source": "testsrc2=size=640x360:rate=24:duration=18",
+  "display_hz": 60,
+  "paths": [["d3d11va", false], ["no", false], ["d3d11va", true], ["no", true]],
+  "dolby_source": "cb1-cm4.mkv",
+  "dolby_paths": [
+    ["d3d11va", "sdr", "motion"],
+    ["no", "sdr", "yes"],
+    ["no", "hdr10", "motion"],
+    ["d3d11va", "hdr10", "yes"],
+    ["d3d11va", "tv-led", "motion"],
+    ["d3d11va", "tv-led", "yes"]
+  ],
+  "actions": ["motion", "yes", "motion", "off"]
+}

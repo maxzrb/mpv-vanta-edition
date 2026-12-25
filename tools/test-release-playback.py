@@ -29,6 +29,7 @@ def moving_video(player):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--package-root', type=Path, default=ROOT)
+    parser.add_argument('--backend', choices=('d3d11', 'vulkan'), help='只检查指定后端，默认依次运行两种后端')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     package = args.package_root.resolve()
@@ -38,12 +39,13 @@ def main():
     create_config = config_helper['create_config']
     create_config.__globals__['ROOT'] = package
     rows = []
-    for backend in ('d3d11', 'vulkan'):
+    for backend in ([args.backend] if args.backend else ['d3d11', 'vulkan']):
         for source in ('compat-hevc10', 'hdr10', 'hlg'):
             config = create_config('release-playback-' + backend)
             media = ROOT / 'tmp/modernization/validation' / (source + '.mkv')
             player = Player(['--config-dir=' + str(config), '--gpu-api=' + backend, '--ao=null',
-                             '--loop-file=inf', '--geometry=800x500', str(media)],
+                             '--focus-on=never', '--stop-screensaver=no', '--loop-file=inf',
+                             '--geometry=800x500', str(media)],
                             'release-playback-' + backend + '-' + source, executable=package / 'mpv.exe')
             states = []
             try:

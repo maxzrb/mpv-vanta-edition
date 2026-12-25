@@ -1,22 +1,166 @@
-diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
---- a/src/include/libplacebo/shaders/colorspace.h
-+++ b/src/include/libplacebo/shaders/colorspace.h
-@@ -355,6 +355,11 @@
-     // or decreasing this will affect the visual appearance substantially.
-     float contrast_smoothness;
+diff --git a/src/dxgi/swapchain.c b/src/dxgi/swapchain.c
+index 0b7538f..21ccb78 100644
+--- a/src/dxgi/swapchain.c
++++ b/src/dxgi/swapchain.c
+@@ -149,6 +149,10 @@ static bool set_swapchain_metadata(pl_swapchain sw,
+     IDXGISwapChain4 *swapchain4 = NULL;
+     bool ret = false;
+     bool is_hdr = pl_color_transfer_is_hdr(csp_map->out_csp.transfer);
++    // scRGB 可以承载普通 SDR；空亮度元数据代表没有 HDR10 信息。
++    if (csp_map->out_csp.transfer == PL_COLOR_TRC_SCRGB &&
++        csp_map->out_csp.hdr.max_luma <= 0.0f)
++        is_hdr = false;
+     DXGI_HDR_METADATA_HDR10 hdr10 = is_hdr ?
+         set_hdr10_metadata(&csp_map->out_csp.hdr) : (DXGI_HDR_METADATA_HDR10){ 0 };
  
-+    // 3FP 静态 HDR 转 SDR 的峰值设置，0 表示使用原 libplacebo 路径。
-+    float vanta_3fp_sdr_peak;
-+    float vanta_3fp_sdr_white;
-+    bool vanta_3fp_color;
+diff --git a/src/hdr-3fp.h b/src/hdr-3fp.h
+new file mode 100644
+index 0000000..5154c4f
+--- /dev/null
++++ b/src/hdr-3fp.h
+@@ -0,0 +1,137 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * Copyright (c) 2026 1059 Studio
++ *
++ * 由 FFF_Project 5efa9fc8 的 3FP VideoRenderer.cpp 移植静态 HDR→SDR。
++ * MIT 许可全文见配套补丁说明。系数、黑位、膝点及 IPT 色度限制沿用原实现。
++ */
 +
-     // --- Debugging options
- 
-     // Force the use of a full tone-mapping LUT even for functions that have
++static const char vanta_3fp_hdr_glsl[] =
++    "vec3 vanta_3fp_pq_decode(vec3 v) {\n"
++    "    vec3 p = pow(clamp(v, 0.0, 1.0), vec3(32.0 / 2523.0));\n"
++    "    return 10000.0 * pow(max(p - 3424.0 / 4096.0, 0.0) /\n"
++    "        max(2413.0 / 128.0 - (2392.0 / 128.0) * p, 0.000001), vec3(16384.0 / 2610.0));\n"
++    "}\n"
++    "vec3 vanta_3fp_pq_encode(vec3 v) {\n"
++    "    vec3 p = pow(clamp(v / 10000.0, 0.0, 1.0), vec3(2610.0 / 16384.0));\n"
++    "    return pow((3424.0 / 4096.0 + (2413.0 / 128.0) * p) /\n"
++    "        (1.0 + (2392.0 / 128.0) * p), vec3(2523.0 / 32.0));\n"
++    "}\n"
++    "float vanta_3fp_hlg_inv_oetf(float s) {\n"
++    "    return s <= 0.5 ? s * s / 3.0 : (exp((s - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;\n"
++    "}\n"
++    "vec3 vanta_3fp_hlg_decode(vec3 v) {\n"
++    "    vec3 e = vec3(vanta_3fp_hlg_inv_oetf(v.r), vanta_3fp_hlg_inv_oetf(v.g), vanta_3fp_hlg_inv_oetf(v.b));\n"
++    "    return e * (1000.0 * pow(max(dot(e, vec3(0.2627, 0.6780, 0.0593)), 0.0), 0.2));\n"
++    "}\n"
++    "float vanta_3fp_hdr_knee(float i, float src, float dst) {\n"
++    "    float limit = dst / src;\n"
++    "    float knee = clamp(1.5 * limit - 0.5, 0.0, 1.0);\n"
++    "    float signal = clamp(i / src, 0.0, 1.0);\n"
++    "    if (src <= 0.000001 || dst >= src || signal <= knee || knee >= 1.0)\n"
++    "        return clamp(i, 0.0, dst);\n"
++    "    float t = (signal - knee) / (1.0 - knee);\n"
++    "    float t2 = t * t, t3 = t2 * t;\n"
++    "    float mapped = (2.0 * t3 - 3.0 * t2 + 1.0) * knee +\n"
++    "        (t3 - 2.0 * t2 + t) * (1.0 - knee) + (-2.0 * t3 + 3.0 * t2) * limit;\n"
++    "    return min(mapped * src, dst);\n"
++    "}\n"
++    "float vanta_3fp_ipt_hull(float i) { return ((i - 6.0) * i + 9.0) * i; }\n"
++    "#ifdef VANTA_CURVE\n"
++    "float vanta_curve(float x) {\n"
++    "    float c = VANTA_CURVE(vec2(x,0.0));\n"
++    "    if (VANTA_WINDOWS == 1) return c;\n"
++    "    vec4 rects[3] = vec4[3](VANTA_RECT0,VANTA_RECT1,VANTA_RECT2);\n"
++    "    float total=0.0, sum=0.0;\n"
++    "    for (int i=0; i<VANTA_WINDOWS; ++i) {\n"
++    "        vec4 r=rects[i]; vec2 lo=smoothstep(r.xy-0.05,r.xy+0.05,VANTA_UV);\n"
++    "        vec2 hi=1.0-smoothstep(r.zw-0.05,r.zw+0.05,VANTA_UV);\n"
++    "        float w=min(lo.x,lo.y)*min(hi.x,hi.y);\n"
++    "        sum += w*VANTA_CURVE(vec2(x,float(i)*0.5)); total += w;\n"
++    "    }\n"
++    "    return total > 0.000001 ? sum/total : c;\n"
++    "}\n"
++    "#endif\n"
++    "vec3 vanta_3fp_hdr_to_sdr(vec3 nits, vec3 peaks, float target) {\n"
++    "    vec3 lms = nits * mat3(0.4120363867, 0.5239119120, 0.0640549816,\n"
++    "        0.1666602187, 0.7203952135, 0.1129461230, 0.0241123586, 0.0754749627, 0.9004079374);\n"
++    "    vec3 ipt = vanta_3fp_pq_encode(lms) * mat3(0.4, 0.4, 0.2,\n"
++    "        4.455, -4.851, 0.396, 0.8056, 0.3572, -1.1628);\n"
++    "#ifdef VANTA_CURVE\n"
++    "    peaks = vanta_3fp_pq_encode(peaks);\n"
++    "    float adjusted=vanta_curve(clamp(ipt.x/peaks.z,0.0,1.0))*peaks.z;\n"
++    "    float mapped=vanta_3fp_hdr_knee(adjusted,peaks.x,peaks.y);\n"
++    "#else\n"
++    "    float mapped = vanta_3fp_hdr_knee(ipt.x, peaks.x, peaks.y);\n"
++    "#endif\n"
++    "    ipt.yz *= ipt.x <= 0.000001 || mapped <= 0.000001 ? 0.0 : clamp(min(mapped / ipt.x,\n"
++    "        vanta_3fp_ipt_hull(mapped) / max(vanta_3fp_ipt_hull(ipt.x), 0.000001)), 0.0, 1.0);\n"
++    "    ipt.x = mapped;\n"
++    "    lms = vanta_3fp_pq_decode(ipt * mat3(1.0, 0.0975689, 0.205226,\n"
++    "        1.0, -0.1138760, 0.133217, 1.0, 0.0326151, -0.676887));\n"
++    "    vec3 rgb = lms * mat3(3.4368148291, -2.5067738012, 0.0699519280,\n"
++    "        -0.7910582378, 1.9836016695, -0.1925448343, -0.0257268061, -0.0991417663, 1.1248741444);\n"
++    "    return rgb * mat3(1.660491, -0.587641, -0.072850, -0.124550, 1.132900, -0.008349,\n"
++    "        -0.018151, -0.100579, 1.118730) / target;\n"
++    "}\n"
++    "vec3 vanta_3fp_srgb_encode(vec3 rgb) {\n"
++    "    vec3 high = 1.055 * pow(max(rgb, 0.0), vec3(1.0 / 2.4)) - 0.055;\n"
++    "    return mix(high, 12.92 * rgb, lessThanEqual(rgb, vec3(0.0031308)));\n"
++    "}\n"
++    "vec3 vanta_3fp_source_to_709(vec3 v, int gamut) {\n"
++    "    if (gamut == 1)\n"
++    "        return v * mat3(1.660491,-0.587641,-0.072850, -0.124550,1.132900,-0.008349,\n"
++    "                        -0.018151,-0.100579,1.118730);\n"
++    "    if (gamut == 2)\n"
++    "        return v * mat3(1.224810,-0.224970,-0.000025, -0.042043,1.042084,0.000018,\n"
++    "                        -0.019642,-0.078649,1.098527);\n"
++    "    if (gamut == 3)\n"
++    "        return v * mat3(1.157516406,-0.154962378,-0.002554028, -0.041500072,1.045567923,-0.004067852,\n"
++    "                        -0.018050039,-0.078578273,1.096628312);\n"
++    "    if (gamut == 4)\n"
++    "        return v * mat3(0.939542064,0.050181357,0.010276579, 0.017772223,0.965792862,0.016434914,\n"
++    "                        -0.001621600,-0.004369750,1.005991350);\n"
++    "    if (gamut == 5)\n"
++    "        return v * mat3(1.044043209,-0.044043209,0.0, 0.0,1.0,0.0, 0.0,0.011793378,0.988206622);\n"
++    "    return v;\n"
++    "}\n"
++    "vec3 vanta_3fp_709_to_2020(vec3 v) {\n"
++    "    return v * mat3(0.627404,0.329283,0.043313, 0.069097,0.919540,0.011362,\n"
++    "                    0.016392,0.088013,0.895595);\n"
++    "}\n"
++    "float vanta_3fp_sdr_decode_one(float v, int trc, bool cl) {\n"
++    "    if (trc == 4) return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);\n"
++    "    if (trc == 5) return pow(max(v, 0.0), 2.2);\n"
++    "    if (trc == 6) return pow(max(v, 0.0), 2.8);\n"
++    "    if (trc == 7) return v;\n"
++    "    if (cl) return v < 0.081242858298635 ? v / 4.5 :\n"
++    "        pow(max((v + 0.09929682680944) / 1.09929682680944, 0.0), 1.0 / 0.45);\n"
++    "    v = clamp(v, 0.0, 1.0);\n"
++    "    return v < 0.081 ? v / 4.5 : pow((v + 0.099) / 1.099, 1.0 / 0.45);\n"
++    "}\n"
++    "vec3 vanta_3fp_decode(vec3 v, int trc, bool cl) {\n"
++    "    if (trc == 1) return vanta_3fp_pq_decode(v);\n"
++    "    if (trc == 2) return vanta_3fp_hlg_decode(v);\n"
++    "    if (trc == 3) return v * 80.0;\n"
++    "    return vec3(vanta_3fp_sdr_decode_one(v.r, trc, cl), vanta_3fp_sdr_decode_one(v.g, trc, cl),\n"
++    "                vanta_3fp_sdr_decode_one(v.b, trc, cl));\n"
++    "}\n"
++    "vec3 vanta_3fp_convert(vec3 v, int trc, int gamut, bool cl, bool scrgb,\n"
++    "                      vec3 peaks, float sdr_peak, float sdr_white) {\n"
++    "    if (!scrgb && trc == 0 && gamut == 0) return v;\n"
++    "    bool sdr_desktop = VANTA_SDR_DESKTOP != 0;\n"
++    "    int decode_trc = sdr_desktop && trc == 0 && gamut == 0 ? 4 : trc;\n"
++    "    vec3 decoded = vanta_3fp_decode(v, decode_trc, cl);\n"
++    "    if ((trc == 1 || trc == 2) && (!scrgb || sdr_desktop)) {\n"
++    "        if (gamut != 1) decoded = vanta_3fp_709_to_2020(vanta_3fp_source_to_709(decoded, gamut));\n"
++    "        vec3 mapped = vanta_3fp_hdr_to_sdr(decoded, peaks, sdr_peak);\n"
++    "        if (scrgb) return clamp(mapped, 0.0, 1.0) * (sdr_white / 80.0);\n"
++    "        return vanta_3fp_srgb_encode(mapped);\n"
++    "    }\n"
++    "    if (scrgb) {\n"
++    "        if (trc == 0 || trc >= 4) decoded *= sdr_white;\n"
++    "        return vanta_3fp_source_to_709(decoded, gamut) / 80.0;\n"
++    "    }\n"
++    "    if (trc == 3) decoded /= sdr_white;\n"
++    "    return vanta_3fp_srgb_encode(vanta_3fp_source_to_709(decoded, gamut));\n"
++    "}\n";
 diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+index 825f604..2fd6289 100644
 --- a/src/include/libplacebo/renderer.h
 +++ b/src/include/libplacebo/renderer.h
-@@ -544,6 +544,18 @@
+@@ -550,6 +550,18 @@ struct pl_overlay {
      int num_parts;
  };
  
@@ -35,7 +179,7 @@ diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer
  // High-level description of a complete frame, including metadata and planes
  struct pl_frame {
      // Each frame is split up into some number of planes, each of which may
-@@ -687,6 +699,7 @@
+@@ -706,6 +718,7 @@ struct pl_frame {
  
      // Ignored by libplacebo. May be useful for users.
      void *user_data;
@@ -43,7 +187,24 @@ diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer
  };
  
  // Helper function to infer the chroma location offset for each plane in a
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+index e3f28bb..86b93b3 100644
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -355,6 +355,11 @@ struct pl_color_map_params {
+     // or decreasing this will affect the visual appearance substantially.
+     float contrast_smoothness;
+ 
++    // 3FP 静态 HDR 转 SDR 的峰值设置，0 表示使用原 libplacebo 路径。
++    float vanta_3fp_sdr_peak;
++    float vanta_3fp_sdr_white;
++    bool vanta_3fp_color;
++
+     // --- Debugging options
+ 
+     // Force the use of a full tone-mapping LUT even for functions that have
 diff --git a/src/renderer.c b/src/renderer.c
+index a1397c8..f788564 100644
 --- a/src/renderer.c
 +++ b/src/renderer.c
 @@ -23,6 +23,7 @@
@@ -54,7 +215,7 @@ diff --git a/src/renderer.c b/src/renderer.c
  
  #include <libplacebo/renderer.h>
  #include <libplacebo/shaders/motion.h>
-@@ -67,6 +68,7 @@
+@@ -68,6 +69,7 @@ struct pl_renderer_t {
      PL_ARRAY(uint64_t) disabled_hooks;
  
      // Shader resource objects and intermediate textures (FBOs)
@@ -62,7 +223,7 @@ diff --git a/src/renderer.c b/src/renderer.c
      pl_shader_obj tone_map_state;
      pl_shader_obj dither_state;
      pl_shader_obj motion_state;
-@@ -158,6 +160,7 @@
+@@ -159,6 +161,7 @@ static void renderer_uninit(pl_renderer rr)
      rr->frames.num = rr->frame_fbos.num = 0;
  
      // Free all shader resource objects
@@ -70,7 +231,7 @@ diff --git a/src/renderer.c b/src/renderer.c
      pl_shader_obj_destroy(&rr->tone_map_state);
      pl_shader_obj_destroy(&rr->dither_state);
      pl_shader_obj_destroy(&rr->motion_state);
-@@ -393,6 +396,7 @@
+@@ -394,6 +397,7 @@ struct pass_state {
      // corrected to make sure all rects etc. are properly defaulted/inferred.
      struct pl_frame image;
      struct pl_frame target;
@@ -78,7 +239,7 @@ diff --git a/src/renderer.c b/src/renderer.c
  
      // Cached copies of the `prev` / `next` frames, for deinterlacing.
      struct pl_frame prev, next;
-@@ -2372,6 +2376,168 @@
+@@ -2381,6 +2385,168 @@ static bool target_encodes_linear_xyz(const struct pl_frame *target)
      return lut_type != PL_LUT_CONVERSION && lut_type != PL_LUT_NORMALIZED;
  }
  
@@ -247,7 +408,7 @@ diff --git a/src/renderer.c b/src/renderer.c
  // Transforms image into the output color space (tone-mapping, ICC 3DLUT, etc)
  static void pass_convert_colors(struct pass_state *pass)
  {
-@@ -2466,7 +2632,7 @@
+@@ -2475,7 +2641,7 @@ static void pass_convert_colors(struct pass_state *pass)
      }
  
      const bool linear_xyz = target_encodes_linear_xyz(target);
@@ -256,7 +417,7 @@ diff --git a/src/renderer.c b/src/renderer.c
          struct pl_color_space target_csp = target->color;
          if (target->icc || linear_xyz)
              target_csp.transfer = PL_COLOR_TRC_LINEAR;
-@@ -3592,6 +3758,10 @@
+@@ -3648,6 +3814,10 @@ static void pass_fix_frames(struct pass_state *pass)
  
      // Infer the target color space info based on the image's
      if (image) {
@@ -267,152 +428,11 @@ diff --git a/src/renderer.c b/src/renderer.c
          fix_frame(image);
          pl_color_space_infer_map(&image->color, &target->color);
          fix_frame(target); // do this only after infer_map
-diff --git a/src/hdr-3fp.h b/src/hdr-3fp.h
-new file mode 100644
---- /dev/null
-+++ b/src/hdr-3fp.h
-@@ -0,0 +1,137 @@
-+/*
-+ * SPDX-License-Identifier: MIT
-+ * Copyright (c) 2026 1059 Studio
-+ *
-+ * 由 FFF_Project 5efa9fc8 的 3FP VideoRenderer.cpp 移植静态 HDR→SDR。
-+ * MIT 许可全文见配套补丁说明。系数、黑位、膝点及 IPT 色度限制沿用原实现。
-+ */
-+
-+static const char vanta_3fp_hdr_glsl[] =
-+    "vec3 vanta_3fp_pq_decode(vec3 v) {\n"
-+    "    vec3 p = pow(clamp(v, 0.0, 1.0), vec3(32.0 / 2523.0));\n"
-+    "    return 10000.0 * pow(max(p - 3424.0 / 4096.0, 0.0) /\n"
-+    "        max(2413.0 / 128.0 - (2392.0 / 128.0) * p, 0.000001), vec3(16384.0 / 2610.0));\n"
-+    "}\n"
-+    "vec3 vanta_3fp_pq_encode(vec3 v) {\n"
-+    "    vec3 p = pow(clamp(v / 10000.0, 0.0, 1.0), vec3(2610.0 / 16384.0));\n"
-+    "    return pow((3424.0 / 4096.0 + (2413.0 / 128.0) * p) /\n"
-+    "        (1.0 + (2392.0 / 128.0) * p), vec3(2523.0 / 32.0));\n"
-+    "}\n"
-+    "float vanta_3fp_hlg_inv_oetf(float s) {\n"
-+    "    return s <= 0.5 ? s * s / 3.0 : (exp((s - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;\n"
-+    "}\n"
-+    "vec3 vanta_3fp_hlg_decode(vec3 v) {\n"
-+    "    vec3 e = vec3(vanta_3fp_hlg_inv_oetf(v.r), vanta_3fp_hlg_inv_oetf(v.g), vanta_3fp_hlg_inv_oetf(v.b));\n"
-+    "    return e * (1000.0 * pow(max(dot(e, vec3(0.2627, 0.6780, 0.0593)), 0.0), 0.2));\n"
-+    "}\n"
-+    "float vanta_3fp_hdr_knee(float i, float src, float dst) {\n"
-+    "    float limit = dst / src;\n"
-+    "    float knee = clamp(1.5 * limit - 0.5, 0.0, 1.0);\n"
-+    "    float signal = clamp(i / src, 0.0, 1.0);\n"
-+    "    if (src <= 0.000001 || dst >= src || signal <= knee || knee >= 1.0)\n"
-+    "        return clamp(i, 0.0, dst);\n"
-+    "    float t = (signal - knee) / (1.0 - knee);\n"
-+    "    float t2 = t * t, t3 = t2 * t;\n"
-+    "    float mapped = (2.0 * t3 - 3.0 * t2 + 1.0) * knee +\n"
-+    "        (t3 - 2.0 * t2 + t) * (1.0 - knee) + (-2.0 * t3 + 3.0 * t2) * limit;\n"
-+    "    return min(mapped * src, dst);\n"
-+    "}\n"
-+    "float vanta_3fp_ipt_hull(float i) { return ((i - 6.0) * i + 9.0) * i; }\n"
-+    "#ifdef VANTA_CURVE\n"
-+    "float vanta_curve(float x) {\n"
-+    "    float c = VANTA_CURVE(vec2(x,0.0));\n"
-+    "    if (VANTA_WINDOWS == 1) return c;\n"
-+    "    vec4 rects[3] = vec4[3](VANTA_RECT0,VANTA_RECT1,VANTA_RECT2);\n"
-+    "    float total=0.0, sum=0.0;\n"
-+    "    for (int i=0; i<VANTA_WINDOWS; ++i) {\n"
-+    "        vec4 r=rects[i]; vec2 lo=smoothstep(r.xy-0.05,r.xy+0.05,VANTA_UV);\n"
-+    "        vec2 hi=1.0-smoothstep(r.zw-0.05,r.zw+0.05,VANTA_UV);\n"
-+    "        float w=min(lo.x,lo.y)*min(hi.x,hi.y);\n"
-+    "        sum += w*VANTA_CURVE(vec2(x,float(i)*0.5)); total += w;\n"
-+    "    }\n"
-+    "    return total > 0.000001 ? sum/total : c;\n"
-+    "}\n"
-+    "#endif\n"
-+    "vec3 vanta_3fp_hdr_to_sdr(vec3 nits, vec3 peaks, float target) {\n"
-+    "    vec3 lms = nits * mat3(0.4120363867, 0.5239119120, 0.0640549816,\n"
-+    "        0.1666602187, 0.7203952135, 0.1129461230, 0.0241123586, 0.0754749627, 0.9004079374);\n"
-+    "    vec3 ipt = vanta_3fp_pq_encode(lms) * mat3(0.4, 0.4, 0.2,\n"
-+    "        4.455, -4.851, 0.396, 0.8056, 0.3572, -1.1628);\n"
-+    "#ifdef VANTA_CURVE\n"
-+    "    peaks = vanta_3fp_pq_encode(peaks);\n"
-+    "    float adjusted=vanta_curve(clamp(ipt.x/peaks.z,0.0,1.0))*peaks.z;\n"
-+    "    float mapped=vanta_3fp_hdr_knee(adjusted,peaks.x,peaks.y);\n"
-+    "#else\n"
-+    "    float mapped = vanta_3fp_hdr_knee(ipt.x, peaks.x, peaks.y);\n"
-+    "#endif\n"
-+    "    ipt.yz *= ipt.x <= 0.000001 || mapped <= 0.000001 ? 0.0 : clamp(min(mapped / ipt.x,\n"
-+    "        vanta_3fp_ipt_hull(mapped) / max(vanta_3fp_ipt_hull(ipt.x), 0.000001)), 0.0, 1.0);\n"
-+    "    ipt.x = mapped;\n"
-+    "    lms = vanta_3fp_pq_decode(ipt * mat3(1.0, 0.0975689, 0.205226,\n"
-+    "        1.0, -0.1138760, 0.133217, 1.0, 0.0326151, -0.676887));\n"
-+    "    vec3 rgb = lms * mat3(3.4368148291, -2.5067738012, 0.0699519280,\n"
-+    "        -0.7910582378, 1.9836016695, -0.1925448343, -0.0257268061, -0.0991417663, 1.1248741444);\n"
-+    "    return rgb * mat3(1.660491, -0.587641, -0.072850, -0.124550, 1.132900, -0.008349,\n"
-+    "        -0.018151, -0.100579, 1.118730) / target;\n"
-+    "}\n"
-+    "vec3 vanta_3fp_srgb_encode(vec3 rgb) {\n"
-+    "    vec3 high = 1.055 * pow(max(rgb, 0.0), vec3(1.0 / 2.4)) - 0.055;\n"
-+    "    return mix(high, 12.92 * rgb, lessThanEqual(rgb, vec3(0.0031308)));\n"
-+    "}\n"
-+    "vec3 vanta_3fp_source_to_709(vec3 v, int gamut) {\n"
-+    "    if (gamut == 1)\n"
-+    "        return v * mat3(1.660491,-0.587641,-0.072850, -0.124550,1.132900,-0.008349,\n"
-+    "                        -0.018151,-0.100579,1.118730);\n"
-+    "    if (gamut == 2)\n"
-+    "        return v * mat3(1.224810,-0.224970,-0.000025, -0.042043,1.042084,0.000018,\n"
-+    "                        -0.019642,-0.078649,1.098527);\n"
-+    "    if (gamut == 3)\n"
-+    "        return v * mat3(1.157516406,-0.154962378,-0.002554028, -0.041500072,1.045567923,-0.004067852,\n"
-+    "                        -0.018050039,-0.078578273,1.096628312);\n"
-+    "    if (gamut == 4)\n"
-+    "        return v * mat3(0.939542064,0.050181357,0.010276579, 0.017772223,0.965792862,0.016434914,\n"
-+    "                        -0.001621600,-0.004369750,1.005991350);\n"
-+    "    if (gamut == 5)\n"
-+    "        return v * mat3(1.044043209,-0.044043209,0.0, 0.0,1.0,0.0, 0.0,0.011793378,0.988206622);\n"
-+    "    return v;\n"
-+    "}\n"
-+    "vec3 vanta_3fp_709_to_2020(vec3 v) {\n"
-+    "    return v * mat3(0.627404,0.329283,0.043313, 0.069097,0.919540,0.011362,\n"
-+    "                    0.016392,0.088013,0.895595);\n"
-+    "}\n"
-+    "float vanta_3fp_sdr_decode_one(float v, int trc, bool cl) {\n"
-+    "    if (trc == 4) return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);\n"
-+    "    if (trc == 5) return pow(max(v, 0.0), 2.2);\n"
-+    "    if (trc == 6) return pow(max(v, 0.0), 2.8);\n"
-+    "    if (trc == 7) return v;\n"
-+    "    if (cl) return v < 0.081242858298635 ? v / 4.5 :\n"
-+    "        pow(max((v + 0.09929682680944) / 1.09929682680944, 0.0), 1.0 / 0.45);\n"
-+    "    v = clamp(v, 0.0, 1.0);\n"
-+    "    return v < 0.081 ? v / 4.5 : pow((v + 0.099) / 1.099, 1.0 / 0.45);\n"
-+    "}\n"
-+    "vec3 vanta_3fp_decode(vec3 v, int trc, bool cl) {\n"
-+    "    if (trc == 1) return vanta_3fp_pq_decode(v);\n"
-+    "    if (trc == 2) return vanta_3fp_hlg_decode(v);\n"
-+    "    if (trc == 3) return v * 80.0;\n"
-+    "    return vec3(vanta_3fp_sdr_decode_one(v.r, trc, cl), vanta_3fp_sdr_decode_one(v.g, trc, cl),\n"
-+    "                vanta_3fp_sdr_decode_one(v.b, trc, cl));\n"
-+    "}\n"
-+    "vec3 vanta_3fp_convert(vec3 v, int trc, int gamut, bool cl, bool scrgb,\n"
-+    "                      vec3 peaks, float sdr_peak, float sdr_white) {\n"
-+    "    if (!scrgb && trc == 0 && gamut == 0) return v;\n"
-+    "    bool sdr_desktop = VANTA_SDR_DESKTOP != 0;\n"
-+    "    int decode_trc = sdr_desktop && trc == 0 && gamut == 0 ? 4 : trc;\n"
-+    "    vec3 decoded = vanta_3fp_decode(v, decode_trc, cl);\n"
-+    "    if ((trc == 1 || trc == 2) && (!scrgb || sdr_desktop)) {\n"
-+    "        if (gamut != 1) decoded = vanta_3fp_709_to_2020(vanta_3fp_source_to_709(decoded, gamut));\n"
-+    "        vec3 mapped = vanta_3fp_hdr_to_sdr(decoded, peaks, sdr_peak);\n"
-+    "        if (scrgb) return clamp(mapped, 0.0, 1.0) * (sdr_white / 80.0);\n"
-+    "        return vanta_3fp_srgb_encode(mapped);\n"
-+    "    }\n"
-+    "    if (scrgb) {\n"
-+    "        if (trc == 0 || trc >= 4) decoded *= sdr_white;\n"
-+    "        return vanta_3fp_source_to_709(decoded, gamut) / 80.0;\n"
-+    "    }\n"
-+    "    if (trc == 3) decoded /= sdr_white;\n"
-+    "    return vanta_3fp_srgb_encode(vanta_3fp_source_to_709(decoded, gamut));\n"
-+    "}\n";
 diff --git a/src/swapchain.c b/src/swapchain.c
+index 47faf7b..2271408 100644
 --- a/src/swapchain.c
 +++ b/src/swapchain.c
-@@ -65,8 +65,13 @@
+@@ -65,8 +65,13 @@ void pl_swapchain_colorspace_hint(pl_swapchain sw, const struct pl_color_space *
          fix = *csp;
          // Ensure we have valid values set for all the fields
          // Empty color request is for passthrough
@@ -426,17 +446,3 @@ diff --git a/src/swapchain.c b/src/swapchain.c
      }
  
      impl->colorspace_hint(sw, &fix);
-diff --git a/src/d3d11/swapchain.c b/src/d3d11/swapchain.c
---- a/src/d3d11/swapchain.c
-+++ b/src/d3d11/swapchain.c
-@@ -209,6 +209,10 @@
-     IDXGISwapChain4 *swapchain4 = NULL;
-     bool ret = false;
-     bool is_hdr = pl_color_transfer_is_hdr(csp_map->out_csp.transfer);
-+    // scRGB 可以承载普通 SDR；空亮度元数据代表没有 HDR10 信息。
-+    if (csp_map->out_csp.transfer == PL_COLOR_TRC_SCRGB &&
-+        csp_map->out_csp.hdr.max_luma <= 0.0f)
-+        is_hdr = false;
-     DXGI_HDR_METADATA_HDR10 hdr10 = is_hdr ?
-         set_hdr10_metadata(&csp_map->out_csp.hdr) : (DXGI_HDR_METADATA_HDR10){ 0 };
- 

@@ -1,4 +1,15 @@
 {
+  "startup": {
+    "source": "testsrc2=size=3840x2160:rate=60",
+    "frames": 12,
+    "initial_threads": {"h264": 8, "hevc": 8, "vp9": 8, "mpeg2video": 4},
+    "encoders": {
+      "h264": ["-c:v", "libx264", "-preset", "ultrafast"],
+      "hevc": ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:pools=2:frame-threads=2"],
+      "vp9": ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "2M"],
+      "mpeg2video": ["-c:v", "mpeg2video", "-q:v", "4"]
+    }
+  },
   "cadence": {
     "source": "testsrc2=size=640x360:rate=120",
     "seconds": 18,
@@ -7,11 +18,30 @@
     "minimum_vo_drops": 32,
     "speeds": [1, 2]
   },
+  "burst": {
+    "seconds": 5,
+    "cases": [
+      {"name": "late-burst", "refresh": 30, "audio_speed": 6, "max_drops": 6},
+      {"name": "slow-output", "refresh": 5, "audio_speed": 1},
+      {"name": "slow-flip", "refresh": 5, "reported_refresh": 60, "audio_speed": 1},
+      {"name": "slow-catchup", "refresh": 15, "reported_refresh": 60, "audio_speed": 6}
+    ]
+  },
   "pool": {
+    "float_rgb": {
+      "source": "color=0x204060:size=1920x1080:rate=24,format=gbrpf32le",
+      "frames": 16
+    },
     "source": "color=0x204060:size=3840x2160:rate=30",
     "seconds": 24,
     "pixel_format": "yuv420p10le",
     "budgets_mib": [128, 100],
+    "reference_switch": [
+      {"name": "software", "mib": 256},
+      {"name": "limited", "mib": 128},
+      {"name": "external-skip", "mib": 256, "override_skip": true},
+      {"name": "user-queue", "mib": 256, "options": ["--vd-queue-enable=yes", "--vd-queue-max-samples=2", "--vd-queue-max-bytes=96MiB"]}
+    ],
     "seek_seconds": 2,
     "phases": [
       {"seconds": 4.5, "rates": {"pump": 100, "bound": 90, "starved": 0, "dropped": 8, "decoded": 36, "presented": 10, "upload": 0}},

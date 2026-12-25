@@ -1,19 +1,19 @@
 {
   "schema": 1,
-  "date": "2026-12-19",
+  "date": "2026-12-25",
   "retired_components": [
     "uosc_danmaku"
   ],
   "core": {
     "source": "tools/core-build/manifest.json",
-    "version": "v0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache",
+    "version": "v0.42.0-dev-gaf4a2cd74-vanta-cb1-hdrsubs-subcache",
     "ffmpeg": "FFmpeg 9.1.git-maxzr · libavcodec 63.31.102",
-    "libplacebo": "v7.391.0",
+    "libplacebo": "v7.420.0",
     "license": "GPL-2.0-or-later",
     "files": [
       {
         "path": "mpv.exe",
-        "sha256": "7dbddfd35b0bf93a6da3fa26488d8fccfecdaa8174460df0f17242f75b14a821"
+        "sha256": "0584c7bf27ab037f9dc4ac0204293c6b5c7ad9b7bdcec8f240bea6212499c44e"
       },
       {
         "path": "mpv.com",
@@ -21,7 +21,7 @@
       },
       {
         "path": "mpv-core.dll",
-        "sha256": "4238841e32c8b24171734817f855c257e93af35ee1c6301212892d3f595654e4"
+        "sha256": "dc90827fe0a0a135a4ccd3b5f2493455a6fe55190527b38f915e9f19752790fc"
       },
       {
         "path": "d3dcompiler_43.dll",
@@ -50328,6 +50328,6 @@
     "local_changes": "on_preloaded 当前文件 CPU 滤镜兼容选择；保留用户明确指定；不在首帧后自动改硬解",
     "merge_policy": "保留本地初始化时序，不恢复首帧后自动修改 hwdec",
     "default": "auto-safe",
-    "policy": "direct decoding for ordinary playback; auto-copy for known CPU filters before initialization; respect explicit backend; normal GPU surface copy retained"
+    "policy": "Ordinary playback prefers direct hardware decoding. Known CPU filters select auto-copy before initialization. Explicit backends take priority. Only verified D3D11 configurations allow bounded direct sampling or dynamic uploads. Other paths keep normal copies and uploads."
   }
 }

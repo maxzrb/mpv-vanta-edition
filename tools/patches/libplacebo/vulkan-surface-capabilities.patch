@@ -1,0 +1,15 @@
+diff --git a/src/vulkan/swapchain.c b/src/vulkan/swapchain.c
+index c4b6952..7cf69a1 100644
+--- a/src/vulkan/swapchain.c
++++ b/src/vulkan/swapchain.c
+@@ -558,7 +558,9 @@ static bool update_swapchain_info(struct priv *p, VkSwapchainCreateInfoKHR *info
+     };
+     VkPhysicalDeviceSurfaceInfo2KHR surface_info = {
+         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR,
+-        .pNext = &present_mode,
++        // 没有启用表面维护扩展时，不能附带按呈现模式查询的结构。
++        // 交换链维护依赖该扩展。基础查询仍会返回适用于全部模式的范围。
++        .pNext = p->has_swapchain_maintenance1 ? &present_mode : NULL,
+         .surface = p->surf,
+     };
+ #ifdef VK_EXT_full_screen_exclusive

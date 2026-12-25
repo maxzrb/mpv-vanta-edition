@@ -19,11 +19,5 @@ class Probe(api['Probe']):
         self.script.load()
 
 
-def create_player(args, name, executable=None):
-    probe = Probe()
-    try:
-        player = api['Player'](args, name, before_resume=probe.attach, executable=executable)
-        return player, probe
-    except BaseException:
-        probe.close()
-        raise
+def create_player(args, name, executable=None, *, idle=False):
+    return api['create_player'](args, name, executable, idle=idle, probe=Probe())

@@ -19,12 +19,13 @@ function M.plan(input, options)
     input, options = input or {}, options or {}
     local cores = math.max(1, math.floor(tonumber(input.cores) or 8))
     local max_threads = math.max(1, math.floor(tonumber(options.max_threads) or 32))
-    local reserve = math.max(0, math.floor(tonumber(options.reserve) or 4))
+    local reserve = math.floor(tonumber(options.reserve) or -1)
+    if reserve < 0 then reserve = input.heavy and 0 or math.min(4, math.floor(cores / 4)) end
     -- 3FP 的自适应路径从 floor 起步；硬件解码不进入这里。
     -- 线程预算先于 floor 生效，小机器不会为了凑 4 线程而越过预算。
     local requested_ceiling = math.floor(tonumber(input.ceiling) or 0)
     local ceiling = requested_ceiling > 0
-        and Clamp(requested_ceiling, 1, math.min(max_threads, MAXIMUM_THREADS))
+        and Clamp(requested_ceiling, 1, math.min(cores, max_threads, MAXIMUM_THREADS))
         or math.max(1, math.min(max_threads, MAXIMUM_THREADS, cores - reserve))
     local initial = math.min(
         math.max(1, math.floor(tonumber(input.initial) or MINIMUM_THREADS)), ceiling)
@@ -55,6 +56,47 @@ function M.frame_delay(input, options)
         if frame_delay <= math.min(8, math.ceil(math.sqrt(threads))) then frame_delay = 0 end
     end
     return frame_delay
+end
+
+-- 用解码后的每秒数据量选择首档，与编码名称无关。它只估计初始工作量，
+-- 实际是否继续升档仍取决于持续供帧缺口。首帧前信息不全时不猜测。
+function M.startup(input, options)
+    local plan = M.plan({cores = input.cores}, options)
+    plan.delay = 0
+    if not options.ladder then return plan end
+    local bytes = tonumber(input.frame_bytes) or 0
+    local fps = (tonumber(input.fps) or 0) * (tonumber(input.speed) or 1)
+    local rate = bytes * fps / 1048576
+    local budget = tonumber(input.budget) or 0
+    -- MPEG-2 的切片并行在 4K60 实测中从 4 增至 8 只会多耗 CPU。
+    -- 仅跳过中档预升，极重负载和播放中的持续供帧不足仍可用足预算。
+    local initial = input.codec == 'mpeg2video' and plan.initial or math.min(8, plan.ceiling)
+    if bytes == 0 then
+        -- MKV、MP4 常常没有预报像素格式。只用尺寸和帧率做保守起步，
+        -- 按每像素 4 字节估算首档内存，不推断位深、色彩或专用帧延迟。
+        local pixels = (tonumber(input.width) or 0) * (tonumber(input.height) or 0)
+        if plan.boundary > 0 then initial = math.min(initial, plan.boundary) end
+        if pixels * fps >= 3840 * 2160 * 48000 / 1001 and budget >= pixels * 4 * 4 * (8 + initial) then
+            plan.initial = initial
+        end
+        return plan
+    end
+    -- 预留参考帧及并行工作区。约 4K 4:2:0 8 位 60 帧起试 8 线程，
+    -- 约 4K 4:4:4 高位深 48 帧起再考虑用足进程允许的逻辑处理器。
+    if rate < 512 or budget < bytes * 4 * (8 + initial) then return plan end
+    local heavy = M.plan({cores = input.cores, heavy = true}, options)
+    if rate >= 2048 and budget >= bytes * 4 * (8 + heavy.ceiling) then
+        plan = heavy
+        plan.initial, plan.delay = plan.ceiling, 0
+    else
+        plan.initial = initial
+    end
+    if plan.boundary > 0 then plan.initial = math.min(plan.initial, plan.boundary) end
+    if not input.custom_delay then
+        plan.delay = M.frame_delay({codec = input.codec, width = input.width, height = input.height,
+            threads = plan.initial, budget = budget}, options)
+    end
+    return plan
 end
 
 local function NextRung(self, target)
@@ -122,11 +164,19 @@ function M.new(o)
             self.window = nil
             return nil
         end
-        local decoded = math.max(0, tonumber(s.decoded) or 0)
-        local presented = math.max(0, tonumber(s.presented) or 0)
-        if not self.window or decoded < self.window.decoded or presented < self.window.presented then
-            -- 任一计数回退后重新取样，本窗口的帧增量已经不可比较。
-            self.window = {now = now, decoded = decoded, presented = presented}
+        local decoded, presented = tonumber(s.decoded), tonumber(s.presented)
+        local speed = math.max(.01, tonumber(s.speed) or 1)
+        local source = tonumber(s.source_fps) or 0
+        if not decoded or not presented or decoded < 0 or presented < 0 or source <= 0 then
+            -- 诊断属性短暂不可读时没有供帧证据，不能把它当成零吞吐。
+            self:interrupt()
+            return nil
+        end
+        local sample = {now = now, decoded = decoded, presented = presented, speed = speed}
+        if not self.window or decoded < self.window.decoded or presented < self.window.presented
+            or speed ~= self.window.speed then
+            -- 变速后不能拿前一倍速下累积的帧数判定当前窗口。
+            self.window = sample
             self.verdict = 'hold'
             return nil
         end
@@ -134,13 +184,11 @@ function M.new(o)
         local decoded_delta = decoded - self.window.decoded
         local presented_delta = presented - self.window.presented
         local elapsed = math.max(1e-6, now - self.window.now)
-        self.window = {now = now, decoded = decoded, presented = presented}
+        self.window = sample
         if decoded_delta == 0 and presented_delta == 0 then
             self.verdict = 'hold'
             return nil
         end
-        local source = math.max(0, tonumber(s.source_fps) or 0)
-        local speed = math.max(.01, tonumber(s.speed) or 1)
         local demand = source * speed
         local decoded_fps = decoded_delta / elapsed
         -- 解码器供帧必须达到片源实际需求。VO 掉帧只说明呈现侧受限，

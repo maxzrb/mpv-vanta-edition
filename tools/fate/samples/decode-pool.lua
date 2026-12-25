@@ -7,13 +7,33 @@ local function Pressure(now, severe, healthy)
 end
 
 return {
+    -- 样本仅计算有效平面，源行对齐与缓冲区开销由核心另计。
+    sizes = {
+        {name = 'float32-rgb', w = 256, h = 256, format = 'gbrpf32le'},
+        {name = 'float32-rgba', w = 256, h = 256, format = 'gbrapf32'},
+        {name = 'float16-rgb', w = 256, h = 256, format = 'gbrpf16le'},
+        {name = 'rgba64', w = 256, h = 256, format = 'rgba64le'},
+        {name = 'rgb48', w = 256, h = 256, format = 'rgb48be'},
+        {name = 'gray16', w = 256, h = 256, format = 'gray16le'},
+        {name = 'nv12-odd', w = 3, h = 3, format = 'nv12', bpp = 12},
+        {name = 'alpha420-odd', w = 3, h = 3, format = 'yuva420p10le'},
+        {name = 'p012', w = 256, h = 256, format = 'p012le'},
+        {name = 'p210', w = 256, h = 256, format = 'p210le'},
+        {name = 'p416', w = 256, h = 256, format = 'p416le'},
+        {name = 'packed-10bit', w = 256, h = 256, format = 'x2rgb10', bpp = 32},
+        {name = 'unknown-layout', w = 256, h = 256, format = '', bpp = 0},
+    },
     plan = {
+        {name = '4k-float32-30', input = {w = 3840, h = 2160, fps = 30,
+            pixelformat = 'gbrpf32', average_bpp = 96}},
         {name = '4k10-30',
             input = {w = 3840, h = 2160, fps = 30, pixelformat = 'yuv420p10'}},
         {name = '4k8-30',
             input = {w = 3840, h = 2160, fps = 30, pixelformat = 'yuv420p'}},
         {name = '4k12-444-30',
             input = {w = 3840, h = 2160, fps = 30, pixelformat = 'yuv444p12'}},
+        {name = '4k12-444-48',
+            input = {w = 3840, h = 2160, fps = 48000 / 1001, pixelformat = 'yuv444p12'}},
         {name = '4k10-120',
             input = {w = 3840, h = 2160, fps = 120, pixelformat = 'yuv420p10'}},
         {name = '8k10-30',

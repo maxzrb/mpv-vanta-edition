@@ -77,11 +77,26 @@ class Frame:
         return (rgba[2], rgba[1], rgba[0], rgba[3]) if m['format'] == 87 else rgba
 
 
-def create_player(args, name, executable=None):
-    probe = Probe()
+def create_player(args, name, executable=None, *, idle=False, probe=None):
+    if probe is None:
+        probe = Probe()
+    player = None
     try:
-        player = Player(args, name, before_resume=probe.attach, executable=executable)
+        if not idle:
+            return Player(args, name, before_resume=probe.attach, executable=executable), probe
+        # 启动阶段会并发加载系统库。等脚本进入空闲再挂读回，仍须早于首次创建视频输出。
+        player = Player([*args, '--force-window=no', '--media-controls=no'], name, executable=executable)
+        deadline = time.monotonic() + 10
+        while not player.get('idle-active'):
+            if time.monotonic() >= deadline:
+                raise RuntimeError('播放器未进入空闲状态')
+            time.sleep(.01)
+        if player.get('current-vo'):
+            raise RuntimeError('挂载读回前已创建视频输出')
+        probe.attach(player.process)
         return player, probe
     except BaseException:
+        if player is not None:
+            player.close()
         probe.close()
         raise

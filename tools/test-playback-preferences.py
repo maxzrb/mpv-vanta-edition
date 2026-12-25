@@ -1,4 +1,5 @@
 """真实 mpv 验证用户选择、重启、局部回退、快速退出和多实例合并。"""
+import argparse
 import json
 from pathlib import Path
 import runpy
@@ -7,7 +8,14 @@ import shutil
 import tempfile
 import time
 
+from run_hidden import ensure_hidden_desktop
+
+ensure_hidden_desktop()
 ROOT = Path(__file__).resolve().parents[1]
+FATE = ROOT / 'tools/fate'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--mpv', type=Path, default=ROOT / 'mpv.exe')
+MPV = parser.parse_args().mpv.resolve(strict=True)
 OUT = Path(tempfile.mkdtemp(prefix='playback-preferences-', dir=ROOT/'tmp'))
 CONFIG = OUT/'config'
 for name in ('scripts', 'script-modules', 'script-opts'):
@@ -22,6 +30,8 @@ shutil.copy2(ROOT/'portable_config/script-opts/dyn_menu.conf', CONFIG/'script-op
 (CONFIG/'script-opts/persist_properties.conf').write_text('properties=volume,sub-font\nproperties_path=files/persistent_config.json\n', encoding='utf-8', newline='\n')
 Player = runpy.run_path(str(ROOT/'tools/validate-modernization.py'))['Player']
 MEDIA = ROOT/'tmp/modernization/validation/compat-hevc10.mkv'
+if not MEDIA.exists():
+    MEDIA = FATE/'samples/hdr10-reference.mkv'
 PREFS = CONFIG/'files/playback-preferences.json'
 GENERAL = CONFIG/'files/persistent_config.json'
 rows = []
@@ -37,7 +47,7 @@ def wait(getter, predicate=lambda v: v is not None, timeout=8):
     raise AssertionError(('等待状态超时',value))
 
 def start(name, *extra):
-    p=Player(['--config-dir='+str(CONFIG),'--gpu-api=d3d11','--ao=null','--pause=yes','--geometry=640x360',*extra,str(MEDIA)], 'playback-pref-'+name)
+    p=Player(['--config-dir='+str(CONFIG),'--gpu-api=d3d11','--ao=null','--pause=yes','--geometry=640x360',*extra,str(MEDIA)], 'playback-pref-'+name, executable=MPV, cwd=OUT)
     p.wait_video()
     wait(lambda:p.get('user-data/config-script-loader/loaded'))
     time.sleep(.1)
@@ -110,18 +120,49 @@ try:
 finally:stop(p)
 rows.append('硬解切换绑定也通过同一路径保存，原快捷键不改动')
 
+def transfer_menu(p):
+    def commands(items):
+        for item in items:
+            if item.get('cmd'):
+                yield item
+            if item.get('submenu'):
+                yield from commands(item['submenu'])
+
+    prefix = 'script-message-to playback_preferences toggle '
+    states = {}
+    for item in commands(p.get('menu-data') or []):
+        command = item['cmd'].split('#menu:', 1)[0].strip()
+        if command.startswith(prefix):
+            states[command[len(prefix):].strip()] = 'checked' in item.get('state', [])
+    return states
+
+
+case = json.loads((FATE/'samples/playback-transfer.json').read_text(encoding='utf-8'))
+report = []
 p=start('other-options')
 try:
     p.command('script-message-to','playback_preferences','set','video-sync','display-tempo')
     p.command('script-message-to','playback_preferences','toggle','hr-seek-framedrop')
-    p.command('script-message-to','playback_preferences','toggle','d3d11va-zero-copy')
-    expected=wait(lambda:read(PREFS),lambda d:all(k in d for k in ('video-sync','hr-seek-framedrop','d3d11va-zero-copy')))
+    modern = p.get('d3d11-stream-upload') is not None
+    options = case['options'] if modern else case['options'][:1]
+    if modern:
+        wait(lambda:transfer_menu(p),lambda d:all(d.get(k) is True for k in options))
+    else:
+        assert 'd3d11-stream-upload' not in wait(lambda:transfer_menu(p), lambda d:options[0] in d)
+    for key in options:
+        p.command('script-message-to','playback_preferences','toggle',key)
+    expected=wait(lambda:read(PREFS),lambda d:all(k in d for k in ('video-sync','hr-seek-framedrop',*options)))
+    wait(lambda:transfer_menu(p),lambda d:all(d.get(k)==expected[k] for k in options))
+    if modern:
+        report.append('toggle ' + ' '.join('on' if expected[k] else 'off' for k in options))
     p.command('set_property','video-sync','display-resample')
 finally:stop(p)
 assert read(PREFS)==expected
 p=start('other-options-restart')
 try:
-    for name in ('video-sync','hr-seek-framedrop','d3d11va-zero-copy'):assert p.get(name)==expected[name],(name,p.get(name),expected[name])
+    for name in ('video-sync','hr-seek-framedrop',*options):assert p.get(name)==expected[name],(name,p.get(name),expected[name])
+    if modern:
+        report.append('restart ' + ' '.join('on' if p.get(k) else 'off' for k in options))
     p.command('loadfile',str(MEDIA),'replace',-1,{'video-sync':'audio'})
     wait(lambda:p.get('video-sync'),lambda v:v=='audio')
     assert read(PREFS)['video-sync']==expected['video-sync']
@@ -131,9 +172,13 @@ finally:stop(p)
 rows.append('帧同步／跳转跳帧／零复制保存，临时同步调整不写回')
 
 original=PREFS.read_bytes();general=GENERAL.read_bytes()
-p=start('commandline','--hwdec=no','--video-sync=audio','--volume=7')
+p=start('commandline','--hwdec=no','--video-sync=audio','--volume=7',*(case['once'] if modern else []))
 try:
     assert p.get('hwdec-current')=='no' and p.get('video-sync')=='audio' and p.get('volume')==7
+    if modern:
+        report.append('commandline ' + ' '.join('on' if p.get(k) else 'off' for k in options))
+        assert report == (FATE/'ref/playback-transfer').read_text(encoding='utf-8').splitlines(), report
+        rows.append('传输菜单勾选与命令行覆盖一致，跨启动恢复两项独立开关')
 finally:stop(p)
 assert PREFS.read_bytes()==original and GENERAL.read_bytes()==general
 rows.append('命令行覆盖本次启动，退出不改已保存偏好')

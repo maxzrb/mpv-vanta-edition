@@ -1,0 +1,40 @@
+diff --git a/video/out/d3d11/ra_d3d11.c b/video/out/d3d11/ra_d3d11.c
+index b0906cd..1896f16 100644
+--- a/video/out/d3d11/ra_d3d11.c
++++ b/video/out/d3d11/ra_d3d11.c
+@@ -109,6 +109,7 @@ struct d3d_timer {
+     ID3D11Query *ts_start;
+     ID3D11Query *ts_end;
+     ID3D11Query *disjoint;
++    bool issued;     // 查询首次提交前不能读取结果
+     uint64_t result; // Latches the result from the previous use of the timer
+ };
+ 
+@@ -2081,6 +2082,10 @@ static uint64_t timer_get_result(struct ra *ra, ra_timer *ratimer)
+     if (FAILED(hr) || hr == S_FALSE || dj.Disjoint || !dj.Frequency)
+         return 0;
+ 
++    // 某些驱动偶尔返回倒序时间戳，但没有标记 Disjoint。
++    // 无符号相减会把这个无效样本累加到渲染预算中。
++    if (end < start)
++        return 0;
+     return timestamp_to_ns(end - start, dj.Frequency);
+ }
+ 
+@@ -2090,7 +2095,7 @@ static void timer_start(struct ra *ra, ra_timer *ratimer)
+     struct d3d_timer *timer = ratimer;
+ 
+     // Latch the last result of this ra_timer (returned by timer_stop)
+-    timer->result = timer_get_result(ra, ratimer);
++    timer->result = timer->issued ? timer_get_result(ra, ratimer) : 0;
+ 
+     ID3D11DeviceContext_Begin(p->ctx, (ID3D11Asynchronous *)timer->disjoint);
+     ID3D11DeviceContext_End(p->ctx, (ID3D11Asynchronous *)timer->ts_start);
+@@ -2104,6 +2109,7 @@ static uint64_t timer_stop(struct ra *ra, ra_timer *ratimer)
+     ID3D11DeviceContext_End(p->ctx, (ID3D11Asynchronous *)timer->ts_end);
+     ID3D11DeviceContext_End(p->ctx, (ID3D11Asynchronous *)timer->disjoint);
+ 
++    timer->issued = true;
+     return timer->result;
+ }
+ 

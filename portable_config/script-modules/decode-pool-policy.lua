@@ -30,49 +30,47 @@ local function Clamp(value, minimum, maximum)
     return math.max(minimum, math.min(maximum, value))
 end
 
-local function PixelBytes(format)
-    format = tostring(format or ''):lower()
-    if format == '' then return nil end
-    local bytes_per_sample
-    local depth = tonumber(format:match('p0*(%d+)'))
-    if format:find('p010', 1, true) or format:find('p016', 1, true) then
-        depth = format:find('p016', 1, true) and 16 or 10
-        bytes_per_sample = 2
-    elseif depth and depth > 8 then
-        bytes_per_sample = 2
-    else
-        bytes_per_sample = 1
-    end
-    local samples_per_pixel
-    if format:find('p010', 1, true) or format:find('p016', 1, true) then
-        samples_per_pixel = 1.5
-    elseif format:find('gray', 1, true) or format:find('yuv400', 1, true) then
-        samples_per_pixel = 1
-    elseif format:find('nv12', 1, true) or format:find('nv21', 1, true)
-        or format:find('420', 1, true) then
-        samples_per_pixel = 1.5
-    elseif format:find('422', 1, true) then
-        samples_per_pixel = 2
-    elseif format:find('444', 1, true) or format:find('gbr', 1, true)
-        or format:find('rgb', 1, true) then
-        samples_per_pixel = 3
-    else
-        return nil
-    end
-    local alpha = 0
-    if format:find('yuva', 1, true) or format:find('gbrap', 1, true)
-        or format:find('rgba', 1, true) then
-        alpha = bytes_per_sample
-    end
-    return samples_per_pixel * bytes_per_sample + alpha
-end
+-- 首帧前只有解复用器的格式名。半平面格式的编号不等于分量位深。
+local SEMIPLANAR = {
+    nv12 = '420', nv21 = '420', nv16 = '422', nv24 = '444', nv42 = '444',
+    p010 = '420', p012 = '420', p016 = '420',
+    p210 = '422', p212 = '422', p216 = '422',
+    p410 = '444', p412 = '444', p416 = '444',
+}
+local PACKED_BYTES = {
+    rgb24 = 3, bgr24 = 3, rgb48 = 6, bgr48 = 6,
+    rgba = 4, bgra = 4, argb = 4, abgr = 4, rgba64 = 8, bgra64 = 8,
+    rgb0 = 4, bgr0 = 4, ['0rgb'] = 4, ['0bgr'] = 4,
+    yuyv422 = 2, uyvy422 = 2, yvyu422 = 2,
+}
 
-function M.frame_bytes(width, height, format)
+function M.frame_bytes(width, height, format, average_bpp)
     width, height = tonumber(width), tonumber(height)
     if not width or not height or width <= 0 or height <= 0 then return end
-    local pixel_bytes = PixelBytes(format)
-    if not pixel_bytes then return end
-    return math.floor(width * height * pixel_bytes + .5)
+    local pixels = width * height
+    local bpp = tonumber(average_bpp)
+    -- 核心按平面存储位数报告 average-bpp，包含每个分量的对齐位和透明通道。
+    -- 奇数宽高的色度需独立向上取整。行跨度和分配开销仍由原生队列核算。
+    local reported = bpp and bpp > 0 and math.ceil(pixels * bpp / 8) or nil
+    if reported and width % 2 == 0 and height % 2 == 0 then return reported end
+
+    format = tostring(format or ''):lower():gsub('[bl]e$', '')
+    local semi = SEMIPLANAR[format]
+    local chroma = semi or format:match('^yuva?j?(%d%d%d)p')
+    local depth = tonumber(format:match('pf?(%d+)$') or format:match('^grayf?(%d+)$')) or 8
+    local bytes = depth > 16 and 4 or depth > 8 and 2 or 1
+    if semi then bytes = format:sub(1, 1) == 'p' and 2 or 1 end
+    if chroma == '420' or chroma == '422' or chroma == '444' then
+        local cw = chroma == '444' and width or math.ceil(width / 2)
+        local ch = chroma == '420' and math.ceil(height / 2) or height
+        local alpha = format:match('^yuva') and pixels or 0
+        return (pixels + alpha + 2 * cw * ch) * bytes
+    end
+    if reported then return reported end
+    if PACKED_BYTES[format] then return pixels * PACKED_BYTES[format] end
+    if format:match('^gray') or format:match('^yuv400') then return pixels * bytes end
+    if format:match('^gbrap') then return pixels * 4 * bytes end
+    if format:match('^gbrp') then return pixels * 3 * bytes end
 end
 
 function M.lookahead_frames(fps, seconds)
@@ -105,7 +103,7 @@ function M.plan(input, options)
     local width, height = tonumber(input.w), tonumber(input.h)
     local fps = tonumber(input.fps) or 30
     if not width or not height or width <= 0 or height <= 0 then return end
-    local bytes = M.frame_bytes(width, height, input.pixelformat)
+    local bytes = M.frame_bytes(width, height, input.pixelformat, input.average_bpp)
     if not bytes then return end
     local lookahead = M.lookahead_frames(fps,
         tonumber(options.lookahead_seconds) or .15)
@@ -161,8 +159,8 @@ function M.new_pool(o)
         last_now = 0,
     }
 
-    function self:limit()
-        return QueueLimit(self.bytes, self.frame_cap, self:budget())
+    function self:limit(frame_cap)
+        return QueueLimit(self.bytes, frame_cap or self.frame_cap, self:budget())
     end
 
     function self:budget()

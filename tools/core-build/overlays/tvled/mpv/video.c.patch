@@ -1,3 +1,5 @@
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index e8929b5..de3f548 100644
 --- a/video/out/gpu_next/video.c
 +++ b/video/out/gpu_next/video.c
 @@ -37,6 +37,11 @@
@@ -12,7 +14,7 @@
  #include "common/common.h"
  #include "common/stats.h"
  #include "misc/io_utils.h"
-@@ -143,6 +148,12 @@
+@@ -143,6 +148,12 @@ struct mppl_video {
      struct stats_ctx *stats;
      struct osd_state *osd;
      struct ra_ctx *ra_ctx;
@@ -25,9 +27,9 @@
      struct ra_hwdec_ctx hwdec_ctx;
      struct hwdec_slot hwdec;
      struct hwdec_slot el_hwdec;
-@@ -243,6 +254,9 @@
-     float corner_rounding;
-     bool inter_preserve;
+@@ -254,6 +265,9 @@ struct gl_next_opts {
+     struct pl_frame_interp_params frame_interp_params;
+ #endif
      bool cb1_stability;
 +    bool dovi_tunnel;
 +    bool dovi_interactive_osd;
@@ -35,9 +37,9 @@
      struct user_lut lut;
      struct user_lut image_lut;
      struct user_lut target_lut;
-@@ -293,6 +307,9 @@
-         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
-         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
+@@ -333,6 +347,9 @@ const struct m_sub_options gl_next_conf = {
+             OPT_FLOAT(frame_interp_params.motion.quality_radius), M_RANGE(0, 1)},
+ #endif
          {"cb1-stability", OPT_BOOL(cb1_stability)},
 +        {"dovi-tunnel", OPT_BOOL(dovi_tunnel)},
 +        {"dovi-tunnel-interactive-osd", OPT_BOOL(dovi_interactive_osd)},
@@ -45,9 +47,9 @@
          {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
          {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
          {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
-@@ -311,6 +328,9 @@
-         .background_blur_radius = 16.0f,
-         .inter_preserve = true,
+@@ -354,6 +371,9 @@ const struct m_sub_options gl_next_conf = {
+         .frame_interp_params = { PL_FRAME_INTERP_DEFAULTS },
+ #endif
          .cb1_stability = true,
 +        .dovi_tunnel = false,
 +        .dovi_interactive_osd = false,
@@ -55,7 +57,7 @@
          .image_subs_colorspace = IMAGE_SUBS_AUTO,
          .image_subs_hdr_peak = 0,
          .target_hint = -1,
-@@ -2340,6 +2360,102 @@
+@@ -2463,6 +2483,102 @@ static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image
      return true;
  }
  
@@ -158,7 +160,7 @@
  bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
                               const struct pl_swapchain_frame *swframe, int fb_depth,
                               const struct pl_color_space *hint,
-@@ -2518,6 +2634,53 @@
+@@ -2645,6 +2761,53 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
              update_hook_opts_dynamic(p, p->hooks[i], frame->current);
      }
  
@@ -212,7 +214,7 @@
      // 渲染当前解码帧的 CB1 曲线。插帧时由现有路径处理各帧混合。
      stats_time_start(p->stats, "render");
      // 续播时队列可同时包含两帧；单帧输出沿用 libplacebo 的最近帧选择。
-@@ -2566,6 +2729,10 @@
+@@ -2693,6 +2856,10 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
      // fall through
  
  done:
@@ -223,7 +225,7 @@
      if (!valid) // clear with purple to indicate error
          pl_tex_clear(gpu, swframe->fbo, (float[4]){ 0.5, 0.0, 1.0, 1.0 });
  
-@@ -3158,6 +3325,12 @@
+@@ -3290,6 +3457,12 @@ void mppl_video_uninit(struct mppl_video *p)
  {
      // Drain any in-flight uploads.
      pl_gpu_finish(p->gpu);
@@ -236,7 +238,7 @@
  
      for (int i = 0; i < 2; i++)
          pl_tex_destroy(p->gpu, &p->cb1_history.grid[i]);
-@@ -3210,6 +3383,9 @@
+@@ -3344,6 +3517,9 @@ struct mppl_video *mppl_video_init(struct mp_log *log, struct mpv_global *global
      p->log = log;
      p->stats = stats_ctx_create(p, global, "vo/gpu-next");
      p->ra_ctx = ctx->ra_ctx;

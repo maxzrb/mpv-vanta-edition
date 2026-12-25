@@ -1,0 +1,12 @@
+op desktop bilinear stream frames=12 pixels=0
+op desktop spline36 stream frames=12 pixels=0
+op hq-acm bilinear stream frames=12 pixels=0
+op hq-acm spline36 stream frames=12 pixels=0
+wild desktop bilinear direct frames=12 pixels=0
+wild desktop spline36 direct frames=12 pixels=0
+wild hq-acm bilinear direct frames=12 pixels=0
+wild hq-acm spline36 direct frames=12 pixels=0
+kaguya desktop bilinear direct frames=12 pixels=0
+kaguya desktop spline36 direct frames=12 pixels=0
+kaguya hq-acm bilinear direct frames=12 pixels=0
+kaguya hq-acm spline36 direct frames=12 pixels=0

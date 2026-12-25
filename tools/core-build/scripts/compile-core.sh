@@ -319,7 +319,7 @@ if [[ -z "$cuda_include" ]]; then
     exit 1
 fi
 
-log_step "构建 libplacebo 7.391.0"
+log_step "构建 libplacebo 7.420.0"
 cp "$repo/tools/core-build/vendor/vk.xml" "$tool/vk.xml"
 cat >"$tool/native.ini" <<EOF
 [binaries]
@@ -364,6 +364,25 @@ run_logged libplacebo-configure meson setup "$bld/libplacebo" "$src/libplacebo" 
 run_logged libplacebo-build ninja -C "$bld/libplacebo" -j"$jobs"
 run_logged libplacebo-install ninja -C "$bld/libplacebo" install
 
+# MSYS2 也提供同名静态库。明确指定刚生成的归档，防止 Meson
+# 选到工具链的旧库。系统库用链接名，避免展开带空格的 MSYS2 目录。
+pl_pc="$deps/libplacebo/lib/pkgconfig/libplacebo.pc"
+test -s "$deps/libplacebo/lib/libplacebo.a"
+pl_libs='-L${libdir} -lplacebo'
+pl_exact='${libdir}/libplacebo.a'
+while IFS= read -r line; do
+    if [[ $line == 'Libs: '* ]]; then
+        [[ $line == *"$pl_libs"* ]]
+        line=${line/"$pl_libs"/"$pl_exact"}
+        for lib in shlwapi version; do
+            line=${line//"$ucrt_win/lib/lib$lib.a"/-l$lib}
+        done
+    fi
+    printf '%s\n' "$line"
+done < "$pl_pc" > "$pl_pc.tmp"
+grep -Fq "$pl_exact" "$pl_pc.tmp"
+mv "$pl_pc.tmp" "$pl_pc"
+
 sdk="$dist/runtimes/ffmpeg/sdk"
 
 # 固定头文件与导入库，避免 pkg-config --static 展开 FFmpeg 的私有依赖。
@@ -395,7 +414,7 @@ cp "$overlay/vst3/af_vst3.c" "$overlay/vst3/vst3_host.h" "$src/mpv/audio/filter/
 cp "$overlay/tvled/mpv/tvled_mpv.c" "$overlay/tvled/mpv/tvled_mpv.h" \
     "$overlay/tvled/include/tvled_bridge.h" "$src/mpv/video/out/gpu_next/"
 log_step "构建 mpv"
-printf '%s\n' '0.42.0-dev-g1eab28e7b-vanta-cb1-hdrsubs-subcache' >"$src/mpv/MPV_VERSION"
+printf '%s\n' '0.42.0-dev-gaf4a2cd74-vanta-cb1-hdrsubs-subcache' >"$src/mpv/MPV_VERSION"
 cat >"$tool/pkgconfig/luajit.pc" <<EOF
 prefix=$ucrt_win
 multilib=lib
@@ -471,6 +490,8 @@ run_logged mpv-configure meson setup "$bld/mpv" "$src/mpv" \
     -Dcuda-interop=enabled \
     -Dshaderc=enabled \
     -Dspirv-cross=enabled
+# 安装目录下的静态库必须真正进入 mpv 链接命令，不能退回同名系统库。
+grep -Fq "$(cygpath -m "$deps/libplacebo/lib/libplacebo.a")" "$bld/mpv/build.ninja"
 run_logged mpv-build ninja -C "$bld/mpv" -j"$jobs"
 run_logged mpv-install ninja -C "$bld/mpv" install
 

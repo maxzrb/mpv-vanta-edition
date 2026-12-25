@@ -331,12 +331,25 @@ function MediaInfo:init()
 	self.bitrate_filter = { value = 0, time = 0, display = 0, mean = 0 }
 	-- 参考 Yaozhi 时间轴的失效缓存；静态格式不随每次动画重绘重复读取。
 	self.media_info, self.media_info_dirty = nil, true
+	-- 控件隐藏时只记失效，下次显示会重新采集。仍占有布局时须请求清屏。
+	local function refresh_visible()
+		if self.enabled and (self.layout_width > 0 or
+			(state.is_video and not state.is_idle and self:get_visibility() > 0)) then
+			request_render()
+		end
+	end
 	local function refresh()
 		self.media_info_dirty = true
-		request_render()
+		refresh_visible()
 	end
+	local last_params
+	self:observe_mp_property('video-params', 'native', function(_, params)
+		local previous = last_params
+		last_params = params
+		if not MediaFormatInfo.same_video_labels(previous, params) then refresh() end
+	end)
 	for _, property in ipairs({
-		'hwdec-current', 'video-params', 'video-frame-info/interlaced', 'video-codec',
+		'hwdec-current', 'video-frame-info/interlaced', 'video-codec',
 		'estimated-vf-fps', 'container-fps',
 		'audio-codec', 'audio-params', 'audio-channels', 'audio-out-params/format',
 		'current-tracks/video', 'current-tracks/audio', 'track-list', 'vid', 'aid',
@@ -345,9 +358,10 @@ function MediaInfo:init()
 	end
 	-- 实时码率与下载速度独立刷新，保留原有平滑和点击切换方式。
 	for _, property in ipairs({'video-bitrate', 'audio-bitrate', 'cache-speed', 'demuxer-via-network'}) do
-		self:observe_mp_property(property, 'native', function() request_render() end)
+		self:observe_mp_property(property, 'native', refresh_visible)
 	end
 	self:register_mp_event('file-loaded', function()
+		last_params = nil
 		-- 切换文件后重置平滑状态，避免沿用上一文件的码率
 		self.bitrate_filter.value = 0
 		self.bitrate_filter.time = 0

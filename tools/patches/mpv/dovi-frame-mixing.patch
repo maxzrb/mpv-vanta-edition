@@ -1,0 +1,26 @@
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -1636,14 +1636,20 @@
+     const struct gl_video_opts *opts = p->opts_cache->opts;
+     bool will_redraw = frame->display_synced && frame->num_vsyncs > 1;
+     bool cache_frame = will_redraw || frame->still || p->paused;
++    // RPU 与原帧一一对应。应在计算队列半径和时戳前停用两种混帧，
++    // 保留用户选择，退出 CB1 映射或 TV-led 请求后自动恢复。
++    const bool original_dovi = opts->interpolation && frame->current &&
++        frame->current->params.repr.dovi && !frame->current->params.no_dovi &&
++        (opts->cb1_sdr || opts->cb1_hdr10 || p->next_opts->dovi_tunnel);
+     bool can_interpolate = opts->interpolation && frame->display_synced &&
+-                           !frame->still && frame->num_frames > 1 && !p->paused;
++                           !frame->still && frame->num_frames > 1 && !p->paused &&
++                           !original_dovi;
+     double pts_offset = can_interpolate ? frame->ideal_frame_vsync : 0;
+     params.info_callback = info_callback;
+     params.info_priv = p;
+     params.skip_caching_single_frame = !cache_frame;
+     params.preserve_mixing_cache = p->next_opts->inter_preserve && !frame->still;
+-    if (frame->still || p->paused)
++    if (frame->still || p->paused || original_dovi)
+         params.frame_mixer = NULL;
+ #if PL_API_VER >= 418
+     if (!can_interpolate)

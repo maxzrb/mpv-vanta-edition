@@ -25,11 +25,16 @@ special={'auto-safe','auto-copy-safe','auto-unsafe','auto-copy-unsafe','no'}
 offered={e['policy'] for e in entries}
 assert compiled-set(ignored)==offered-special,(compiled-offered,offered-compiled-special)
 assert all(e['policy'] in compiled|special for e in entries)
-# 本轮不改变用户已整理的两套菜单。
+# 补帧两项另有三态菜单参考，其余视频滤镜与着色器仍须逐行保留。
 previous=subprocess.check_output(['git','show','HEAD:portable_config/input.conf'],cwd=ROOT).decode('utf-8')
 for title in ('着色器','视频滤镜'):
     pattern=re.compile(r'#(?:menu:|!)\s*'+title+r' > ')
-    assert [s for s in previous.splitlines() if pattern.search(s)]==[s for s in source.splitlines() if pattern.search(s)]
+    def preserved(text):
+        return [s for s in text.splitlines() if pattern.search(s)
+                and not re.match(r'^(?:ALT\+i|#)\s+script-message quality-interpolation(?: motion)?\s+#menu: 视频滤镜 > 补帧 > ',s)]
+    assert preserved(previous)==preserved(source)
+assert len(re.findall(r'^ALT\+i\s+script-message quality-interpolation\s+#menu: 视频滤镜 > 补帧 > ',source,re.M))==1
+assert len(re.findall(r'^#\s+script-message quality-interpolation motion\s+#menu: 视频滤镜 > 补帧 > ',source,re.M))==1
 config=OUT/'config'
 for name in ('scripts','script-modules','script-opts'):(config/name).mkdir(parents=True)
 for name in ('safe-file.lua','preference-store.lua','load-config-scripts.lua'):
@@ -99,12 +104,17 @@ try:
     wait(lambda:p.get('video-sync'),lambda v:v=='audio')
     p.command('script-message','decode-performance-hwdec','d3d11va-copy')
     wait(lambda:p.get('user-data/decode-performance/hwdec-policy'),lambda v:v=='d3d11va-copy')
+    wait(lambda:p.get('hwdec-current'),lambda v:v=='d3d11va-copy')
+    wait(lambda:p.get('vd-queue-enable'),lambda v:v is False)
     wait(lambda:selections(children(node(children(node(p.get('menu-data'),'视频')),'解码方式'))),lambda v:len(v)==1 and '"d3d11va-copy"' in v[0])
     p.command('script-message-to','uosc','test-hwdec-menu')
     ui=wait(lambda:p.get('user-data/hwdec-menu-test'))
     main=children(node(children(node(ui,'视频')),'解码方式'))
     assert [i['title'].strip() for i in main]==['自动硬解','自动硬解 · copy','D3D11VA','D3D11VA · copy','NVDEC','NVDEC · copy','Vulkan Video','Vulkan Video · copy','其他后端','软件解码']
-    assert node(main,'D3D11VA · copy')['icon']=='check'
+    # get_menu_items 返回选择状态，渲染菜单时才转换为单选图标。
+    selected = node(main,'D3D11VA · copy')
+    assert selected.get('checked') is True and selected.get('active') is True, selected
+    assert sum(item.get('checked') is True for item in main) == 1, main
     assert len(children(node(main,'其他后端')))==13
     p.command('set_property','geometry','1000x700');time.sleep(.2)
     p.command('show-text','')
@@ -116,6 +126,6 @@ try:
 finally:p.close()
 errors=[s for s in p.log.read_text(encoding='utf-8',errors='replace').splitlines() if '[e]' in s or '[f]' in s or 'Lua error:' in s]
 assert not errors,errors[:6]
-report=dict(passed=True,compiled_methods=sorted(compiled),excluded_methods=ignored,menu_choices=results,aliases_not_duplicated=True,protected_menus_unchanged=True,full_config_quality_temporary_sync_not_saved=True,screenshots=screens,limit='全部选项的保存／恢复在无片源状态验证；实际视频验证D3D11复制与临时同步，不代表每种显卡和互操作组合均可用',sources=['https://mpv.io/manual/master/#options-hwdec','https://raw.githubusercontent.com/mpv-player/mpv/master/video/decode/vd_lavc.c'])
+report=dict(passed=True,compiled_methods=sorted(compiled),excluded_methods=ignored,menu_choices=results,aliases_not_duplicated=True,protected_entries_except_interpolation_unchanged=True,full_config_quality_temporary_sync_not_saved=True,screenshots=screens,limit='全部选项的保存／恢复在无片源状态验证；实际视频验证D3D11复制与临时同步，不代表每种显卡和互操作组合均可用',sources=['https://mpv.io/manual/master/#options-hwdec','https://raw.githubusercontent.com/mpv-player/mpv/master/video/decode/vd_lavc.c'])
 (OUT/'results.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8',newline='\n')
 print('PASS 当前核心覆盖／双菜单／完整配置／临时同步与截图',OUT/'results.json',flush=True)

@@ -102,7 +102,11 @@ local function parse(text)
 end
 
 local mp = {}
+local visual_reads = 0
 function mp.get_property_native(key, default)
+    if key == 'video-params' or key == 'video-target-params' or key == 'glsl-shaders' then
+        visual_reads = visual_reads + 1
+    end
     if props[key] == nil then return default end
     return props[key]
 end
@@ -121,7 +125,12 @@ function mp.get_property(key, default)
     if value == nil then return default end
     return tostring(value)
 end
+local status_writes, shader_writes = 0, 0
+local refuse_motion=false
 function mp.set_property_native(key, value)
+    if refuse_motion and key=='interpolation' and value=='motion' then return nil,'拒绝运动补偿' end
+    if key:match('^user%-data/') then status_writes = status_writes + 1 end
+    if key == 'glsl-shaders' then shader_writes = shader_writes + 1 end
     props[key] = value
     return true
 end
@@ -262,6 +271,60 @@ line('default', q.state, adaptive().state, adaptive().superres_enabled,
     ai().state, tostring(ai().auto), #(props.vf or {}),
     props.scale, props.interpolation)
 
+-- 同一秒内的逐帧通知只改变无关元数据，切换输出时仍须立即更新状态。
+local function repeated_frames()
+    -- 先发送首次观察值，再单独统计稳定播放期间的重复读取。
+    trigger('video-target-params', props['video-target-params'])
+    trigger('video-params', props['video-params'])
+    status_writes, visual_reads = 0, 0
+    for frame = 1, 30 do
+        props['video-target-params'].par = 0 / 0
+        props['video-params']['scene-avg'] = frame
+        trigger('video-target-params', props['video-target-params'])
+        trigger('video-params', props['video-params'])
+        fire('video-reconfig')
+    end
+    return status_writes, visual_reads
+end
+local sdr_writes, sdr_reads = repeated_frames()
+props['video-target-params'].gamma = 'pq'
+trigger('video-target-params', props['video-target-params'])
+local blocked = quality().visual_effects.waiting
+local hdr_writes, hdr_reads = repeated_frames()
+props['video-target-params'] = {gamma = 'gamma2.4'}
+props['video-params']['scene-avg'] = nil
+trigger('video-target-params', props['video-target-params'])
+line('steady_frames', sdr_writes, blocked or 'nil', hdr_writes, quality().visual_effects.waiting or 'sdr')
+
+line('steady_reads', sdr_reads, hdr_reads)
+props['video-target-params'] = {gamma = 'scrgb', ['max-luma'] = 80}
+trigger('video-target-params', props['video-target-params'])
+props['inverse-tone-mapping'] = true
+trigger('inverse-tone-mapping', true)
+local inverse = quality().visual_effects.waiting
+props['inverse-tone-mapping'] = false
+trigger('inverse-tone-mapping', false)
+local restored = quality().visual_effects.waiting
+props['video-params']['dolby-vision-paired'] = true
+trigger('video-params', props['video-params'])
+local paired = quality().visual_effects.waiting
+props['video-params']['dolby-vision-paired'] = nil
+trigger('video-params', props['video-params'])
+local unpaired = quality().visual_effects.waiting
+props['video-target-params']['max-luma'] = 400
+trigger('video-target-params', props['video-target-params'])
+line('visual_route', inverse or 'sdr', restored or 'sdr', paired or 'sdr', unpaired or 'sdr',
+    quality().visual_effects.waiting or 'sdr')
+props['video-target-params'] = {gamma = 'gamma2.4'}
+trigger('video-target-params', props['video-target-params'])
+-- 外部着色器允许动态插入，输出校准仍在最后。自身写回的通知不能再触发重排。
+props['glsl-shaders'] = {'display-tune.glsl', 'external-a.glsl', 'external-b.glsl'}
+shader_writes = 0
+trigger('glsl-shaders', props['glsl-shaders'])
+trigger('glsl-shaders', props['glsl-shaders'])
+line('shader_order', table.concat(props['glsl-shaders'], '>'), shader_writes)
+props['glsl-shaders'] = {}
+trigger('glsl-shaders', props['glsl-shaders'])
 messages['quality-select']('fsrcnnx')
 messages['quality-select']('rife-dml')
 q = quality()
@@ -379,6 +442,117 @@ run_timers(13)
 q = quality()
 line('ai_warmup_timeout', ai().state, ai().warmup_phase,
     tostring(vf_has('quality-memc')), q.active.memc or 'nil')
+
+-- 旧核心没有运动接口时不得更改同步、卸下滤镜或偷偷改用轻量混帧。
+fresh_file()
+props['current-vo']='gpu-next'
+messages['quality-interpolation']('motion')
+line('motion_missing', quality().state, props.interpolation, props['video-sync'])
+props['option-info/motion-algo']={choices={'gather','visualize'}}
+props['current-vo']='gpu'
+messages['quality-interpolation']('motion')
+line('motion_wrong_vo', quality().state, props.interpolation, props['video-sync'])
+props['current-vo']='gpu-next'
+refuse_motion=true
+messages['quality-interpolation']('motion')
+refuse_motion=false
+line('motion_write_failed', quality().state, props.interpolation, props['video-sync'])
+messages['quality-interpolation']('motion')
+line('motion_on', props.interpolation, props['video-sync'], #props.vf)
+messages['quality-interpolation']()
+line('motion_light', props.interpolation, props['video-sync'], #props.vf)
+messages['quality-interpolation']('motion')
+messages['quality-disable']('vs-memc')
+line('motion_off', props.interpolation, props['video-sync'], #props.vf)
+props['video-sync']='display-vdrop'
+messages['quality-interpolation']('motion')
+props['video-sync']='display-tempo'
+messages['quality-interpolation']('motion')
+line('motion_external_sync', props.interpolation, props['video-sync'])
+messages['quality-interpolation']('motion')
+messages['quality-clear-filters']()
+line('motion_clear', props.interpolation, props['video-sync'])
+props['video-sync']='audio'
+messages['quality-interpolation']('motion')
+fire('end-file')
+line('motion_next', props.interpolation, props['video-sync'])
+
+-- 从内置模式换到 VS 时，失败要恢复原值，不能替用户改同步选项。
+messages['quality-ai']('state','off')
+fresh_file()
+local function vs_ready()
+    fire('log-message',{prefix='vapoursynth',level='debug',text='initialized.\n'})
+    fire('playback-restart')
+end
+local function vs_fail()
+    fire('log-message',{prefix='vapoursynth',level='error',text='初始化失败\n'})
+    run_timers(0.1)
+end
+local function modes(name)
+    line(name,props.interpolation,props['video-sync'],vf_has('quality-memc'),vf_has('quality-upscale'))
+end
+props.interpolation=true
+messages['quality-select']('mvt')
+vs_fail()
+modes('motion_vs_external')
+props.interpolation=false
+fresh_file()
+messages['quality-interpolation']('motion')
+messages['quality-select']('mvt')
+vs_fail()
+modes('motion_vs_fail')
+messages['quality-select']('mvt')
+vs_ready()
+modes('motion_vs_ready')
+refuse_motion=true
+messages['quality-interpolation']('motion')
+refuse_motion=false
+modes('motion_vs_refuse')
+messages['quality-interpolation']('yes')
+modes('motion_vs_light')
+messages['quality-interpolation']('motion')
+messages['quality-select']('uai-dml')
+vs_fail()
+modes('motion_unrelated_fail')
+messages['quality-select']('mvt')
+messages['quality-select']('uai-dml')
+vs_fail()
+modes('motion_vs_retry_fail')
+messages['quality-interpolation']('motion')
+messages['quality-interpolation']('yes')
+messages['quality-select']('mvt')
+props['video-sync']='display-tempo'
+vs_fail()
+modes('motion_vs_user_sync')
+messages['quality-disable']('vs-memc')
+modes('motion_vs_off')
+
+fresh_file()
+messages['upscale-rule']('base','fsrcnnx')
+messages['upscale-rule']('enabled','yes')
+messages['quality-adaptive']('state','on')
+messages['quality-adaptive']('tier','high')
+messages['quality-adaptive']('superres','on')
+-- 24 fps 的新画面和运动估计只按源帧率计算，合成按 60 Hz 计算。
+messages['quality-adaptive']('guard','on')
+props.interpolation='motion'
+props['display-sync-active']=true
+local function motion_budget(t,fresh,motion,redraw)
+    clock=t
+    props['time-pos']=t
+    props['vo-passes']={fresh={{avg=fresh*1000000}},motion={{avg=motion*1000000}},
+        redraw={{avg=redraw*1000000}}}
+    periodic[1].callback()
+end
+motion_budget(20,15,4,2)
+motion_budget(22,15,4,2)
+line('motion_budget_576',adaptive().guard_state,props.interpolation)
+motion_budget(24,3,22,4)
+line('motion_budget_840',adaptive().guard_state,props.interpolation)
+props.interpolation=false
+props['display-sync-active']=false
+props['vo-passes']=nil
+messages['quality-adaptive']('guard','off')
 
 local function shutdown()
     local callbacks = events.shutdown or {}

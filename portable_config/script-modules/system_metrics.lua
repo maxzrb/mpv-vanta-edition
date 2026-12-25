@@ -71,7 +71,7 @@ function M.close()
     previous, query, counter, warm = nil, nil, nil, false
     adapter_catalog = nil
 end
-function M.gpu(pid)
+function M.gpu(pid, engine_type, prime_only)
     if not query then
         local q, c = ffi.new('void *[1]'), ffi.new('void *[1]')
         if pdh.PdhOpenQueryA(nil, 0, q) ~= 0 then return nil end
@@ -82,7 +82,8 @@ function M.gpu(pid)
         counter = c[0]
     end
     if pdh.PdhCollectQueryData(query) ~= 0 then M.close(); return nil end
-    if not warm then warm = true; return nil, 'warming' end
+    -- 重新划定采样区间时只取基准值。前一个区间不属于这次统计，不能混入结果。
+    if prime_only or not warm then warm = true; return nil, 'warming' end
     local size, count = ffi.new('uint32_t[1]'), ffi.new('uint32_t[1]')
     local result = pdh.PdhGetFormattedCounterArrayA(counter, 0x200, size, count, nil)
     if result ~= -2147481646 or size[0] == 0 or size[0] > 16777216 then return nil end
@@ -93,7 +94,10 @@ function M.gpu(pid)
     for i = 0, tonumber(count[0]) - 1 do
         local item = items[i]
         if item.name ~= nil and item.value.status <= 1 then
-            samples[#samples + 1] = {name=ffi.string(item.name), value=tonumber(item.value.number)}
+            local name = ffi.string(item.name)
+            if not engine_type or name:match('_engtype_([^#]+)') == engine_type then
+                samples[#samples + 1] = {name=name, value=tonumber(item.value.number)}
+            end
         end
     end
     return M.aggregate(samples, pid)

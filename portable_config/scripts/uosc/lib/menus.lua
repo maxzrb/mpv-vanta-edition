@@ -305,7 +305,7 @@ local function open_reference_white_menu()
 	local kind = control.kind == 'hdr' and 'hdr' or 'sdr'
 	local value = tonumber(control.value)
 	local override = control.override or 'auto'
-	local label = kind == 'hdr' and 'HDR 输出峰值' or 'SDR 参考白'
+	local label = control.label or (kind == 'hdr' and 'HDR 输出峰值' or 'SDR 参考白')
 	local mode_label = kind == 'hdr' and 'HDR 输出' or 'SDR 输出'
 	local items = {
 		{title=mode_label, hint=label, selectable=false, muted=true, bold=true, separator=true},
@@ -343,9 +343,12 @@ mp.register_script_message('reference-white-custom', function()
 	end
 	local control = mp.get_property_native('user-data/color-target/reference_control', {}) or {}
 	local current = tonumber(control.value) and tostring(math.floor(control.value + .5)) or ''
+	local label = control.label or '输出峰值或 SDR 参考白'
+	local minimum = tonumber(control.minimum) or 10
+	local maximum = tonumber(control.maximum) or 10000
 	mp.commandv('script-message-to', 'uosc', 'close-menu')
 	input.get({
-		prompt='输入当前输出峰值或 SDR 参考白（10～10000 nit）',
+		prompt='输入' .. label .. '（' .. minimum .. '～' .. maximum .. ' nit）',
 		default_text=current,
 		submit=function(text)
 			mp.commandv('script-message', 'reference-white-set', text)
@@ -1162,12 +1165,12 @@ do
 			for _, item in ipairs(list) do
 				local title = trim(item.title or '')
 				local path = parents .. '/' .. (item.state_title or title)
-				-- 用户已整理的两套菜单保留现有呈现，不在此轮变更范围内。
-				if parents ~= '' or (title ~= '着色器' and title ~= '视频滤镜') then
+				-- 只对视频滤镜下的补帧组同步勾选，不改变点击后收起菜单的行为。
+				if path ~= '/着色器' and (parents ~= '/视频滤镜' or title == '补帧') then
 					if states[path] ~= nil then
 						item.checked = states[path]
 						item.active = item.checked
-						item.keep_open = true
+						if parents ~= '/视频滤镜/补帧' then item.keep_open = true end
 					end
 					if item.items then apply(item.items, path) end
 				end

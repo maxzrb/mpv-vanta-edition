@@ -16,7 +16,7 @@ EXCLUDED=[p.name for p in (ROOT/'portable_config/scripts').iterdir() if p.name n
 CONFIGS={}
 
 
-def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,mode='wcg',icc_profile=None,extra_args=None,force_redraw=False,post_configure=None):
+def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,mode='wcg',icc_profile=None,extra_args=None,force_redraw=False,post_configure=None,executable=None,load_after_init=False):
     if backend not in CONFIGS:
         CONFIGS[backend]=output['create_config']('pipeline-'+backend,exclude_scripts=EXCLUDED)
         if os.environ.get('MPV_PIPELINE_BASELINE'):
@@ -24,14 +24,15 @@ def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,m
     cfg=CONFIGS[backend]
     args=['--config-dir='+str(cfg),'--gpu-api='+backend,'--hwdec=no',
         '--pause=yes','--ao=null','--script-opts-append=color-target-pipeline=hq','--sid=no','--osd-level=0','--osd-bar=no','--osd-on-seek=no','--osc=no','--gpu-shader-cache=no',
-        '--geometry='+size,'--autofit='+size,'--autofit-smaller='+size,'--loop-file=inf',str(media)]
+        '--geometry='+size,'--autofit='+size,'--autofit-smaller='+size,'--loop-file=inf']
+    if not load_after_init:args.append(str(media))
     if os.environ.get('MPV_PIPELINE_NATIVE_RANGE'):
         args.extend(['--vf=format=fmt=yuv444p16:colorlevels=limited:convert=yes:force-scaler=zimg','--zimg-threads=1'])
     elif os.environ.get('MPV_PIPELINE_RANGE_NORMALIZE'):
         args.append('--vf=lavfi=[zscale=rangein=full:range=limited,format=yuv444p16le]:o=[threads=1]')
     args.extend(extra_args or [])
     p,probe=pipeline['create_player'](args,
-        'pipeline-'+name+'-'+backend,backend)
+        'pipeline-'+name+'-'+backend,backend,executable=executable,media=media if load_after_init else None)
     try:
         p.wait_video()
         # 软件场景固定在配置识别入口，不依赖诊断窗口被放到哪块显示器。

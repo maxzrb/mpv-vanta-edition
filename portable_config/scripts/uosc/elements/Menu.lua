@@ -1525,17 +1525,9 @@ function Menu:search_query_delete(event, word_mode)
 
 	local cursor, old_query = search.cursor, search.query
 	local head, tail = string.sub(old_query, 1, cursor), string.sub(old_query, cursor + 1)
-	local tail_cursor = 1
-
-	if word_mode then
-		tail_cursor = find_string_segment_bound(tail, 0, 1) + 1
-	else
-		-- The while loop is for skipping utf8 continuation bytes
-		while tail_cursor < #tail and tail:byte(tail_cursor) >= 0x80 and tail:byte(tail_cursor) <= 0xbf do
-			tail_cursor = tail_cursor + 1
-		end
-		tail_cursor = tail_cursor + 1
-	end
+	-- 删除整个字符，复用光标移动的 UTF-8 边界，不能只跳过首字节。
+	local tail_cursor = (word_mode and find_string_segment_bound(tail, 0, 1)
+		or utf8_next(tail, 0)) + 1
 
 	local new_query = head .. tail:sub(tail_cursor)
 	if new_query ~= old_query then

@@ -164,7 +164,7 @@ index b39d3f5..4115512 100644
  
  // Whether to prefer spdif wrapper over real decoders on next reinit.
 diff --git a/player/command.c b/player/command.c
-index ab2b30c..55fa9db 100644
+index 0248cb3..91d31dd 100644
 --- a/player/command.c
 +++ b/player/command.c
 @@ -775,6 +775,120 @@ static int mp_property_frame_drop_dec(void *ctx, struct m_property *prop,
@@ -288,7 +288,7 @@ index ab2b30c..55fa9db 100644
  static int mp_property_mistimed_frame_count(void *ctx, struct m_property *prop,
                                              int action, void *arg)
  {
-@@ -4733,6 +4847,15 @@ static const struct m_property mp_properties_base[] = {
+@@ -4765,6 +4879,15 @@ static const struct m_property mp_properties_base[] = {
      {"display-height", mp_property_display_resolution},
      {"decoder-frame-drop-count", mp_property_frame_drop_dec},
      {"frame-drop-count", mp_property_frame_drop_vo},
@@ -305,10 +305,10 @@ index ab2b30c..55fa9db 100644
      {"vo-presentation-delay", mp_property_vo_presentation_delay},
      {"percent-pos", mp_property_percent_pos},
 diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
-index 1f07c0e..fc4edeb 100644
+index bed9d7a..c18ca28 100644
 --- a/video/out/gpu_next/video.c
 +++ b/video/out/gpu_next/video.c
-@@ -116,6 +116,8 @@ struct mppl_video {
+@@ -124,6 +124,8 @@ struct mppl_video {
      struct hwdec_slot el_hwdec;
      struct timer_pool *sw_upload_timer;
      struct mp_pass_perf sw_upload_perf;
@@ -317,7 +317,7 @@ index 1f07c0e..fc4edeb 100644
  
      // Allocated DR buffers
      mp_mutex dr_lock;
-@@ -1014,6 +1016,10 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
+@@ -1130,6 +1132,10 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
              return false;
          }
          p->sw_upload_perf = timer_pool_measure(p->sw_upload_timer);
@@ -328,10 +328,10 @@ index 1f07c0e..fc4edeb 100644
      }
  
      // Update chroma location, must be done after initializing planes
-@@ -2164,6 +2170,8 @@ void mppl_video_perfdata(struct mppl_video *p, struct voctrl_performance_data *p
- {
+@@ -2620,6 +2626,8 @@ void mppl_video_perfdata(struct mppl_video *p, struct voctrl_performance_data *p
      copy_frame_info_to_mp(&p->perf_fresh, &perf->fresh, &p->hwdec.perf, &p->sw_upload_perf);
      copy_frame_info_to_mp(&p->perf_redraw, &perf->redraw, NULL, NULL);
+     copy_frame_info_to_mp(&p->perf_motion, &perf->motion, NULL, NULL);
 +    perf->upload_total_ns = p->upload_total_ns;
 +    perf->upload_count = p->upload_count;
  }
@@ -374,13 +374,13 @@ index 5ca16ce..bd46968 100644
  {
      mp_mutex_lock(&vo->in->lock);
 diff --git a/video/out/vo.h b/video/out/vo.h
-index 1ad5d69..5278b60 100644
+index 906f93d..bc86bea 100644
 --- a/video/out/vo.h
 +++ b/video/out/vo.h
 @@ -178,6 +178,8 @@ struct mp_frame_perf {
  
  struct voctrl_performance_data {
-     struct mp_frame_perf fresh, redraw;
+     struct mp_frame_perf fresh, redraw, motion;
 +    uint64_t upload_total_ns;
 +    uint64_t upload_count;
  };

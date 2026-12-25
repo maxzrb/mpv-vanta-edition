@@ -275,10 +275,12 @@ def real_mpv_fate():
         ]
         session.command('script-message', 'quality-adaptive', 'state', 'on')
         session.command('script-message', 'quality-adaptive', 'superres', 'on')
+        # 两条消息异步执行，第一条已经能产生 master-off，需要等第二条设置生效。
         adaptive = session.wait(
             lambda: session.get('user-data/adaptive-quality'),
             lambda value: isinstance(value, dict)
-            and value.get('enabled') is True and value.get('reason') == 'master-off',
+            and value.get('enabled') is True and value.get('reason') == 'master-off'
+            and value.get('superres_requested') is True,
             '自适应总开关门控',
         )
         lines.append(

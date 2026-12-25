@@ -1,0 +1,4 @@
+{
+  "options": ["d3d11va-zero-copy", "d3d11-stream-upload"],
+  "once": ["--d3d11va-zero-copy=yes", "--d3d11-stream-upload=yes"]
+}

@@ -120,7 +120,7 @@ def check(player, name, work, desktop, rounds, peers):
             cmd('keypress', 'ESC')
             wait(player, 'user-data/skip-editor/active', False)
             stats.append('dual=2,1 matcher=open editor=cancel')
-        elif name == 'hdr':
+        elif name in ('hdr', 'hdr-d3d11'):
             wait(player, 'video-params/gamma', 'pq')
             for choice in ('standard', 'hq'):
                 cmd('script-message', 'color-pipeline', choice)
@@ -280,7 +280,32 @@ def check(player, name, work, desktop, rounds, peers):
                 wait(player, 'hwdec-current', route)
                 wait(player, 'seeking', False)
                 assert abs(player.get('time-pos') - 1) < .06 and player.get('pause')
-            stats.append('decode=direct>cpu>copy>direct pts=kept')
+                if player.get('d3d11-stream-upload') is not None:
+                    # 用计时记录交叉核验菜单，防止解码切换后仍显示上一条路径。
+                    paths = ({'map frame (hwdec)': 'D3D11VA 常规复制',
+                              'map frame (hwdec) [D3D11VA direct]': 'D3D11VA 零复制'}
+                             if route == 'd3d11va' else
+                             {'upload frame': 'D3D11 常规上传',
+                              'upload frame [D3D11 stream]': 'D3D11 动态上传'})
+                    perf = wait(player, 'vo-passes', lambda v: v and v.get('fresh') and
+                                v['fresh'][0]['desc'] in paths)
+                    label = '最近一帧传输方式为 ' + paths[perf['fresh'][0]['desc']]
+                    cmd('set_property', 'user-data/quality-status', None)
+                    cmd('script-message', 'show-color-status')
+                    details = wait(player, 'user-data/quality-status', lambda d: d and d['view'] == 'quality-details')
+                    assert [item['title'] for item in details['items']
+                            if item['title'].startswith('最近一帧传输方式为 ')] == [label], details
+                    cpu = [item['title'] for item in details['items'] if item['title'].startswith('软解请求 ')]
+                    if route == 'no':
+                        budget = player.get('user-data/decode-performance')
+                        available = budget['logical-processors']
+                        cap = min(32, available - min(4, available // 4))
+                        assert cpu == [f'软解请求 {min(4, cap)} 线程，自动上限 {cap}，可用逻辑处理器 {available}']
+                    else:
+                        assert cpu == [], cpu
+                    wait(player, MENU + 'type', 'quality-details')
+                    close_menu()
+            stats.append('decode=direct>cpu>copy>direct pts=kept cpu-budget=software-only')
         elif name == 'window-return':
             setting('window-maximized', True)
             setting('fullscreen', True)
@@ -303,7 +328,7 @@ def check(player, name, work, desktop, rounds, peers):
             setting('window-minimized', False)
             wait(player, 'pause', True)
             stats.append('minimize=auto-resume manual-pause=kept')
-        elif name == 'color-transition':
+        elif name in ('color-transition', 'color-transition-d3d11'):
             wait(player, 'video-params/gamma', 'pq')
             load_media(video)
             wait(player, 'video-params/gamma', 'bt.1886')
@@ -1603,7 +1628,7 @@ def check(player, name, work, desktop, rounds, peers):
             assert player.get('vf') == external_vf
             assert player.get('glsl-shaders') == external_shaders
             stats.append('manual-fsrcnnx=on>off extra-vf+shader=kept')
-        elif name == 'split-clear-ownership':
+        elif name in ('split-clear-ownership', 'split-clear-ownership-d3d11'):
             cmd('vf', 'add', '@ext-hflip:lavfi=[hflip]')
             cmd('vf', 'add', 'vflip')
             cmd('change-list', 'glsl-shaders', 'append', '~~/shaders/color/color_alt_rgb.glsl')
@@ -2178,23 +2203,31 @@ def check(player, name, work, desktop, rounds, peers):
                     str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-v', 'error', '-i', str(image),
                     '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
                 ], timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+                # 取画面中央一半，避开菜单遮罩、uosc 和 OSD；纯色块中心可能三通道均已饱和。
                 pixels = []
-                for y in range(height // 2 - 8, height // 2 + 8):
-                    for x in range(width // 2 - 8, width // 2 + 8):
-                        offset = (y * width + x) * 3
-                        pixels.extend(raw[offset:offset + 3])
+                for y in range(height // 4, 3 * height // 4):
+                    offset = (y * width + width // 4) * 3
+                    pixels.extend(raw[offset:offset + (width // 2) * 3])
                 return sum(pixels) / len(pixels)
 
             cmd('script-message', 'color-pipeline', 'hq')
             display('wcg', False)
             cmd('script-message', 'color-select', 'sdr')
-            wait(player, state + 'mode', lambda value: value in ('sdr', 'sdr-acm'))
+            wait(player, state + 'mode', 'sdr-acm')
             wait(player, state + 'reference_control/kind', 'sdr')
-            wait(player, state + 'reference_control/property', 'hdr-reference-white')
+            wait(player, state + 'reference_control/property', 'hq-3fp-sdr-peak')
+            wait(player, state + 'reference_control/label', 'HDR→SDR 映射白')
+            if i:
+                # 上轮保留了自定义映射白，先验证跨轮保存，再显式回到自动。
+                wait(player, state + 'reference_control/override', 130)
+                wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 130)
+                cmd('script-message', 'reference-white-auto')
+            wait(player, state + 'reference_control/override', 'auto')
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 203)
             cmd('set_property', 'osd-level', 0)
-            # 用跨度足够的两个参考白取值核对真实像素变化，1 nit 的差异不作为像素门槛。
+            # 跨度足够的两个映射白位应改变高光压缩；1 nit 的差异不作为像素门槛。
             cmd('script-message', 'reference-white-set', '40')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 40)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 40)
             baseline_brightness = screenshot_brightness('sdr-40')
             select('画面 > HDR', '输出峰值／参考白…')
             wait(player, MENU + 'type', 'reference-white')
@@ -2219,32 +2252,32 @@ def check(player, name, work, desktop, rounds, peers):
             close_menu()
 
             cmd('script-message', 'reference-white-set', '120')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
             wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 120)
             wait(player, state + 'reference_control/value', lambda value: float(value) == 120)
             wait(player, state + 'reference_control/override', 120)
             cmd('script-message', 'reference-white-set', '200')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 200)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 200)
+            assert float(player.get('hdr-reference-white')) == 80
             changed_brightness = screenshot_brightness('sdr-200')
-            assert abs(changed_brightness - baseline_brightness) > 2, (
+            assert abs(changed_brightness - baseline_brightness) > .5, (
                 baseline_brightness, changed_brightness)
             cmd('script-message', 'reference-white-set', '120')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 120)
             cmd('keypress', 'Ctrl+Up')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 121)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 121)
             cmd('keypress', 'Ctrl+Down')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 120)
 
             cmd('script-message-to', 'uosc', 'reference-white-menu')
             wait(player, MENU + 'type', 'reference-white')
             time.sleep(.1)
             choose_reference('+1 nit')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 121)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 121)
             wait(player, MENU + 'type', 'reference-white')
             time.sleep(.1)
             close_menu()
             cmd('keypress', 'Ctrl+Down')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 120)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 120)
 
             cmd('script-message-to', 'uosc', 'reference-white-custom')
             wait(player, 'user-data/mpv/console/open', True)
@@ -2253,15 +2286,14 @@ def check(player, name, work, desktop, rounds, peers):
             for key in '130':
                 cmd('keypress', key)
             cmd('keypress', 'ENTER')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 130)
             wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 130)
             wait(player, 'user-data/mpv/console/open', False)
             cmd('script-message', 'reference-white-auto')
-            wait(player, 'hdr-reference-white', 'auto')
-            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 80)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 203)
             wait(player, state + 'reference_control/override', 'auto')
+            assert float(player.get('hdr-reference-white')) == 80
             cmd('script-message', 'reference-white-set', '130')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 130)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 130)
 
             display('hdr', True)
             cmd('script-message', 'color-select', 'hdr')
@@ -2286,14 +2318,15 @@ def check(player, name, work, desktop, rounds, peers):
             display('wcg', False)
             cmd('script-message', 'color-select', 'sdr')
             wait(player, state + 'reference_control/kind', 'sdr')
-            wait(player, 'hdr-reference-white', lambda value: float(value) == 130)
+            wait(player, 'hq-3fp-sdr-peak', lambda value: float(value) == 130)
+            assert float(player.get('hdr-reference-white')) == 80
             display('hdr', True)
             cmd('script-message', 'color-select', 'hdr')
             wait(player, state + 'reference_control/kind', 'hdr')
             wait(player, 'target-peak', lambda value: float(value) == 850)
             saved = json.loads(prefs.read_text(encoding='utf-8'))['custom']
             assert saved['sdr_white'] == 130 and saved['hdr_peak'] == 850, saved
-            stats.append('SDR=130 HDR=850 Ctrl+T=menu step=+1/-1 auto=ok custom=130 keys=Ctrl+Up/Down pixels=changed')
+            stats.append('SDR=130 ACM-white=80 auto=203 HDR=850 Ctrl+T=menu step=+1/-1 custom=130 keys=Ctrl+Up/Down pixels=changed')
         elif name == 'color-save-conflict':
             # 先正常创建偏好，再占用文件，验证画面、菜单和磁盘一致回滚。
             import win32file
@@ -2333,7 +2366,7 @@ def check(player, name, work, desktop, rounds, peers):
             wait(player, 'user-data/color-target/custom/contrast', 0)
             assert player.get('contrast') == 0 and json.loads(prefs.read_bytes())['custom']['contrast'] == 0
             stats.append('contrast=1 locked=rollback stability=rollback disk=kept retry=2 reset=0')
-        elif name == 'pipeline-contrast-carry':
+        elif name in ('pipeline-contrast-carry', 'pipeline-contrast-carry-d3d11'):
             wait(player, 'video-params/gamma', 'pq')
             cmd('vf', 'add', '@pipe-keep:lavfi=[hflip]')
             cmd('change-list', 'glsl-shaders', 'append', '~~/shaders/color/color_alt_rgb.glsl')
@@ -2413,7 +2446,7 @@ def worker(work, name, desktop, rounds, peers):
             '--gpu-api=' + case['api'], '--gpu-context=' + case['context'], '--force-window=immediate',
             '--script-opts-append=webui-disable=yes', '--script-opts-append=window_foreground-enabled=no',
             '--no-ytdl', '--input-media-keys=no', '--focus-on=never', '--no-border', '--no-fullscreen', '--geometry=960x540',
-            '--screenshot-format=png', '--hwdec=' + case['hwdec'], str(FATE / case['sample'])]
+            '--screenshot-format=png', '--hwdec=' + case.get('initial_hwdec', case['hwdec']), str(FATE / case['sample'])]
     if name == 'cb1-controls':
         args.insert(0, '--msg-level=vo/gpu-next=trace,vo/gpu-next/libplacebo=error')
         (config / 'files/dv-map-preferences.json').write_text('{"mode":"static"}', encoding='utf-8')
@@ -2460,7 +2493,8 @@ def worker(work, name, desktop, rounds, peers):
                 'mode': 'wcg', 'identity': 'fate-reference', 'sdr_white_nits': 80, 'bits': 8,
             })
             wait(reopened, 'user-data/color-target/reference_control/kind', 'sdr')
-            wait(reopened, 'hdr-reference-white', lambda value: float(value) == 130)
+            wait(reopened, 'hq-3fp-sdr-peak', lambda value: float(value) == 130)
+            assert float(reopened.get('hdr-reference-white')) == 80
             reopened.command('set_property', 'user-data/display-info', {
                 'uid': 'fate-reference', 'hdr-status': 'on', 'hdr-supported': True,
                 'bit-depth': 10, 'max-luminance': 1000, 'min-luminance': .005,

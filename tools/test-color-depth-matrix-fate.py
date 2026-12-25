@@ -341,7 +341,7 @@ def presentation_target(player, expected, label):
     raise AssertionError((label, player.get('video-target-params')))
 
 
-def fp16_lines(sample, executable):
+def fp16_lines(sample, executable, backends):
     lines = []
     presentation = []
     for chroma, depths in sample['fp16_presentation_depths'].items():
@@ -353,10 +353,9 @@ def fp16_lines(sample, executable):
                     case for case in sample['_sources']
                     if case['name'] == source_name(chroma, depth, color_range)
                 ))
-    for backend in ('d3d11', 'vulkan'):
+    for backend in backends:
         reader = 'gpu-readback.py' if backend == 'd3d11' else 'gpu-readback-vulkan.py'
         api = runpy.run_path(str(ROOT / 'tools' / reader))
-        first = presentation[0]
         args = [
             '--no-config', '--config-dir=' + str(OUT / ('fp16-' + backend)),
             '--load-scripts=no', '--load-auto-profiles=no', '--vo=gpu-next',
@@ -380,15 +379,12 @@ def fp16_lines(sample, executable):
         else:
             args.extend(['--target-trc=scrgb'])
         expected_target = ('rgba16hf', 'scrgb')
-        player, probe = api['create_player'](
-            [*args, str(first['media'])],
-            f'color-depth-matrix-{backend}',
-            executable=executable,
-        )
+        player, probe = api['create_player'](args, f'color-depth-matrix-{backend}',
+                                             executable=executable, idle=True)
         try:
-            for index, case in enumerate(presentation):
-                if index:
-                    player.command('loadfile', str(case['media']), 'replace')
+            for case in presentation:
+                reply = player.command('loadfile', str(case['media']), 'replace')
+                assert reply['error'] == 'success', reply
                 print(f'读回 {backend} {case["name"]}', flush=True)
                 wait_path(player, case['media'])
                 presentation_target(player, expected_target, (case['name'], backend))
@@ -444,10 +440,12 @@ def fp16_lines(sample, executable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mpv', type=lambda path: Path(path).resolve(), default=ROOT / 'mpv.exe')
+    parser.add_argument('--backend', choices=('d3d11', 'vulkan'), help='仅验证指定输出后端，默认两个后端都验证')
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'metadata-config').mkdir(exist_ok=True)
-    for backend in ('d3d11', 'vulkan'):
+    backends = (args.backend,) if args.backend else ('d3d11', 'vulkan')
+    for backend in backends:
         (OUT / ('fp16-' + backend)).mkdir(exist_ok=True)
     sample = json.loads((FATE / 'samples' / (NAME + '.json')).read_text(encoding='utf-8'))
     cases = source_cases(sample)
@@ -472,11 +470,16 @@ def main():
     sample['_sources'] = cases
     lines = []
     lines.extend(metadata_lines(sample, args.mpv))
-    lines.extend(fp16_lines(sample, args.mpv))
+    lines.extend(fp16_lines(sample, args.mpv, backends))
     actual = '\n'.join(lines) + '\n'
     actual_path = OUT / ('actual-' + hashlib.sha256(str(args.mpv).encode()).hexdigest()[:12] + '.txt')
+    if args.backend:
+        actual_path = actual_path.with_stem(actual_path.stem + '-' + args.backend)
     actual_path.write_text(actual, encoding='utf-8', newline='\n')
     reference = (FATE / 'ref' / NAME).read_text(encoding='utf-8')
+    if args.backend:
+        reference = ''.join(r for r in reference.splitlines(keepends=True)
+                            if r.startswith('decode ') or r.split()[1] == args.backend)
     if actual != reference:
         raise SystemExit(''.join(difflib.unified_diff(
             reference.splitlines(keepends=True), actual.splitlines(keepends=True),

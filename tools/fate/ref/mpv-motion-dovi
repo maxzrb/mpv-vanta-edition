@@ -1,0 +1,12 @@
+d3d11va sdr motion cb1-sdr=yes original
+d3d11va sdr motion cb1-sdr=no motion
+no sdr yes cb1-sdr=yes original
+no sdr yes cb1-sdr=no yes
+no hdr10 motion cb1-hdr10=yes original
+no hdr10 motion cb1-hdr10=no motion
+d3d11va hdr10 yes cb1-hdr10=yes original
+d3d11va hdr10 yes cb1-hdr10=no yes
+d3d11va tv-led motion dovi-tunnel=yes original
+d3d11va tv-led motion dovi-tunnel=no motion
+d3d11va tv-led yes dovi-tunnel=yes original
+d3d11va tv-led yes dovi-tunnel=no yes

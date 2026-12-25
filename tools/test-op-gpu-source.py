@@ -1,5 +1,5 @@
 """真实 4K AV1 12bit444 样片的解码至 GPU 源平面一致性验证。"""
-import json,runpy,subprocess,hashlib,struct
+import argparse,json,runpy,subprocess,hashlib,struct
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -9,14 +9,22 @@ POSITION=5
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source',type=Path,default=SOURCE,help='4K 12 位 4:4:4 OP 原片路径')
+    parser.add_argument('--mpv',type=Path,default=ROOT/'mpv.exe',help='待测便携播放器')
+    parser.add_argument('--backend',choices=('d3d11','vulkan'),help='只检查指定后端，默认依次检查两者')
+    args=parser.parse_args()
+    source=args.source.resolve(strict=True)
+    executable=args.mpv.resolve(strict=True)
     raw=OUT/'op-color-frame.yuv'
     subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-threads','1',
-                    '-ss',str(POSITION),'-i',str(SOURCE),'-frames:v','1','-pix_fmt','yuv444p12le','-f','rawvideo',str(raw)],check=True,timeout=120)
+                    '-ss',str(POSITION),'-i',str(source),'-frames:v','1','-pix_fmt','yuv444p12le','-f','rawvideo',str(raw)],check=True,timeout=120)
     decoded=raw.read_bytes();plane_size=3840*2160*2
     assert len(decoded)==plane_size*3
     results=[]
-    for backend in ('d3d11','vulkan'):
-        rows,status=t['capture'](SOURCE,'op-source',backend,size='1024x576',seek_time=POSITION)
+    for backend in ((args.backend,) if args.backend else ('d3d11','vulkan')):
+        rows,status=t['capture'](source,'op-source',backend,size='1024x576',seek_time=POSITION,
+                                 executable=executable,load_after_init=True,extra_args=['--stop-screensaver=no'])
         planes=[r for r in rows if r[0]['phase']=='input' and r[0]['format']==56 and r[0]['width']==3840 and r[0]['height']==2160][:3]
         assert len(planes)==3
         digests=[]

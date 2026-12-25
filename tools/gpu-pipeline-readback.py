@@ -55,7 +55,16 @@ class Probe(api['Probe']):
         return entries
 
 
-def create_player(args,name,backend='d3d11'):
-    probe=Probe(backend)
-    try:return api['Player'](args,name,before_resume=probe.attach),probe
-    except BaseException:probe.close();raise
+def create_player(args,name,backend='d3d11',executable=None,*,media=None):
+    player,probe=api['create_player'](args,name,executable,idle=media is not None,probe=Probe(backend))
+    if media is None:
+        return player,probe
+    try:
+        result=player.command('loadfile',str(media),'replace')
+        if result['error']!='success':
+            raise RuntimeError(result)
+        return player,probe
+    except BaseException:
+        player.close()
+        probe.close()
+        raise

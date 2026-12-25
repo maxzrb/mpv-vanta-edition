@@ -1,0 +1,9 @@
+[
+  ["multi-tap", "cscale", "ewa_lanczossharp"],
+  ["spline36", "cscale", "spline36"],
+  ["bilinear", "cscale", "bilinear"],
+  ["hook", "glsl-shaders", ["{shader}"]],
+  ["no-hook", "glsl-shaders", []],
+  ["disabled", "d3d11va-zero-copy", false],
+  ["enabled", "d3d11va-zero-copy", true]
+]

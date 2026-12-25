@@ -1,4 +1,5 @@
 diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+index 291efa4..11553d8 100644
 --- a/video/out/gpu_next/video.c
 +++ b/video/out/gpu_next/video.c
 @@ -22,6 +22,8 @@
@@ -10,7 +11,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
  #include <libplacebo/colorspace.h>
  #include <libplacebo/options.h>
  #include <libplacebo/renderer.h>
-@@ -114,6 +116,26 @@
+@@ -114,6 +116,26 @@ struct scene_light {
      bool vivid;
  };
  
@@ -37,7 +38,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
  struct mppl_video {
      struct mp_log *log;
      struct mpv_global *global;
-@@ -145,6 +167,7 @@
+@@ -145,6 +167,7 @@ struct mppl_video {
      struct mp_osd_res osd_res;
      struct overlay_state osd_state;
  
@@ -45,31 +46,31 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      struct pl_3fp_scene held_scene;
      // 未来帧也可能已入队，交换链提示按当前帧号查询，独立于帧映射的生命周期。
      struct {
-@@ -218,6 +241,7 @@
-     float background_blur_radius;
-     float corner_rounding;
-     bool inter_preserve;
+@@ -229,6 +252,7 @@ struct gl_next_opts {
+     int frame_interp_visualize;
+     struct pl_frame_interp_params frame_interp_params;
+ #endif
 +    bool cb1_stability;
      struct user_lut lut;
      struct user_lut image_lut;
      struct user_lut target_lut;
-@@ -267,6 +291,7 @@
-         {"background-blur-radius", OPT_FLOAT(background_blur_radius)},
-         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
-         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
+@@ -307,6 +331,7 @@ const struct m_sub_options gl_next_conf = {
+         {"motion-quality-radius",
+             OPT_FLOAT(frame_interp_params.motion.quality_radius), M_RANGE(0, 1)},
+ #endif
 +        {"cb1-stability", OPT_BOOL(cb1_stability)},
          {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
          {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
          {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
-@@ -284,6 +309,7 @@
-         .border_background = BACKGROUND_COLOR,
-         .background_blur_radius = 16.0f,
-         .inter_preserve = true,
+@@ -327,6 +352,7 @@ const struct m_sub_options gl_next_conf = {
+ #if PL_API_VER >= 418
+         .frame_interp_params = { PL_FRAME_INTERP_DEFAULTS },
+ #endif
 +        .cb1_stability = true,
          .image_subs_colorspace = IMAGE_SUBS_AUTO,
          .image_subs_hdr_peak = 0,
          .target_hint = -1,
-@@ -1518,6 +1544,7 @@
+@@ -1628,6 +1654,7 @@ static struct pl_3fp_scene *read_3fp_scene(const struct mp_image *img, struct fr
  
  static void reset_queue(struct mppl_video *p)
  {
@@ -77,7 +78,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      pl_queue_reset(p->queue);
      p->last_pts = 0.0;
      p->last_id = 0;
-@@ -1888,9 +1915,325 @@
+@@ -2011,10 +2038,326 @@ struct cb1_frame_plan {
      struct pl_frame image;
      struct cb1_hdr10_expert_plan hdr10;
      struct dvbridge_color sdr_source;
@@ -86,7 +87,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      const char *rpu_source;
      const char *fallback;
  };
-+
+ 
 +// 比较重塑前的空间样本。软解通常为三个平面，P010 硬解为 Y 和交错 UV。
 +// 每帧仅更新小纹理，正常渐变和稳定帧不做同步读回。
 +static bool cb1_grid(struct mppl_video *p, const struct pl_frame *src, int slot)
@@ -400,10 +401,11 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
 +        }
 +    }
 +}
- 
++
  static bool apply_cb1_linear_trim(pl_shader sh, const void *creative,
                                    enum pl_color_primaries primaries)
-@@ -1946,9 +2289,12 @@
+ {
+@@ -2069,9 +2412,12 @@ static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image
          frame_plan->image.repr.dovi = &mapped->dovi;
          // 沿用普通 SDR 的有效黑位，自动黑位由同一渲染路径推导。
          target->color.hdr.max_luma = peak;
@@ -416,7 +418,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
          MP_TRACE(p, "CB1 SDR mapping: %.0f nit, gamma %.1f, L1=%d FEL=%d\n",
                   peak, gamma, mapped->color.hdr.max_pq_y > 0, el != NULL);
          return true;
-@@ -1966,6 +2312,7 @@
+@@ -2089,6 +2435,7 @@ static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image
          return false;
      }
  
@@ -424,7 +426,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      params->cb1_linear_trim = apply_cb1_linear_trim;
      params->cb1_trim_plan = plan;
      if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4) {
-@@ -2172,10 +2519,15 @@
+@@ -2299,10 +2646,15 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
          cb1_image = pl_frame_mix_nearest(&mix);
      struct cb1_frame_plan cb1_plan;
      bool cb1 = prepare_cb1_frame(p, cb1_image, &target, &params, &cb1_plan);
@@ -440,7 +442,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
          MP_ERR(p, "Failed rendering frame!\n");
          goto done;
      }
-@@ -2448,6 +2800,8 @@
+@@ -2579,6 +2931,8 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
  
      struct cb1_frame_plan cb1_plan;
      bool cb1 = args->scaled && prepare_cb1_frame(p, &image, &target, &params, &cb1_plan);
@@ -449,7 +451,7 @@ diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
      if (!pl_render_image(p->rr, cb1 ? &cb1_plan.image : &image, &target, &params)) {
          MP_ERR(p, "Failed rendering frame!\n");
          goto done;
-@@ -2798,6 +3152,9 @@
+@@ -2930,6 +3284,9 @@ void mppl_video_uninit(struct mppl_video *p)
      // Drain any in-flight uploads.
      pl_gpu_finish(p->gpu);
  

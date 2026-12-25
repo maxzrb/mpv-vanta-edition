@@ -1,0 +1,82 @@
+{
+  "fixture": "testsrc2=size=320x180:rate=24",
+  "hidden": [
+    "video-bitrate",
+    "audio-bitrate",
+    "cache-speed",
+    "demuxer-via-network",
+    "video-codec"
+  ],
+  "metadata": [
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "scene-max-r": 600
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "scene-max-r": 720
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "scene-max-g": 100
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "max-cll": 1000
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "max-cll": 800,
+      "max-fall": 45
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq"
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "dolby-vision-profile": 8
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "dolby-vision-profile": 5
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "pq",
+      "hdr-vivid": true
+    },
+    {
+      "w": 1920,
+      "h": 1080,
+      "gamma": "hlg"
+    },
+    {
+      "w": 1280,
+      "h": 720,
+      "gamma": "hlg"
+    },
+    {
+      "w": 1280,
+      "h": 720,
+      "gamma": "hlg",
+      "rotate": 90
+    }
+  ]
+}

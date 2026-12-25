@@ -1,0 +1,171 @@
+diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+index fd17407..4515488 100644
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -732,6 +732,11 @@ struct pl_frame {
+     void *user_data;
+     const struct pl_3fp_scene *vanta_scene;
+     bool vanta_inferred_mastering_peak;
++
++    // 渲染器在 acquire 前声明能否限制原始平面的采样范围。映射器为已验证的
++    // NV12/P010 直采及对应复制路径返回相同的有效尺寸，不能用窗口裁剪框替代。
++    bool vanta_allow_padded;
++    int vanta_visible_w, vanta_visible_h;
+ };
+ 
+ // Helper function to infer the chroma location offset for each plane in a
+diff --git a/src/include/libplacebo/shaders/sampling.h b/src/include/libplacebo/shaders/sampling.h
+index 20eb078..11a92b7 100644
+--- a/src/include/libplacebo/shaders/sampling.h
++++ b/src/include/libplacebo/shaders/sampling.h
+@@ -57,6 +57,9 @@ struct pl_sample_src {
+     int new_w, new_h; // dimensions of the resulting output (optional)
+     float scale;      // factor to multiply into sampled signal (optional)
+ 
++    // 直接及可分离采样的有效尺寸。零值表示整张纹理可用。
++    int vanta_visible_w, vanta_visible_h;
++
+     // Note: `component_mask` and `components` are mutually exclusive, the
+     // former is preferred if both are specified.
+ };
+diff --git a/src/renderer.c b/src/renderer.c
+index b3daab8..7330988 100644
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -800,7 +800,9 @@ static void dispatch_sampler(struct pass_state *pass, pl_shader sh,
+     } else if (info.dir_sep[0] && info.dir_sep[1]) {
+         // Scaling is needed in both directions
+         struct pl_sample_src src1 = *src, src2 = *src;
+-        src1.new_w = src->tex->params.w;
++        // 纵向重建仅输出有效列。横向读到的中间纹理没有解码器填充。
++        src1.new_w = PL_DEF(src->vanta_visible_w, src->tex->params.w);
++        src2.vanta_visible_w = src2.vanta_visible_h = 0;
+         src1.rect.x0 = 0;
+         src1.rect.x1 = src1.new_w;;
+         src2.rect.y0 = 0;
+@@ -2068,6 +2070,11 @@ static bool pass_read_image(struct pass_state *pass)
+             src.tex = img_tex(pass, &st->img);
+             st->img.tex = NULL;
+             st->img.sh = pl_dispatch_begin_ex(rr->dp, true);
++            if (image->vanta_visible_w) {
++                // 4:2:0 色度平面有自己独立的末像素中心，不能复用亮度上界。
++                src.vanta_visible_w = image->vanta_visible_w >> i;
++                src.vanta_visible_h = image->vanta_visible_h >> i;
++            }
+             dispatch_sampler(pass, st->img.sh, &rr->samplers_src[i],
+                              SAMPLER_PLANE, NULL, &src);
+             st->img.err_enum |= PL_RENDER_ERR_SAMPLING;
+@@ -3889,10 +3896,20 @@ static bool pass_init(struct pass_state *pass, bool acquire_image)
+     if (!acquire_frame(pass, target, &pass->acquired.target))
+         goto error;
+     if (acquire_image && image) {
++        // 仅对已处理边界的平面采样开放。去色带、颗粒、自定义钩子和
++        // 增强层依然要求先把解码器填充裁掉。
++        const struct pl_render_params *params = pass->params;
++        image->vanta_allow_padded = image->num_planes == 2 &&
++            image->field == PL_FIELD_NONE && !image->enhancement_layer &&
++            image->film_grain.type == PL_FILM_GRAIN_NONE &&
++            !params->deband_params && !params->num_hooks &&
++            !params->disable_builtin_scalers && params->plane_upscaler &&
++            (pl_filter_config_eq(params->plane_upscaler, &pl_filter_bilinear) ||
++             pl_filter_config_eq(params->plane_upscaler, &pl_filter_spline36)) &&
++            image->crop.x1 > image->crop.x0 && image->crop.y1 > image->crop.y0;
+         if (!acquire_frame(pass, image, &pass->acquired.image))
+             goto error;
+ 
+-        const struct pl_render_params *params = pass->params;
+         const struct pl_deinterlace_params *deint = params->deinterlace_params;
+         bool needs_refs = image->field != PL_FIELD_NONE && deint &&
+                           pl_deinterlace_needs_refs(deint->algo);
+diff --git a/src/shaders/sampling.c b/src/shaders/sampling.c
+index a622b35..85d1307 100644
+--- a/src/shaders/sampling.c
++++ b/src/shaders/sampling.c
+@@ -274,6 +274,19 @@ void pl_shader_deband(pl_shader sh, const struct pl_sample_src *src,
+          swiz, SH_FLOAT(scale));
+ }
+ 
++// 原生 CLAMP 只认识分配尺寸。上限应是最后一个有效像素的中心。
++static ident_t valid_last(pl_shader sh, const struct pl_sample_src *src)
++{
++    return sh_var(sh, (struct pl_shader_var) {
++        .var = pl_var_vec2("valid_last"),
++        .data = &(float[2]) {
++            (src->vanta_visible_w - 0.5f) / src->tex->params.w,
++            (src->vanta_visible_h - 0.5f) / src->tex->params.h,
++        },
++        .dynamic = true,
++    });
++}
++
+ bool pl_shader_sample_direct(pl_shader sh, const struct pl_sample_src *src)
+ {
+     float scale;
+@@ -281,6 +294,13 @@ bool pl_shader_sample_direct(pl_shader sh, const struct pl_sample_src *src)
+     if (!setup_src(sh, src, &tex, &pos, NULL, NULL, NULL, NULL, &scale, true, BEST))
+         return false;
+ 
++    if (src->vanta_visible_w && src->tex) {
++        ident_t last = valid_last(sh, src);
++        GLSL("vec4 color = vec4("$") * vec4(textureLod("$", min("$", "$"), 0.0)); \n",
++             SH_FLOAT(scale), tex, pos, last);
++        return true;
++    }
++
+     GLSL("// pl_shader_sample_direct                                  \n"
+          "vec4 color = vec4("$") * vec4(textureLod("$", "$", 0.0));   \n",
+          SH_FLOAT(scale), tex, pos);
+@@ -1033,14 +1053,39 @@ bool pl_shader_sample_ortho2(pl_shader sh, const struct pl_sample_src *src,
+     bool use_linear = obj->filter->radius == obj->filter->radius_zero;
+     use_ar &= !use_linear; // filter has no negative weights
+ 
++    // 采样按物理纹理寻址。卷积核的相位沿用普通复制时的归一化坐标，
++    // 不能用物理高度计算 fract，否则舍入误差会改变查表权重。
++    const bool bounded = src->vanta_visible_w && src->tex;
++    ident_t phase_pos = NULL_IDENT, last = NULL_IDENT, visible_size = NULL_IDENT;
++    if (bounded) {
++        float sx = 1.0 / src->vanta_visible_w, sy = 1.0 / src->vanta_visible_h;
++        phase_pos = sh_attr_vec2(sh, "phase_coord", &(pl_rect2df) {
++            .x0 = sx * src->rect.x0, .y0 = sy * src->rect.y0,
++            .x1 = sx * (src->rect.x0 + pl_rect_w(src->rect)),
++            .y1 = sy * (src->rect.y0 + pl_rect_h(src->rect)),
++        });
++        visible_size = sh_var(sh, (struct pl_shader_var) {
++            .var = pl_var_vec2("valid_size"),
++            .data = &(float[2]) { src->vanta_visible_w, src->vanta_visible_h },
++            .dynamic = true,
++        });
++        last = valid_last(sh, src);
++    }
++
+ #pragma GLSL /* pl_shader_sample_ortho */                                       \
+     vec4 color = vec4(0.0, 0.0, 0.0, 1.0);                                      \
+     {                                                                           \
+     vec2 pos = $pos, pt = $pt;                                                  \
+-    vec2 size = vec2(${texSize: src_tex});                                      \
++    @if (bounded)                                                               \
++        vec2 size = $visible_size;                                              \
++    @else                                                                       \
++        vec2 size = vec2(${texSize: src_tex}    );                             \
+     vec2 dir = vec2(${const float:dir[pass][0]}, ${const float: dir[pass][1]}); \
+     pt *= dir;                                                                  \
+-    vec2 fcoord2 = fract(pos * size - vec2(0.5));                               \
++    @if (bounded)                                                               \
++        vec2 fcoord2 = fract($phase_pos * size - vec2(0.5));                    \
++    @else                                                                       \
++        vec2 fcoord2 = fract(pos * size - vec2(0.5));                           \
+     float fcoord = dot(fcoord2, dir);                                           \
+     vec2 base = pos - fcoord * pt - pt * vec2(${const float: N / 2 - 1});       \
+     vec4 ws;                                                                    \
+@@ -1060,7 +1105,10 @@ bool pl_shader_sample_ortho2(pl_shader sh, const struct pl_sample_src *src,
+         off = float(n);                                                         \
+         @if (use_linear)                                                        \
+             off += ws[n % 4u + 1u];                                             \
+-        c = textureLod($src_tex, base + pt * off, 0.0).${swizzle: comps};       \
++        @if (bounded)                                                           \
++            c = textureLod($src_tex, min(base + pt * off, $last), 0.0).${swizzle: comps};\
++        @else                                                                   \
++            c = textureLod($src_tex, base + pt * off, 0.0).${swizzle: comps};       \
+         @if (use_ar) {                                                          \
+             if (n == ${uint: N} / 2u - 1u || n == ${uint: N} / 2u) {            \
+                 lo = min(lo, c);                                                \

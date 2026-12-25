@@ -1,0 +1,521 @@
+diff --git a/demux/stheader.h b/demux/stheader.h
+index 9c81ff6..1532e00 100644
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -135,6 +135,9 @@ struct mp_codec_params {
+     // Usually corresponds to AVCodec.long_name
+     const char *_Atomic decoder_desc;
+ 
++    // 跟随当前轨道的热切请求；解码器按线程预算重开时仍可切回全帧。
++    _Atomic bool dav1d_live_nonref;
++
+     // Usually a FourCC, exact meaning depends on codec.
+     unsigned int codec_tag;
+ 
+diff --git a/filters/f_decoder_wrapper.c b/filters/f_decoder_wrapper.c
+index a158f01..b585965 100644
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -231,10 +231,16 @@ struct priv {
+     bool dec_thread_lock; // debugging (esp. for no-thread case)
+     mp_thread dec_thread;
+     bool dec_thread_valid;
++    // 只在主线程持有解码线程锁时启用。普通播放不做运行库摘要检查。
++    bool monitor_nonref;
++    // 由主线程读取，不能将解码器内部的可变字符串借给外部。
++    char reported_hwdec[MP_HWDEC_METHOD_SIZE];
+     mp_mutex cache_lock;
+ 
+     // --- Protected by cache_lock.
+-    char *cur_hwdec;
++    char cur_hwdec[MP_HWDEC_METHOD_SIZE];
++    int hwdec_status;
++    int nonref_status;
+     bool try_spdif;
+     bool attached_picture;
+     bool pts_reset;
+@@ -279,13 +285,22 @@ static int decoder_list_help(struct mp_log *log, const m_option_t *opt,
+ // thread state. Must run on/locked with decoder thread.
+ static int update_cached_values(struct priv *p)
+ {
+-    int res = CONTROL_UNKNOWN;
+-    mp_mutex_lock(&p->cache_lock);
+-
+-    p->cur_hwdec = NULL;
+-    if (p->decoder && p->decoder->control)
+-        res = p->decoder->control(p->decoder->f, VDCTRL_GET_HWDEC, &p->cur_hwdec);
++    int res = CONTROL_UNKNOWN, nonref = CONTROL_UNKNOWN;
++    char *name = NULL;
++    if (p->decoder && p->decoder->control) {
++        res = p->decoder->control(p->decoder->f, VDCTRL_GET_HWDEC, &name);
++        if (p->monitor_nonref)
++            nonref = p->decoder->control(p->decoder->f, VDCTRL_LIVE_NONREF, NULL);
++    }
+ 
++    // 只持锁复制结果，禁止在缓存锁内调用解码器或读取 DLL。
++    mp_mutex_lock(&p->cache_lock);
++    p->hwdec_status = res;
++    p->nonref_status = nonref;
++    if (name)
++        snprintf(p->cur_hwdec, sizeof(p->cur_hwdec), "%s", name);
++    else
++        p->cur_hwdec[0] = 0;
+     mp_mutex_unlock(&p->cache_lock);
+     return res;
+ }
+@@ -370,6 +385,9 @@ int mp_decoder_wrapper_control(struct mp_decoder_wrapper *d,
+     struct priv *p = d->f->priv;
+     int res = CONTROL_UNKNOWN;
+     if (p->is_group) {
++        // 多视角和增强层必须保持一致，不能只更新部分解码器。
++        if (cmd == VDCTRL_LIVE_NONREF)
++            return CONTROL_FALSE;
+         mp_assert(p->num_children);
+         for (int i = 0; i < p->num_children; i++) {
+             // Forward control to all children, but get the result from the last
+@@ -381,17 +399,32 @@ int mp_decoder_wrapper_control(struct mp_decoder_wrapper *d,
+         }
+         return res;
+     }
+-    thread_lock(p);
++    // 有队列时只读查询使用最近一次出帧或控制操作发布的快照。
++    // 无队列时解码器和调用者在同一线程，可以直接更新。
+     if (cmd == VDCTRL_GET_HWDEC) {
+-        res = update_cached_values(p);
++        if (!p->dec_dispatch)
++            update_cached_values(p);
+         mp_mutex_lock(&p->cache_lock);
+-        *(char **)arg = p->cur_hwdec;
++        res = p->hwdec_status;
++        memcpy(p->reported_hwdec, p->cur_hwdec, sizeof(p->cur_hwdec));
+         mp_mutex_unlock(&p->cache_lock);
+-    } else {
+-        if (p->decoder && p->decoder->control)
+-            res = p->decoder->control(p->decoder->f, cmd, arg);
+-        update_cached_values(p);
++        *(char **)arg = p->reported_hwdec[0] ? p->reported_hwdec : NULL;
++        return res;
++    }
++    bool query = cmd == VDCTRL_LIVE_NONREF && !arg;
++    if (query && p->dec_dispatch && p->monitor_nonref) {
++        mp_mutex_lock(&p->cache_lock);
++        res = p->nonref_status;
++        mp_mutex_unlock(&p->cache_lock);
++        return res;
+     }
++    thread_lock(p);
++    // 首次查询建立订阅。切换动作必须在锁内重新核验，不照搬缓存。
++    if (query && p->dec_dispatch)
++        p->monitor_nonref = true;
++    if (p->decoder && p->decoder->control)
++        res = p->decoder->control(p->decoder->f, cmd, arg);
++    update_cached_values(p);
+     thread_unlock(p);
+     return res;
+ }
+@@ -1242,6 +1275,9 @@ static void read_frame(struct priv *p)
+     }
+ 
+ output_frame:
++    // 队列可在本轮解码图结束前交出首帧，须先发布实际解码方式。
++    if (p->dec_dispatch && frame.type == MP_FRAME_VIDEO)
++        update_cached_values(p);
+     if (p->header->type == STREAM_VIDEO && frame.type == MP_FRAME_VIDEO)
+         atomic_fetch_add_explicit(&mp_decoded_frames_total, 1, memory_order_relaxed);
+     process_output_frame(p, frame);
+diff --git a/filters/f_decoder_wrapper.h b/filters/f_decoder_wrapper.h
+index edacec6..cfa13b9 100644
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -84,6 +84,9 @@ struct mp_decoder_list *audio_decoder_list(void);
+ // This is automatically unset if the target is reached, or on reset.
+ void mp_decoder_wrapper_set_start_pts(struct mp_decoder_wrapper *d, double pts);
+ 
++// 同时约束解码器方法名和跨线程快照，防止长名称在查询时被截断。
++#define MP_HWDEC_METHOD_SIZE 24
++
+ enum dec_ctrl {
+     VDCTRL_FORCE_HWDEC_FALLBACK, // force software decoding fallback
+     VDCTRL_GET_HWDEC,
+@@ -91,6 +94,8 @@ enum dec_ctrl {
+     VDCTRL_GET_BFRAMES,
+     // framedrop mode: 0=none, 1=standard, 2=hrseek
+     VDCTRL_SET_FRAMEDROP,
++    // NULL 查询支持，int* 在数据包边界切换完整解码和参考帧解码。
++    VDCTRL_LIVE_NONREF,
+     // int*: extra hw surfaces retained
+     VDCTRL_SET_EXTRA_HW_FRAMES,
+     VDCTRL_CHECK_FORCED_EOF,
+diff --git a/player/command.c b/player/command.c
+index 75b2a40..2642c7b 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -781,6 +781,15 @@ static struct mp_decoder_wrapper *get_video_decoder(MPContext *mpctx)
+         ? mpctx->vo_chain->track->dec : NULL;
+ }
+ 
++static int mp_property_video_live_nonref(void *ctx, struct m_property *prop,
++                                          int action, void *arg)
++{
++    struct mp_decoder_wrapper *dec = get_video_decoder(ctx);
++    bool supported = action == M_PROPERTY_GET && dec &&
++        mp_decoder_wrapper_control(dec, VDCTRL_LIVE_NONREF, NULL) == CONTROL_OK;
++    return m_property_bool_ro(action, arg, supported);
++}
++
+ static int mp_property_video_decoded_frames(void *ctx, struct m_property *prop,
+                                             int action, void *arg)
+ {
+@@ -4908,6 +4917,7 @@ static const struct m_property mp_properties_base[] = {
+     {"decoder-frame-drop-count", mp_property_frame_drop_dec},
+     {"frame-drop-count", mp_property_frame_drop_vo},
+     {"video-decoded-frame-count", mp_property_video_decoded_frames},
++    {"video-decoder-live-nonref", mp_property_video_live_nonref},
+     {"video-presented-frame-count", mp_property_video_presented_frames},
+     {"video-queue-frame-count", mp_property_video_queue_frames},
+     {"video-queue-max-samples", mp_property_video_queue_max_samples},
+@@ -8612,6 +8622,14 @@ static void update_track_switch(struct MPContext *mpctx, int order, int type)
+     mp_wakeup_core(mpctx);
+ }
+ 
++// 文件级的工作线程和帧延迟在同一轮生效，不能各自启动一次解码器。
++static bool local_decoder_threads(const struct m_config_option *co)
++{
++    return co && co->is_set_locally &&
++           (!strcmp(co->name, "vd-lavc-threads") ||
++            !strcmp(co->name, "vd-lavc-dav1d-frame-delay"));
++}
++
+ void mp_option_change_callback(void *ctx, struct m_config_option *co, uint64_t flags,
+                                bool self_update)
+ {
+@@ -8627,8 +8645,20 @@ void mp_option_change_callback(void *ctx, struct m_config_option *co, uint64_t f
+     if (self_update)
+         return;
+ 
++    // 在合并 UPDATE_VD 回调前单独处理跳帧。这样同批线程数、硬解等
++    // 其它选项仍会正常重建，也不会清空已排队的视频和音频。
++    if (co && (flags & UPDATE_VD) && !strcmp(co->name, "vd-lavc-skipframe")) {
++        struct mp_decoder_wrapper *dec = get_video_decoder(mpctx);
++        if (dec && mp_decoder_wrapper_control(dec, VDCTRL_LIVE_NONREF,
++                                               co->data) == CONTROL_OK)
++            flags &= ~UPDATE_VD;
++        if (!flags)
++            return;
++    }
++
+     // Run these immediately.
+-    if (co && !co->coalesce) {
++    if (co && !co->coalesce && !(flags == UPDATE_VD && mpctx->vo_chain &&
++                                 local_decoder_threads(co))) {
+         struct mp_option_callback callback = {.co = co, .flags = flags};
+         mp_option_run_callback(mpctx, &callback);
+         return;
+@@ -8779,8 +8809,16 @@ void mp_option_run_callback(struct MPContext *mpctx, struct mp_option_callback *
+         struct track *track = mpctx->current_track[0][STREAM_VIDEO];
+         uninit_video_chain(mpctx);
+         reinit_video_chain(mpctx);
+-        if (track)
+-            queue_seek(mpctx, MPSEEK_RELATIVE, 0.0, MPSEEK_EXACT, 0);
++        if (track) {
++            bool local = local_decoder_threads(co) && !mpctx->stop_play;
++            // 先处理已有定位。线程调整不应覆写用户发出的定位请求。
++            if (!local || mpctx->seek.type == MPSEEK_NONE)
++                queue_seek(mpctx, MPSEEK_RELATIVE, 0.0, MPSEEK_EXACT, 0);
++            // 下一轮会先取帧后处理定位。重建后立即回位，避免新解码器
++            // 在收到关键帧前被送入上一位置的预测帧。
++            if (local)
++                execute_queued_seek(mpctx);
++        }
+     }
+ 
+     if (opt_ptr == &opts->vo->android_surface_size || opt_ptr == &opts->vo->d3d11_composition_size) {
+diff --git a/video/decode/av1_nonref.h b/video/decode/av1_nonref.h
+new file mode 100644
+index 0000000..9d96dcd
+--- /dev/null
++++ b/video/decode/av1_nonref.h
+@@ -0,0 +1,147 @@
++// AV1 §5.5.1、§5.9.2。libdav1d 只在打开时读取跳帧级别。播放中
++// 仅识别无分层、无帧 ID、无解码器时序模型的流；不能证明时完整送解。
++// 只裁掉包尾不刷新参考槽的可见帧，前面的隐藏参考帧必须继续解码。
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stddef.h>
++
++struct av1_ref_seq {
++    bool valid;
++    int screen_tools;  // 0 或 1 为固定值，2 表示逐帧指定
++    bool choose_integer_mv;
++    unsigned order_bits;
++};
++
++struct av1_ref_bits {
++    const uint8_t *data;
++    size_t left;
++    unsigned shift;
++    bool error;
++};
++
++static unsigned av1_ref_read(struct av1_ref_bits *b, unsigned n)
++{
++    unsigned v = 0;
++    while (n--) {
++        if (!b->left) {
++            b->error = true;
++            return 0;
++        }
++        v = (v << 1) | ((b->data[0] >> (7 - b->shift)) & 1);
++        if (++b->shift == 8) {
++            b->shift = 0;
++            b->left--;
++            b->data++;
++        }
++    }
++    return v;
++}
++
++static struct av1_ref_seq av1_ref_sequence(struct av1_ref_bits b)
++{
++    struct av1_ref_seq seq = {0};
++    // profile、静态图像、简化头、timing_info_present_flag。
++    if (av1_ref_read(&b, 3) > 2 || av1_ref_read(&b, 3))
++        return seq;
++    bool delay = av1_ref_read(&b, 1);
++    if (av1_ref_read(&b, 5) || av1_ref_read(&b, 12))
++        return seq;
++    if (av1_ref_read(&b, 5) > 7)
++        av1_ref_read(&b, 1);
++    if (delay && av1_ref_read(&b, 1))
++        av1_ref_read(&b, 4);
++
++    unsigned w = av1_ref_read(&b, 4) + 1;
++    unsigned h = av1_ref_read(&b, 4) + 1;
++    av1_ref_read(&b, w + h);
++    if (av1_ref_read(&b, 1)) // frame_id_numbers_present_flag
++        return seq;
++    av1_ref_read(&b, 7); // 超块、帧内滤波和四个帧间工具
++    bool order = av1_ref_read(&b, 1);
++    if (order)
++        av1_ref_read(&b, 2);
++    seq.screen_tools = av1_ref_read(&b, 1) ? 2 : av1_ref_read(&b, 1);
++    if (seq.screen_tools) {
++        seq.choose_integer_mv = av1_ref_read(&b, 1);
++        if (!seq.choose_integer_mv)
++            av1_ref_read(&b, 1);
++    }
++    if (order)
++        seq.order_bits = av1_ref_read(&b, 3) + 1;
++    seq.valid = !b.error;
++    return seq;
++}
++
++static bool av1_ref_disposable(struct av1_ref_seq seq, struct av1_ref_bits b)
++{
++    // show_existing_frame、frame_type、show_frame、error_resilient_mode。
++    // 仅处理普通可见 INTER 帧；复用旧参考图的指令也要原样保留。
++    if (!seq.valid || av1_ref_read(&b, 1) || av1_ref_read(&b, 2) != 1 ||
++        !av1_ref_read(&b, 1) || av1_ref_read(&b, 1))
++        return false;
++    av1_ref_read(&b, 1); // disable_cdf_update
++    bool screen = seq.screen_tools == 2 ? av1_ref_read(&b, 1) : seq.screen_tools;
++    if (screen && seq.choose_integer_mv)
++        av1_ref_read(&b, 1);
++    av1_ref_read(&b, 1 + seq.order_bits + 3); // 尺寸覆盖、顺序提示、主参考索引
++    unsigned refresh = av1_ref_read(&b, 8);
++    return !b.error && !refresh;
++}
++
++static int av1_ref_prefix(struct av1_ref_seq *seq, const uint8_t *data,
++                          int size, bool skip)
++{
++    int cut = size;
++    bool split = false, tiles = false, prefix = false;
++    for (int pos = 0; pos < size;) {
++        int start = pos;
++        unsigned header = data[pos++];
++        unsigned type = (header >> 3) & 15;
++        // 只接受携带长度、无扩展头的低开销 OBU。越界或未知结构不截包。
++        if ((header & 0x87) != 2)
++            goto unknown;
++        uint64_t len = 0;
++        for (int i = 0;; i++) {
++            if (i == 8 || pos >= size)
++                goto unknown;
++            uint8_t v = data[pos++];
++            len |= (uint64_t)(v & 127) << (i * 7);
++            if (!(v & 128))
++                break;
++        }
++        if (len > (uint64_t)(size - pos))
++            goto unknown;
++        struct av1_ref_bits b = {data + pos, len};
++        pos += (int)len;
++        if (type == 1) {
++            *seq = av1_ref_sequence(b);
++            skip = false;
++        } else if (type == 2) {
++            if (start || len)
++                goto unknown;
++        } else if (type == 3 || type == 6) {
++            if (cut != size)
++                return size;
++            if (skip && av1_ref_disposable(*seq, b)) {
++                cut = prefix ? start : 0;
++                split = type == 3;
++            }
++            prefix = true;
++        } else if (type == 4 && prefix && len) {
++            if (cut != size && !split)
++                return size;
++            if (split)
++                tiles = true;
++        } else {
++            // 保留元数据、填充和未知单元，不依赖其与图像的绑定关系。
++            skip = false;
++            cut = size;
++        }
++    }
++    return split && !tiles ? size : cut;
++unknown:
++    seq->valid = false;
++    return size;
++}
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+index 5aa0667..c898558 100644
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -39,6 +39,7 @@
+ #include "common/codecs.h"
+ 
+ #include "video/fmt-conversion.h"
++#include "av1_nonref.h"
+ 
+ #include "filters/f_decoder_wrapper.h"
+ #include "filters/filter_internal.h"
+@@ -183,7 +184,7 @@ const struct m_sub_options hwdec_conf = {
+ 
+ struct hwdec_info {
+     char name[64];
+-    char method_name[24]; // non-unique name describing the hwdec method
++    char method_name[MP_HWDEC_METHOD_SIZE]; // non-unique name describing the hwdec method
+     const AVCodec *codec; // implemented by this codec
+     enum AVHWDeviceType lavc_device; // if not NONE, get a hwdevice
+     bool copying; // if true, outputs sw frames, or copy to sw ourselves
+@@ -213,6 +214,8 @@ typedef struct lavc_ctx {
+     int num_attempted_hwdecs;
+     AVRational codec_timebase;
+     enum AVDiscard skip_frame;
++    bool dav1d_full;
++    struct av1_ref_seq av1_seq;
+     bool flushing;
+     struct lavc_state state;
+     const char *decoder;
+@@ -900,10 +903,24 @@ static void init_avctx(struct mp_filter *vd)
+     avctx->max_pixels = 2048 * 2048;
+ #endif
+ 
++    // 同一轨道因线程预算等原因重开时仍须支持原位退出。显式起播
++    // nonref 继续走原生初始化，只有本轨先前热切的请求交给包头选择器。
++    bool dav1d = !strcmp(lavc_codec->name, "libdav1d");
++    if (dav1d && ctx->skip_frame == AVDISCARD_NONREF && c->dav1d_live_nonref)
++        avctx->skip_frame = AVDISCARD_DEFAULT;
++
+     /* open it */
+     if (avcodec_open2(avctx, lavc_codec, NULL) < 0)
+         goto error;
+ 
++    ctx->dav1d_full = dav1d && avctx->skip_frame == AVDISCARD_DEFAULT;
++    ctx->av1_seq = (struct av1_ref_seq){0};
++    if (ctx->dav1d_full && avctx->extradata_size > 4) {
++        int off = avctx->extradata[0] == 0x81 ? 4 : 0;
++        av1_ref_prefix(&ctx->av1_seq, avctx->extradata + off,
++                       avctx->extradata_size - off, false);
++    }
++
+     // Sometimes, the first packet contains information required for correct
+     // decoding of the rest of the stream. The only currently known case is the
+     // x264 build number (encoded in a SEI element), needed to enable a
+@@ -1272,7 +1289,33 @@ static int send_packet(struct mp_filter *vd, struct demux_packet *pkt)
+ 
+     mp_set_av_packet(ctx->avpkt, pkt, &ctx->codec_timebase);
+ 
+-    int ret = avcodec_send_packet(avctx, pkt ? ctx->avpkt : NULL);
++    AVPacket *input = pkt ? ctx->avpkt : NULL;
++    AVPacket *prefix = NULL;
++    if (input && ctx->dav1d_full && input->size > 0) {
++        bool skip = ctx->skip_frame == AVDISCARD_NONREF;
++        // 普通播放只在关键帧跟踪序列头。用户显式指定的初始跳帧仍由 dav1d 负责。
++        if (skip || pkt->keyframe) {
++            bool eligible = skip && !pkt->keyframe && !input->side_data_elems &&
++                            !(input->flags & (AV_PKT_FLAG_CORRUPT | AV_PKT_FLAG_DISCARD));
++            int keep = av1_ref_prefix(&ctx->av1_seq, input->data, input->size, eligible);
++            if (!keep)
++                return 0;
++            if (keep < input->size) {
++                // mp_set_av_packet 借用解复用缓存。独立申请带零填充的前缀，
++                // 不修改缓存，保留原时间戳，内存不足时完整送解。
++                prefix = av_packet_alloc();
++                if (prefix && av_new_packet(prefix, keep) >= 0 &&
++                    av_packet_copy_props(prefix, input) >= 0) {
++                    memcpy(prefix->data, input->data, keep);
++                    input = prefix;
++                }
++            }
++        }
++    }
++
++    int ret = avcodec_send_packet(avctx, input);
++    if (prefix)
++        av_packet_free(&prefix);
+     if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
+         return ret;
+ 
+@@ -1452,6 +1495,45 @@ static int control(struct mp_filter *vd, enum dec_ctrl cmd, void *arg)
+ {
+     vd_ffmpeg_ctx *ctx = vd->priv;
+     switch (cmd) {
++    case VDCTRL_LIVE_NONREF: {
++        // 调用方持有解码器线程锁。只改变后续包，保留 DPB 和已提交的帧。
++        AVCodecContext *av = ctx->avctx;
++        if (!av || !av->codec || ctx->hwdec_failed || ctx->hwdec_request_reinit ||
++            (ctx->skip_frame != AVDISCARD_DEFAULT && ctx->skip_frame != AVDISCARD_NONREF))
++            return CONTROL_FALSE;
++        const char *codec = av->codec->name;
++        // 只对已用参考帧时间戳和逐平面校验验证过的软件解码器开放。
++        bool software = !ctx->use_hwdec && (!strcmp(codec, "mpeg1video") ||
++            !strcmp(codec, "mpeg4") ||
++            !strcmp(codec, "vp8"));
++        if (!software && strcmp(codec, "h264") && strcmp(codec, "hevc") &&
++            strcmp(codec, "mpeg2video") && strcmp(codec, "av1") &&
++            !(ctx->dav1d_full && (ctx->av1_seq.valid || ctx->skip_frame == AVDISCARD_NONREF)))
++            return CONTROL_FALSE;
++        // 原生 AV1 硬解只允许带有已验证的非参考帧补丁的运行库。
++        if (!strcmp(codec, "av1") && !strstr(av_version_info(), "-vanta-av1-nonref")) {
++#ifdef _WIN32
++            if (strcmp(mp_avcodec_module_sha256(),
++                       "c1b8b9867d718fd0715100d04fad9ce5722f48476143372acce3affa3e1fb995"))
++#endif
++                return CONTROL_FALSE;
++        }
++        for (char **kv = ctx->opts->avopts; kv && kv[0]; kv += 2) {
++            if (!strcmp(kv[0], "skip_frame"))
++                return CONTROL_FALSE;
++        }
++        if (arg) {
++            int skip = *(int *)arg;
++            if (skip != AVDISCARD_DEFAULT && skip != AVDISCARD_NONREF)
++                return CONTROL_FALSE;
++            ctx->skip_frame = skip;
++            if (ctx->dav1d_full)
++                ctx->codec->dav1d_live_nonref = skip == AVDISCARD_NONREF;
++            MP_VERBOSE(vd, "Live nonref: %s (%s)\n",
++                       skip == AVDISCARD_NONREF ? "on" : "off", codec);
++        }
++        return CONTROL_OK;
++    }
+     case VDCTRL_SET_FRAMEDROP:
+         ctx->framedrop_flags = *(int *)arg;
+         return CONTROL_TRUE;

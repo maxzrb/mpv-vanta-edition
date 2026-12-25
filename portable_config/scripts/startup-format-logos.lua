@@ -106,7 +106,7 @@ local state = {
     display_generation = 0,
     timers = {},
     visible = false,
-    overlays_present = false,
+    overlays = {},
     opacity_index = 0,
     current = nil,
     last_aid = nil,
@@ -261,35 +261,57 @@ local function load_assets()
 end
 
 
+-- 透明度由图层控制。只发布改变的菜单属性，保持布尔、字符串和表的原有类型。
+local published = {}
+local function publish(name, value, setter)
+    if published[name] == value then return end
+    local ok, err = setter('user-data/startup-format-logos/' .. name, value)
+    if ok then
+        published[name] = value
+    else
+        msg.error('无法发布徽标状态 ' .. name .. ': ' .. tostring(err))
+    end
+end
+
 local function publish_state()
-    mp.set_property_native('user-data/startup-format-logos/settings', {
+    local settings = {
         enabled=o.enabled, video=o.show_video, audio=o.show_audio, mouse=o.show_on_mouse, style=o.style,
         sdr=o.show_sdr, common_audio=o.show_common_audio, audio_change=o.show_on_audio_change,
         position=o.position, scale=o.scale, hold=o.hold, mode=o.mode,
-    })
+    }
+    local previous = published.settings
+    for key, value in pairs(settings) do
+        if not previous or previous[key] ~= value then
+            publish('settings', settings, mp.set_property_native)
+            break
+        end
+    end
     local current = state.current or {}
-    mp.set_property_bool('user-data/startup-format-logos/enabled', o.enabled == true)
-    mp.set_property('user-data/startup-format-logos/mode', o.mode)
-    mp.set_property('user-data/startup-format-logos/style', o.style)
-    mp.set_property('user-data/startup-format-logos/video', current.video or '')
-    mp.set_property('user-data/startup-format-logos/audio', current.audio or '')
-    mp.set_property('user-data/startup-format-logos/visible', state.visible and 'yes' or 'no')
+    publish('enabled', o.enabled == true, mp.set_property_bool)
+    publish('mode', o.mode, mp.set_property)
+    publish('style', o.style, mp.set_property)
+    publish('video', current.video or '', mp.set_property)
+    publish('audio', current.audio or '', mp.set_property)
+    publish('visible', state.visible and 'yes' or 'no', mp.set_property)
 end
 
 
 local function remove_overlay(id)
-    pcall(mp.command_native, {'overlay-remove', id})
+    if not state.overlays[id] then return end
+    local ok, result, err = pcall(mp.command_native, {'overlay-remove', id})
+    if ok and not err then
+        state.overlays[id] = nil
+    else
+        msg.error('无法移除徽标图层 ' .. id .. ': ' .. tostring(err or result))
+    end
 end
 
 
 local function remove_overlays()
     if state.visible then state.last_hidden_at = mp.get_time() end
-    if state.overlays_present then
-        remove_overlay(overlay_base)
-        remove_overlay(overlay_base + 1)
-        remove_overlay(overlay_base + 2)
-    end
-    state.overlays_present = false
+    remove_overlay(overlay_base)
+    remove_overlay(overlay_base + 1)
+    remove_overlay(overlay_base + 2)
     state.visible = false
     state.opacity_index = 0
     publish_state()
@@ -924,17 +946,18 @@ end
 
 
 local function overlay_add(id, x, y, file, width, height, display_width, display_height)
-    local ok, err = pcall(mp.command_native, {
+    local ok, result, err = pcall(mp.command_native, {
         'overlay-add', id, x, y, file, 0, 'bgra',
         width, height, width * 4, display_width, display_height,
     })
-    if not ok then
+    if not ok or err then
         if not state.overlay_error_logged then
-            msg.error('Unable to render startup logo overlay: ' .. tostring(err))
+            msg.error('Unable to render startup logo overlay: ' .. tostring(err or result))
             state.overlay_error_logged = true
         end
         return false
     end
+    state.overlays[id] = true
     return true
 end
 
@@ -1040,10 +1063,11 @@ local function render_level(index)
         remove_overlay(overlay_base + 2)
     end
 
-    state.overlays_present = true
-    state.visible = true
     state.opacity_index = index
-    publish_state()
+    if not state.visible then
+        state.visible = true
+        publish_state()
+    end
     return true
 end
 

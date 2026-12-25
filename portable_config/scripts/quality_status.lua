@@ -111,10 +111,33 @@ local function Present(lines,title,kind,details)
     fallback_timer=mp.add_timeout(10,ClearFallback)
     Draw()
 end
+local function interpolation_status(mode,passes)
+    if not mode then return 'mpv 插值','未启用' end
+    local title=mode=='motion' and 'mpv 运动补偿' or 'mpv 轻量插值'
+    local mapping=mp.get_property_native('video-target-params/cb1-mapping')
+    if mapping=='tv-led' or (mp.get_property_bool('dovi-tunnel',false)
+        and mp.get_property_native('video-params/colormatrix')=='dolbyvision') then
+        return title,'已选择，TV-led 请求期间保留原帧'
+    end
+    if mapping=='sdr' or mapping=='hdr10' then
+        return title,'已选择，CB1 映射期间保留原帧'
+    end
+    if not mp.get_property_bool('display-sync-active',false) then
+        return title,'已选择，当前未进入显示同步'
+    end
+    if mode=='motion' then
+        passes=passes or mp.get_property_native('vo-passes',{})
+        if type(passes.motion)=='table' and #passes.motion>0 then
+            return title,'最近渲染包含运动估计'
+        end
+        return title,'已选择，最近渲染未报告运动估计'
+    end
+    return title,'已选择'
+end
 local function show_color_status()
     local shaders = native_list('glsl-shaders')
     local filters = native_list('vf')
-    local interpolation = mp.get_property_bool('interpolation', false)
+    local interpolation = mp.get_property_native('interpolation', false)
     local lines = {'色彩与播放详情', ''}
 
     local function describe(params)
@@ -130,8 +153,12 @@ local function show_color_status()
             known(params.colormatrix, '未知矩阵'), known(params['colorlevels'], '未知范围'),
             storage)
     end
+    -- 同一张状态面板只读取一次各阶段数据，避免跨帧混用动态元数据。
+    local input = mp.get_property_native('video-params')
+    local filtered = mp.get_property_native('video-out-params')
+    local target = mp.get_property_native('video-target-params')
     table.insert(lines, '解码源：' .. describe(mp.get_property_native('video-dec-params')))
-    table.insert(lines, '有效输入：' .. describe(mp.get_property_native('video-params')))
+    table.insert(lines, '有效输入：' .. describe(input))
     local decode = mp.get_property_native('user-data/decode-performance', {}) or {}
     table.insert(lines, '过载追赶：' .. (decode['catchup-enabled'] and '开启' or '关闭')
         .. ' / ' .. tostring(decode['catchup-state'] or '完整解码'))
@@ -140,20 +167,45 @@ local function show_color_status()
         table.insert(lines, ('追赶模式切换：%d 次 / 模式内重新同步：%d 次')
             :format(decode['catchup-switches'] or 0, decode['catchup-resyncs'] or 0))
     end
-    table.insert(lines, '滤镜输出：' .. describe(mp.get_property_native('video-out-params')))
+    table.insert(lines, '滤镜输出：' .. describe(filtered))
     local video=mp.get_property_native('current-tracks/video',{}) or {}
+    local hwdec = mp.get_property('hwdec-current')
+    -- 这里显示派发给解码器的请求值，解码器实际使用的并行度由其实现决定。
+    if hwdec == 'no' and decode['logical-processors'] and decode['thread-ladder-cap']
+        and decode.threads and decode.threads == mp.get_property_number('vd-lavc-threads') and decode.threads > 0 then
+        table.insert(lines, ('软解请求 %d 线程，自动上限 %d，可用逻辑处理器 %d')
+            :format(decode.threads, decode['thread-ladder-cap'], decode['logical-processors']))
+    end
     table.insert(lines, '解码与滤镜交接：' .. (precision_loaded and precision.handoff(
-        mp.get_property('hwdec-current'),mp.get_property_native('video-out-params'),filters,video.decoder) or '未知'))
-    table.insert(lines, '渲染目标：' .. describe(mp.get_property_native('video-target-params')))
+        hwdec,filtered,filters,video.decoder) or '未知'))
+    table.insert(lines, '渲染目标：' .. describe(target))
     local swap = mp.get_property_native('display-swapchain')
     if swap then
         table.insert(lines, '交换链：' .. (type(swap) == 'table' and utils.format_json(swap) or tostring(swap)))
     end
     local renderer = mp.get_property('current-vo','未知')
     table.insert(lines, '渲染器：' .. renderer)
-    local target = mp.get_property_native('video-target-params', {}) or {}
-    if tonumber(video['dolby-vision-profile'])==7 then
-        local passes=mp.get_property_native('vo-passes',{}) or {}
+    target = target or {}
+    input = input or {}
+    local color = mp.get_property_native('user-data/color-target', {}) or {}
+    local p7 = tonumber(video['dolby-vision-profile']) == 7
+    local hq_hdr = color.pipeline == 'hq' and (input.gamma == 'pq' or input.gamma == 'hlg')
+    -- 仅打开详情时读取最近一帧。开关表示准入，实际路径以映射和上传报告为准。
+    local passes = mp.get_property_native('vo-passes') or {}
+    local first = passes.fresh and passes.fresh[1]
+    local transfer = first and first.desc or ''
+    local path
+    if transfer:find('[D3D11VA direct]', 1, true) then
+        path = 'D3D11VA 零复制'
+    elseif transfer:find('[D3D11 stream]', 1, true) then
+        path = 'D3D11 动态上传'
+    elseif renderer == 'gpu-next' and mp.get_property('current-gpu-context') == 'd3d11'
+        and mp.get_property_native('d3d11-stream-upload') ~= nil then
+        if transfer == 'map frame (hwdec)' and hwdec == 'd3d11va' then path = 'D3D11VA 常规复制' end
+        if transfer == 'upload frame' then path = 'D3D11 常规上传' end
+    end
+    if path then table.insert(lines, '最近一帧传输方式为 ' .. path) end
+    if p7 then
         local layer='等待渲染报告'
         if passes.fresh and #passes.fresh>0 then
             layer='最近一次渲染未报告增强层重建'
@@ -168,11 +220,10 @@ local function show_color_status()
     if target['max-luma'] then table.insert(lines, '渲染目标亮度元数据：' .. tostring(target['max-luma']) .. ' nits') end
     local icc = mp.get_property('icc-profile', '')
     table.insert(lines, 'ICC：' .. (icc ~= '' and icc or mp.get_property_bool('icc-profile-auto', false) and '使用系统描述文件' or '未启用'))
-    local color = mp.get_property_native('user-data/color-target', {}) or {}
     table.insert(lines, '色彩模式：' .. tostring(color.pipeline_name or '配置目标') .. ' / ' .. tostring(color.mode or '未知') .. ' / ' .. tostring(color.status or '未知'))
     if color.pipeline=='cb1' then
         local output={hdr10='HDR10',sdr='SDR'}
-        local rendered=mp.get_property_native('video-target-params', {}) or {}
+        local rendered=target
         local cb1=output[rendered['cb1-mapping']]
         local layer=({base='基础层', enhancement='配对增强层'})[rendered['cb1-rpu-source']]
         local target=output[color.cb1_target]
@@ -188,10 +239,8 @@ local function show_color_status()
     end
     table.insert(lines, '输出选择：' .. tostring(color.requested or '未知') .. (color.manual and '（本次会话手动覆盖）' or '（自动匹配）'))
     local content_peak = mp.get_property_native('user-data/hdr-content-peak', {}) or {}
-    local input = mp.get_property_native('video-params', {}) or {}
-    if color.pipeline == 'hq' and (input.gamma == 'pq' or input.gamma == 'hlg') then
+    if hq_hdr then
         -- 管理器只能说明请求了哪条路线，实际转换以最近一次新帧的渲染报告为准。
-        local passes = mp.get_property_native('vo-passes', {}) or {}
         local mapping = '等待渲染报告'
         for _, pass in ipairs(passes.fresh or {}) do
             local desc = pass.desc or ''
@@ -229,18 +278,22 @@ local function show_color_status()
     table.insert(lines, 'Windows 显示模式：' .. tostring(mode_names[system_color.mode] or system_color.mode or '未知')
         .. ' / 色彩管理：' .. tostring(color.display_color_owner or '未知'))
     if system_color.sdr_white_nits then
-        table.insert(lines, '系统 SDR 参考白：' .. tostring(system_color.sdr_white_nits) .. ' nits（系统参考值）')
+        table.insert(lines, 'Windows SDR 白位回报：' .. tostring(system_color.sdr_white_nits) .. ' nits（HDR 桌面 SDR 内容使用，缺失回退 80）')
     end
     if color.reported_bits then table.insert(lines, '显示链路位深：' .. tostring(color.reported_bits) .. ' bit') end
     table.insert(lines, '显示器峰值：' .. tostring(color.peak or '未知') .. ' nits / ' .. tostring(color.peak_source or '未知'))
+    local control=color.reference_control or {}
     if system_color.mode=='wcg' and color.pipeline=='hq' then
-        table.insert(lines, 'SDR ACM 工作白：1.0（线性）；物理亮度由系统与显示器决定')
-        table.insert(lines, 'SDR 参考白策略：' .. tostring(color.reference_white or 'auto') .. '（非面板实测峰值）')
-        table.insert(lines, 'SDR 参考白来源：' .. tostring(color.sdr_reference_source or '未知'))
+        table.insert(lines, 'SDR ACM 输出归一化：1.0（线性），物理亮度由系统与显示器决定')
+    end
+    if control.property=='hq-3fp-sdr-peak' then
+        table.insert(lines, tostring(control.label or 'HDR→SDR 映射白') .. '：' .. tostring(control.value or '未知') .. ' nits（' .. tostring(control.override or 'auto') .. '）')
     else
         table.insert(lines, 'HDR 参考白：' .. tostring(color.reference_white or 'auto'))
     end
-    table.insert(lines, '场景峰值分析：' .. tostring(mp.get_property_native('hdr-compute-peak') or '未知'))
+    local peak_mode = mp.get_property('hdr-compute-peak', '')
+    local peak_label = ({yes='开启', no='关闭', auto='自动'})[peak_mode] or '未知'
+    table.insert(lines, '场景峰值分析：' .. peak_label)
     table.insert(lines, '输出色彩空间标记：' .. tostring(mp.get_property_native('target-colorspace-hint')))
     local quality = mp.get_property_native('user-data/quality', {}) or {}
     table.insert(lines, '滤镜状态：' .. tostring(quality.state or '未启用'))
@@ -259,8 +312,9 @@ local function show_color_status()
     table.insert(lines, '')
     append_section(lines, '视频滤镜', filters, format_filter)
     table.insert(lines, '')
-    table.insert(lines, 'mpv 轻量插值')
-    table.insert(lines, interpolation and '  已启用' or '  未启用')
+    local mode_title,mode_detail=interpolation_status(interpolation,passes)
+    table.insert(lines,mode_title)
+    table.insert(lines,'  '..mode_detail)
 
     Present(lines,'色彩与播放详情','quality-details',true)
 end
@@ -279,7 +333,11 @@ local function show_quality_status()
     if source and output then lines[#lines+1]=string.format('帧率：%.3f → %.3f fps',source,output) end
     append_section(lines,'视频滤镜',native_list('vf'),format_filter)
     append_section(lines,'着色器',native_list('glsl-shaders'),format_shader)
-    if mp.get_property_bool('interpolation',false) then lines[#lines+1]='mpv 轻量插值：已启用' end
+    local mode=mp.get_property_native('interpolation',false)
+    if mode then
+        local title,detail=interpolation_status(mode)
+        lines[#lines+1]=title..' · '..detail
+    end
     if q.note and q.note~='' then lines[#lines+1]=q.note end
     if q.warning and q.warning~='' then lines[#lines+1]='提示：'..q.warning end
     if q.error and q.error~='' then

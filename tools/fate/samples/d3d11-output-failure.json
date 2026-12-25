@@ -1,0 +1,32 @@
+{
+  "source": "pq-tiles",
+  "routes": [
+    "standard-hdr",
+    "hq-hdr"
+  ],
+  "failures": [
+    [
+      "resize",
+      "640x360",
+      [
+        "format refusal"
+      ]
+    ],
+    [
+      "color",
+      "672x378",
+      [
+        "color refusal"
+      ]
+    ],
+    [
+      "rollback",
+      "704x396",
+      [
+        "color refusal",
+        "rollback refusal",
+        "unconfirmed format"
+      ]
+    ]
+  ]
+}

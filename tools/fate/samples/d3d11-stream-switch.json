@@ -1,0 +1,9 @@
+{
+  "cases": [
+    "motion-sdr", "motion-sdr-hq", "motion-hdr10plus", "motion-hdr10plus-hq",
+    "motion-spline36", "motion-spline36-hq", "motion-spline36-sdr", "motion-spline36-sdr-hq",
+    "motion-desktop", "motion-desktop-fine", "motion-acm", "motion-acm-fine"
+  ],
+  "set": {"3": "no", "8": "yes"},
+  "reverse": {"3": "yes", "8": "no"}
+}

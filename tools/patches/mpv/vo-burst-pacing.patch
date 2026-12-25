@@ -1,0 +1,68 @@
+diff --git a/video/out/vo.c b/video/out/vo.c
+index 6652cc4..048751e 100644
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -172,6 +172,9 @@ struct vo_internal {
+     int num_vsync_samples;
+     int64_t num_total_vsync_samples;
+     int64_t prev_vsync;
++    int64_t discarded_duration;
++    int64_t last_draw_end;
++    unsigned timely_draws;      // 最近八次提交中是否有间隔小于半个防冻结窗口的连续两帧
+     double base_vsync;
+     int drop_point;
+     double estimated_vsync_interval;
+@@ -798,6 +801,9 @@ static void forget_frames(struct vo *vo)
+     struct vo_internal *in = vo->in;
+     in->hasframe = false;
+     in->hasframe_rendered = false;
++    in->discarded_duration = 0;
++    in->last_draw_end = 0;
++    in->timely_draws = 0;
+     in->drop_count = 0;
+     in->delayed_count = 0;
+     set_presentation_delay(vo, INT64_MIN);
+@@ -1274,9 +1280,28 @@ static bool render_frame(struct vo *vo)
+     in->dropped_frame &= frame->can_drop;
+     // Even if we're hopelessly behind, rather degrade to 10 FPS playback,
+     // instead of just freezing the display forever.
+-    in->dropped_frame &= now - in->prev_vsync < MP_TIME_MS_TO_NS(100);
++    const int64_t max_gap = MP_TIME_MS_TO_NS(100);
++    in->dropped_frame &= now - in->prev_vsync < max_gap;
+     in->dropped_frame &= in->hasframe_rendered;
+ 
++    // 成批交付的帧可能在一次短突发中被全部丢弃。下一次绘制还要等
++    // 积压的解码命令完成，光看墙钟就可能错过上面的防冻结窗口。
++    // 仅在严重迟到且输出仍能及时提交时，按媒体时长限制连续丢帧。
++    // 留出渲染、交换和调度的时间，至少允许正常丢掉一帧以追赶时钟。
++    if (in->dropped_frame && end_time < now - max_gap && duration > 0 &&
++        duration < max_gap / 2 && !in->paused && in->timely_draws &&
++        in->nominal_vsync_interval > 0 && in->nominal_vsync_interval < max_gap / 2)
++    {
++        if (in->discarded_duration && in->discarded_duration + duration >= max_gap / 3) {
++            in->dropped_frame = false;
++            in->discarded_duration = 0;
++        } else {
++            in->discarded_duration += duration;
++        }
++    } else {
++        in->discarded_duration = 0;
++    }
++
+     // Setup parameters for the next time this frame is drawn. ("frame" is the
+     // frame currently drawn, while in->current_frame is the potentially next.)
+     in->current_frame->repeat = true;
+@@ -1364,6 +1389,13 @@ static bool render_frame(struct vo *vo)
+ 
+         mp_mutex_lock(&in->lock);
+         in->dropped_frame = prev_drop_count < vo->in->drop_count;
++        // 首次提交可能只等了部分刷新周期，必须以两个完成时间判定输出能力。
++        // 单次解码阻塞不会清空最近的记录；持续慢输出则交回原有时钟。
++        int64_t done = in->dropped_frame ? 0 : mp_time_ns();
++        bool timely = in->last_draw_end && done > in->last_draw_end &&
++                      done - in->last_draw_end < max_gap / 2;
++        in->last_draw_end = done;
++        in->timely_draws = ((in->timely_draws << 1) | timely) & 0xff;
+         if (!in->dropped_frame && !frame->repeat)
+             atomic_fetch_add_explicit(&mp_present_count_total, 1,
+                                       memory_order_relaxed);

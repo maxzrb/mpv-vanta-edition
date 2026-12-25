@@ -1,0 +1,25 @@
+--- a/src/d3d11/gpu.c
++++ b/src/d3d11/gpu.c
+@@ -36,6 +36,7 @@
+     // Ring buffer of timer queries to use
+     int current;
+     int pending;
++    unsigned fate_count;
+     struct timer_query queries[16];
+ };
+ 
+@@ -143,6 +144,14 @@
+             D3D11_ASYNC_GETDATA_DONOTFLUSH));
+         if (hr == S_FALSE)
+             return 0;
++
++        // 仅限测试构建。交替送入倒序时间戳和恰好 1 毫秒的有效样本。
++        if (!timer->fate_count)
++            PL_INFO(gpu, "FATE D3D11 libplacebo reversed timestamp");
++        start = 1000;
++        end = timer->fate_count++ % 2 ? 2000 : 999;
++        dj.Frequency = 1000000;
++        dj.Disjoint = FALSE;
+ 
+         // There was a discontinuity during the queries, so a timestamp can't be
+         // produced. Skip it and try the next one.

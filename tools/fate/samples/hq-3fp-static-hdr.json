@@ -1,7 +1,9 @@
 {
   "upstream_commit": "5efa9fc8fd28e4b6bcc53d0c4a16694626e8d80b",
   "upstream_dll_sha256": "1300cc5b8d1881618c4242351a4248bd74c78f5b34c72247f942405ea34250ef",
-  "sdr_peak_nits": 80,
+  "default_sdr_mapping_nits": 203,
+  "reference_sdr_mapping_nits": 80,
+  "alternate_mapping_nits": 120,
   "alternate_system_white_nits": 120,
   "paper_white_nits": 203,
   "max_code_error": 2,

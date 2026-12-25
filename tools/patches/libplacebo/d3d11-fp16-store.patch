@@ -1,0 +1,99 @@
+diff --git a/src/d3d11/context.c b/src/d3d11/context.c
+index cca7fd1..1442721 100644
+--- a/src/d3d11/context.c
++++ b/src/d3d11/context.c
+@@ -263,8 +263,9 @@ pl_d3d11 pl_d3d11_create(pl_log log, const struct pl_d3d11_params *params)
+ 
+     // Note: DXGI_ADAPTER_FLAG_SOFTWARE doesn't exist before Windows 8, but we
+     // also set d3d11->software in create_device if we pick WARP ourselves
+-    bool software;
+-    if (!pl_dxgi_log_adapter(log, adapter, "Direct3D 11", &software))
++    bool software, stabilize_fp16_store;
++    if (!pl_dxgi_log_adapter(log, adapter, "Direct3D 11", &software,
++                             &stabilize_fp16_store))
+         goto error;
+     if (software)
+         d3d11->software = true;
+@@ -281,6 +282,11 @@ pl_d3d11 pl_d3d11_create(pl_log log, const struct pl_d3d11_params *params)
+     if (!d3d11->gpu)
+         goto error;
+ 
++    struct pl_gpu_fns *impl = PL_PRIV(d3d11->gpu);
++    impl->stabilize_fp16_store = stabilize_fp16_store;
++    if (stabilize_fp16_store)
++        PL_DEBUG(ctx, "Enabled stable FP16 render target stores");
++
+     success = true;
+ error:
+     if (!success) {
+diff --git a/src/dispatch.c b/src/dispatch.c
+index be8c652..a59a5df 100644
+--- a/src/dispatch.c
++++ b/src/dispatch.c
+@@ -1289,6 +1289,14 @@ bool pl_dispatch_finish(pl_dispatch dp, const struct pl_dispatch_params *params)
+         goto error;
+     }
+ 
++    // 同一静帧在后续写出时，末级乘法的 R/G 偶尔向零偏一档。
++    // 让零加数走常量缓冲，避免编译器消去它。这样末级乘法可生成
++    // mad，保留原有曲线和矩阵的运算次序。负零也保留输入的零符号。
++    const struct pl_gpu_fns *impl = PL_PRIV(dp->gpu);
++    if (impl->stabilize_fp16_store && tpars->format->type == PL_FMT_FLOAT &&
++        tpars->format->component_depth[0] == 16)
++        GLSL("color.rgb += vec3("$"); \n", SH_FLOAT_DYN(-0.0f));
++
+     int vert_idx = -1;
+     const pl_transform2x2 *proj = NULL;
+     if (pl_shader_is_compute(sh)) {
+diff --git a/src/dxgi/utils.c b/src/dxgi/utils.c
+index 9721f13..e83268b 100644
+--- a/src/dxgi/utils.c
++++ b/src/dxgi/utils.c
+@@ -396,7 +396,7 @@ error:
+ }
+ 
+ bool pl_dxgi_log_adapter(pl_log log, IDXGIAdapter1 *adapter, const char *api,
+-                         bool *software)
++                         bool *software, bool *stabilize_fp16_store)
+ {
+     IDXGIAdapter2 *adapter2 = NULL;
+     char *dev_name = NULL;
+@@ -450,6 +450,11 @@ bool pl_dxgi_log_adapter(pl_log log, IDXGIAdapter1 *adapter, const char *api,
+ 
+     LARGE_INTEGER version;
+     hr = IDXGIAdapter1_CheckInterfaceSupport(adapter, &IID_IDXGIDevice, &version);
++    // 限定在按帧对照验证过的驱动，查询失败不改变渲染路径。
++    *stabilize_fp16_store = SUCCEEDED(hr) && vendor_id == 0x1002 &&
++        device_id == 0x73ff && revision == 0xc7 &&
++        HIWORD(version.HighPart) == 32 && LOWORD(version.HighPart) == 0 &&
++        HIWORD(version.LowPart) == 21045 && LOWORD(version.LowPart) == 35002;
+     if (SUCCEEDED(hr)) {
+         pl_info(log, "    Driver version: %u.%u.%u.%u",
+                 HIWORD(version.HighPart), LOWORD(version.HighPart),
+diff --git a/src/dxgi/utils.h b/src/dxgi/utils.h
+index ec8bec8..5b71137 100644
+--- a/src/dxgi/utils.h
++++ b/src/dxgi/utils.h
+@@ -89,7 +89,7 @@ IDXGIAdapter1 *pl_dxgi_get_adapter(pl_log log, LUID adapter_luid);
+ // Log the properties of an adapter, with `api` naming the device that uses
+ // it, and return in `software` whether it is a software adapter.
+ bool pl_dxgi_log_adapter(pl_log log, IDXGIAdapter1 *adapter, const char *api,
+-                         bool *software);
++                         bool *software, bool *stabilize_fp16_store);
+ 
+ uint64_t pl_dxgi_timestamp_to_ns(uint64_t timestamp, uint64_t freq);
+ 
+diff --git a/src/gpu.h b/src/gpu.h
+index 7ba4473..b99ab2b 100644
+--- a/src/gpu.h
++++ b/src/gpu.h
+@@ -41,6 +41,9 @@ struct pl_gpu_fns {
+     // Warning: Care must be taken to avoid recursive calls.
+     pl_dispatch dp;
+ 
++    // 已复现 D3D11 半精度写出舍入不稳定的设备及驱动。
++    bool stabilize_fp16_store;
++
+     // Internal cache, or NULL. Set by the user (via pl_gpu_set_cache).
+     _Atomic(pl_cache) cache;
+ 

@@ -64,9 +64,10 @@ def capture(sample, executable, backend, media, hwdec='no'):
                  '--d3d11-output-csp=linear']
     else:
         args += ['--target-colorspace-hint=yes']
-    player, probe = create([*args, str(media)], f'color-input-{backend}-{media.stem}-{hwdec}',
-                           executable=executable)
+    player, probe = create(args, f'color-input-{backend}-{media.stem}-{hwdec}', executable=executable, idle=True)
     try:
+        reply = player.command('loadfile', str(media), 'replace')
+        assert reply['error'] == 'success', reply
         player.wait_video()
         decoded = player.get('video-dec-params')
         params = player.get('video-params')
@@ -87,6 +88,7 @@ def capture(sample, executable, backend, media, hwdec='no'):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mpv', type=Path, default=ROOT / 'mpv.exe')
+    parser.add_argument('--backend', choices=('d3d11', 'vulkan'), help='仅验证指定输出后端，默认两个后端都验证')
     args = parser.parse_args()
     sample = json.loads((FATE / 'samples/color-input-paths.json').read_text(encoding='utf-8'))
     OUT.mkdir(parents=True, exist_ok=True)
@@ -94,6 +96,8 @@ def main():
     lines = ['ffv1-v4 gbrpf32le exact=yes']
     for backend, hw, pixel_format in (('d3d11', 'd3d11va', 'p010'),
                                       ('vulkan', 'd3d11va-copy', 'p010')):
+        if args.backend and backend != args.backend:
+            continue
         source, pixels = capture(sample, args.mpv.resolve(), backend, floating)
         assert (source['pixelformat'], source['component-depth'], source['gamma']) == (
             'gbrpf32', 32, 'srgb'), source
@@ -117,8 +121,13 @@ def main():
         print(f'{backend} HEVC 最大线性差值 {delta:.8g}', flush=True)
         lines.append(f'{backend} hevc-main10 {hw} {pixel_format} rgba16hf soft-hard-match=yes')
     actual = '\n'.join(lines) + '\n'
-    (OUT / 'actual.txt').write_text(actual, encoding='utf-8', newline='\n')
-    assert actual == (FATE / 'ref/color-input-paths').read_text(encoding='utf-8'), actual
+    name = f'actual-{args.backend}.txt' if args.backend else 'actual.txt'
+    (OUT / name).write_text(actual, encoding='utf-8', newline='\n')
+    reference = (FATE / 'ref/color-input-paths').read_text(encoding='utf-8')
+    if args.backend:
+        reference = ''.join(r for r in reference.splitlines(keepends=True)
+                            if r.startswith(('ffv1-v4 ', args.backend + ' ')))
+    assert actual == reference, actual
     print(actual, end='')
 
 

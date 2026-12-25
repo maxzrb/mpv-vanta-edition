@@ -28,6 +28,7 @@ local o = {
     safe_av_sec = 0.08,
     event_lines_per_minute = 10,
     show_health_rows = true,
+    playback_summary = true,
 }
 options.read_options(o, 'av_diagnostics')
 
@@ -116,6 +117,102 @@ local function fixed(value, format)
     return value and string.format(format, value) or '-'
 end
 
+-- 按进程标记并在锁内滚动整行。多开时没有共用的文件偏移，也不写媒体地址。
+local summary_limit = 128 * 1024
+local summary_path = resolve_config_path('files/playback-diagnostics.log')
+local pid = mp.get_property_number('pid')
+local store, metrics
+local function write_summary(text)
+    if not o.playback_summary then return end
+    if not store then
+        local loaded, module = pcall(load_module, 'safe-file.lua')
+        if not loaded then
+            msg.warn(tostring(module))
+            o.playback_summary = false
+            return
+        end
+        store = module
+        local ready, err = store.ensure_directory(utils.split_path(summary_path))
+        if not ready then
+            msg.warn(tostring(err))
+            o.playback_summary = false
+            return
+        end
+    end
+    local line = os.date('%Y-%m-%d %H:%M:%S') .. ' pid=' .. tostring(pid) .. ' ' .. text .. '\n'
+    local ok, err = store.update(summary_path, function(previous)
+        local excess = #previous + #line - summary_limit
+        if excess > 0 then
+            local newline = previous:find('\n', excess, true)
+            previous = newline and previous:sub(newline + 1) or ''
+        end
+        return previous .. line
+    end)
+    if not ok then msg.warn('写入播放摘要失败：' .. tostring(err)) end
+end
+
+local function render_ms(passes)
+    local total = 0
+    for _, pass in ipairs(passes or {}) do total = total + (tonumber(pass.avg) or 0) end
+    return total > 0 and string.format('%.3f', total / 1e6) or '-'
+end
+
+local function gpu_3d(prime_only)
+    if metrics == nil then
+        local loaded, module = pcall(load_module, 'system_metrics.lua')
+        metrics = loaded and module or false
+        if not loaded then msg.warn(tostring(module)) end
+    end
+    if not metrics then return end
+    local ok, rows = pcall(metrics.gpu, pid, '3D', prime_only)
+    if not ok then
+        msg.warn('采集 3D 占用失败：' .. tostring(rows))
+        metrics.close()
+        metrics = false
+        return
+    end
+    -- 选择本进程最忙的显卡，在同一张卡上比较播放器与整机。
+    local busiest
+    for _, row in pairs(rows or {}) do
+        if not busiest or row.process > busiest.process then busiest = row end
+    end
+    return busiest
+end
+
+local last_focus, last_sample, sampling = nil, 0, nil
+local function sample_rendering()
+    if not o.playback_summary then return end
+    local played = health_state.played
+    local focused = mp.get_property('focused', '-')
+    local elapsed = played - last_sample
+    if sampling ~= focused then sampling = nil end
+    if not sampling and last_focus and elapsed < 59 and (last_focus == focused or elapsed < 5) then return end
+    local vo = mp.get_property('current-vo', '-')
+    local gpu_output = vo == 'gpu-next' or vo == 'gpu'
+    -- 只在起播、焦点切换和分钟摘要前取一对计数器，避免把后台时间混入前台读数。
+    if not sampling then
+        sampling = focused
+        if gpu_output then gpu_3d(true) end
+        return
+    end
+    last_focus, last_sample, sampling = focused, played, nil
+    local gpu = gpu_output and gpu_3d()
+    local passes = mp.get_property_native('vo-passes') or {}
+    local target = mp.get_property_native('video-target-params') or {}
+    local context = mp.get_property('current-gpu-context', '-')
+    local flip = context == 'd3d11' and mp.get_property('d3d11-flip', '-') or '-'
+    write_summary(string.format(
+        'played=%ds focused=%s vo=%s hwdec=%s source=%sx%s@%s output=%sx%s@%s %s/%s '
+        .. 'api=%s flip=%s peak=%s sync=%s render_ms=%s redraw_ms=%s '
+        .. 'mpv_3d_pct=%s system_3d_pct=%s drop=%d decoder=%d',
+        played, focused, vo, mp.get_property('hwdec-current', '-'),
+        mp.get_property('width', '-'), mp.get_property('height', '-'), fixed(mp.get_property_number('container-fps'), '%.3f'),
+        mp.get_property('osd-width', '-'), mp.get_property('osd-height', '-'), fixed(mp.get_property_number('display-fps'), '%.2f'),
+        target.pixelformat or '-', target.gamma or '-', context, flip, mp.get_property('hdr-compute-peak', '-'), health_state.sync,
+        render_ms(passes.fresh), render_ms(passes.redraw), fixed(gpu and gpu.process, '%.1f'), fixed(gpu and gpu.total, '%.1f'),
+        health_state.totals.drop, health_state.totals.decoder))
+end
+
 local function speed(value)
     return value and string.format('%+.3f%%', (value - 1) * 100) or '-'
 end
@@ -201,6 +298,7 @@ local function on_tick()
     health_state = state
     mp.set_property_native('user-data/sync-health', state)
     handle_events(events)
+    sample_rendering()
 end
 
 local function sync_timer()
@@ -209,6 +307,7 @@ local function sync_timer()
     elseif health_timer then
         health_timer:kill()
         health_timer = nil
+        sampling = nil
     end
 end
 
@@ -290,6 +389,7 @@ local function open_diagnostics()
 end
 
 local function reset_health()
+    last_focus, last_sample, sampling = nil, 0, nil
     health:reset_playback('manual')
     sync_timer()
     publish_state(current_status())
@@ -386,6 +486,7 @@ mp.observe_property('display-fps', 'number', function(_, value)
 end)
 
 mp.register_event('start-file', function()
+    last_focus, last_sample, sampling = nil, 0, nil
     if health_timer then
         health_timer:kill()
         health_timer = nil
@@ -416,6 +517,7 @@ mp.register_event('seek', function()
 end)
 
 mp.register_event('end-file', function()
+    if metrics then metrics.close() end
     if health_timer then
         health_timer:kill()
         health_timer = nil
@@ -425,17 +527,20 @@ mp.register_event('end-file', function()
         for _, counter in ipairs(SyncHealth.COUNTERS) do
             parts[#parts + 1] = counter.key .. ' ' .. tostring(health_state.totals[counter.key] or 0)
         end
-        msg.info(string.format(
+        local summary = string.format(
             '本文件累计播放 %d 秒：%s',
             health_state.played,
             table.concat(parts, ', ')
-        ))
+        )
+        msg.info(summary)
+        write_summary(summary)
     end
     health:reset_window('end-file', false, true)
     publish_state('idle')
 end)
 
 mp.register_event('shutdown', function()
+    if metrics then metrics.close() end
     if health_timer then
         health_timer:kill()
         health_timer = nil

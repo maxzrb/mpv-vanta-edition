@@ -1,4 +1,9 @@
 {
+  "hold-speed": {
+    "media": "finish/sound/samples/layout-tracks.mkv",
+    "peak": 3,
+    "extra_args": ["--ao-null-buffer=0.022", "--audio-channels=stereo", "--msg-level=all=info,cplayer=debug"]
+  },
   "layout-track-switch": {
     "media": "finish/sound/samples/layout-tracks.mkv",
     "expected_decoder": "pcm_s16le",

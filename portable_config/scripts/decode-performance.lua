@@ -1,5 +1,5 @@
 -- License: MIT
--- 解码并行与参考帧追赶共用安全重载。临时策略不写入用户解码偏好。
+-- 优先在包边界切换参考帧追赶。只保存开关，不持久化临时跳帧或解码参数。
 local mp = require 'mp'
 local msg = require 'mp.msg'
 local options = require 'mp.options'
@@ -8,7 +8,7 @@ local utils = require 'mp.utils'
 local o = { enabled = true, max_threads = 32, max_frame_delay = 32,
     max_memory_mib = 8192, catchup = false,
     pool = true, pool_settle = 2, pool_growth_mib = 64, lookahead_seconds = .15,
-    thread_ladder = true, thread_ladder_reserve = 4,
+    thread_ladder = true, thread_ladder_reserve = -1,
     thread_ladder_window = 2, thread_ladder_settle = 1,
     thread_ladder_boundary = 0,
     catchup_enter_lag = 0.35, catchup_enter_hold = 1.5, catchup_leave_lag = 0.06,
@@ -75,12 +75,10 @@ local catchup = {enabled = o.catchup, reference = false, phase = '关闭', switc
 local policy
 -- 已在当前核心验证这些后端和编码组合会跳过非参考帧。
 local NONREF_HARDWARE = {d3d11va = true, ['d3d11va-copy'] = true}
-local NONREF_CODECS = {h264 = true, hevc = true}
--- 只有构建时标记了本项目 AV1 补丁的核心才启用这条硬解追赶路径；
--- 它不限制软解线程梯子和准入池，后两者对所有编码生效。
-if mp.get_property('ffmpeg-version', ''):find('-vanta-av1-nonref', 1, true) then
-    NONREF_CODECS.av1 = true
-end
+local NONREF_CODECS = {h264 = true, hevc = true, mpeg2video = true}
+-- 老静态核心有补丁标记。共享运行库的版本串不足以判定能力，
+-- 首次需要 AV1 硬解追赶时再核对通过帧数和时间戳回归的解码器。
+local AV1_NONREF_SHA256 = 'c1b8b9867d718fd0715100d04fad9ce5722f48476143372acce3affa3e1fb995'
 local CatchupReset, CatchupComplete, CatchupInterrupt, CatchupPublish
 local user_policy
 local requested_policy = mp.get_property('hwdec', 'no')
@@ -119,15 +117,17 @@ end
 local last_status
 local function Status(phase)
     state.phase = phase
-    local policy = requested_policy
-    if policy == 'auto' then policy = 'auto-safe'
-    elseif policy == 'auto-copy' then policy = 'auto-copy-safe' end
+    local hw_policy = requested_policy
+    if hw_policy == 'auto' then hw_policy = 'auto-safe'
+    elseif hw_policy == 'auto-copy' then hw_policy = 'auto-copy-safe' end
+    local samples = pool.state and pool.set and pool.set['vd-queue-max-samples'] or nil
     local payload = {
         state = phase, threads = state.threads, frame_delay = state.frame_delay,
-        ['hwdec-policy'] = policy,
+        ['hwdec-policy'] = hw_policy,
         ['catchup-enabled'] = catchup.enabled, ['catchup-active'] = catchup.reference,
         ['catchup-mode'] = catchup.reference and (catchup.reference_hwdec ~= 'no' and 'hardware-reference' or 'reference')
-            or catchup.sync_only and 'hardware-sync' or nil,
+            or catchup.sync_only and (catchup.software_sync and 'software-sync' or 'hardware-sync') or nil,
+        ['catchup-live'] = catchup.reference and catchup.live or false,
         ['catchup-state'] = catchup.phase, ['catchup-switches'] = catchup.switches,
         ['catchup-resyncs'] = catchup.resyncs,
         ['catchup-sync-suppressed'] = policy and policy.sync_suppressed or nil,
@@ -135,13 +135,14 @@ local function Status(phase)
         ['catchup-reason'] = catchup.reason, ['reload-active'] = reload_state.active,
         ['pool-level'] = pool.plan and pool.plan.opening_rung or nil,
         ['pool-tier'] = pool.plan and pool.plan.opening_rung and pool.plan.opening_rung + 1 or nil,
-        ['pool-samples'] = pool.state and pool.state:limit() or nil,
+        ['pool-samples'] = samples,
         ['pool-rung'] = pool.state and pool.state.rung or nil,
-        ['pool-max-samples'] = pool.plan and pool.plan.pool_max or nil,
+        ['pool-max-samples'] = samples and math.max(samples, pool.plan.pool_max) or nil,
         ['pool-verdict'] = pool.verdict or nil,
+        ['logical-processors'] = state.cores, ['processor-source'] = state.processor_source,
         ['thread-ladder'] = threads.state and threads.state.threads or nil,
         ['thread-ladder-base'] = threads.plan and threads.plan.initial or nil,
-        ['thread-ladder-cap'] = threads.plan and threads.plan.ceiling or nil,
+        ['thread-ladder-cap'] = threads.plan and threads.plan.ceiling or state.ceiling,
         ['thread-ladder-steps'] = threads.state and threads.state.changes or nil,
         ['thread-ladder-verdict'] = threads.verdict or nil,
     }
@@ -187,8 +188,17 @@ RestoreSeek = function()
     end
 end
 
+local processor_path = mp.find_config_file('script-modules/decode-processors.lua')
+local processor_info
+if processor_path then
+    local ok, value = pcall(dofile, processor_path)
+    if ok then processor_info = value
+    else msg.warn('读取进程 CPU 预算模块失败：' .. tostring(value)) end
+end
+
 local function CoreCount()
-    return tonumber(os.getenv('NUMBER_OF_PROCESSORS')) or 8
+    if processor_info then return processor_info.available() end
+    return math.max(1, math.floor(tonumber(os.getenv('NUMBER_OF_PROCESSORS')) or 8)), 'environment'
 end
 
 local function HasDecoderDiagnostics()
@@ -198,6 +208,7 @@ local function HasDecoderDiagnostics()
     }
     for _, name in ipairs(mp.get_property_native('property-list', {}) or {}) do
         if wanted[name] ~= nil then wanted[name] = true end
+        if name == 'video-decoder-live-nonref' then state.group_decoder_options = true end
     end
     return wanted['video-decoded-frame-count']
         and wanted['video-presented-frame-count']
@@ -209,14 +220,6 @@ local function MemoryBudget()
     if memory_status then total, available = memory_status() end
     local limit = total and available and math.min(total / 3, available / 2) or 1024 * 1024 * 1024
     return math.min(budget, limit), limit
-end
-
-local function ThreadFloor()
-    -- 3FP 自适应路径从 4 起步；小机器上先受解码线程预算约束。
-    local cores = CoreCount()
-    local reserve = math.max(0, math.floor(o.thread_ladder_reserve))
-    local ceiling = math.max(1, math.min(math.floor(o.max_threads), cores - reserve))
-    return math.max(1, math.min(4, ceiling))
 end
 
 local QUEUE_OPTIONS = {'vd-queue-enable', 'vd-queue-max-samples',
@@ -305,6 +308,20 @@ local function SetPoolQueue(samples, budget)
     return true
 end
 
+local function ApplyPoolLimit()
+    if not pool.owned or not pool.state or pool.generation ~= file_generation then return false end
+    if not QueueMatchesOwned() then
+        RestorePool('队列选项已由用户接管')
+        return false
+    end
+    -- 参考帧可能成批交付。仅在确认软解后使用现有字节预算内的前瞻空间。
+    -- 不改常规档位，退出追赶时恢复原上限，硬解表面池也不参与扩容。
+    local reference = catchup.reference and not catchup.suspended and catchup.reference_hwdec == 'no'
+        and mp.get_property('hwdec-current') == 'no'
+    local samples = pool.state:limit(reference and pool.plan.lookahead_frames or nil)
+    return SetPoolQueue(samples, pool.state:budget())
+end
+
 local function DormantPool(reason)
     if not pool.owned then return end
     if not QueueMatchesOwned() then RestorePool('队列选项已由用户接管'); return end
@@ -316,10 +333,6 @@ end
 
 local function SetupPool(plan)
     if not plan or not o.pool or not pool_policy then return false end
-    if not QueueMatchesOwned() then
-        RestorePool('队列选项已由用户接管')
-        return false
-    end
     if not pool.owned and (QueueIsCommandline() or not QueueIsDefault()) then return false end
     if not pool.owned then
         pool.original = {}
@@ -339,8 +352,8 @@ local function SetupPool(plan)
             now = mp.get_time(),
         })
     end
-    if not SetPoolQueue(pool.state:limit(), pool.state:budget()) then return false end
     pool.plan = plan
+    if not ApplyPoolLimit() then return false end
     pool.verdict = pool.state.verdict
     Status(state.phase or '标准解码')
     return true
@@ -384,11 +397,10 @@ local function DynamicPool()
     end
 end
 
-local function TunePool(track, params)
+local function TunePool(track, params, hwdec)
     if not o.pool or not pool_policy then return end
     if not state.prepared and not pool.owned then return end
-    if not params or not params.pixelformat or not params.w or not params.h then return end
-    local hwdec = mp.get_property('hwdec-current', 'no')
+    if not params.w or not params.h then return end
     local eligible = hwdec == 'no' and track and not track.image and not track.external
     if not eligible then
         if pool.owned then DormantPool(hwdec ~= 'no' and '硬解成功' or '当前视频不适用') end
@@ -396,7 +408,8 @@ local function TunePool(track, params)
     end
     local fps = mp.get_property_number('container-fps', tonumber(track['demux-fps']) or 30)
     local plan = pool_policy.plan({w = params.w, h = params.h, fps = fps,
-        pixelformat = params.pixelformat}, {lookahead_seconds = o.lookahead_seconds,
+        pixelformat = params.pixelformat, average_bpp = params['average-bpp']}, {
+        lookahead_seconds = o.lookahead_seconds,
         budget_limit = state.budget})
     if plan then
         if SetupPool(plan) then state.plan = plan end
@@ -412,7 +425,7 @@ local function Reload(policy, threads, avopts, change)
     if not pending then pending = {path = path, reprepare = true} end
     pending.overrides = {policy = policy, threads = threads, avopts = Copy(avopts),
         position = position, pause = mp.get_property_native('pause', false),
-        selection = TrackSelection(), skipframe = change.skipframe}
+        selection = TrackSelection(), skipframe = change.skipframe, native_delay = change.native_delay}
     -- 将运行时添加的字幕／音轨纳入本文件选项，重播时保留内容与选择。
     local extra = {}
     for _, track in ipairs(mp.get_property_native('track-list', {})) do
@@ -440,14 +453,17 @@ local function Reload(policy, threads, avopts, change)
 end
 
 local function Tune()
-    local track = mp.get_property_native('current-tracks/video', {})
+    -- 解码器描述可能先于首帧到达。此时尚未确定是否落回软解。
     local params = mp.get_property_native('video-params', {})
-    TunePool(track, params)
+    if not params.pixelformat then return end
+    local hwdec = mp.get_property('hwdec-current')
+    if not hwdec then return end
+    local track = mp.get_property_native('current-tracks/video', {})
+    TunePool(track, params, hwdec)
     -- 真实像素格式就绪后立刻开窗，避免第一个 1 秒定时器再拖慢池判定。
     DynamicPool()
     if not state.prepared then return end
-    if mp.get_property('hwdec-current', 'no') ~= 'no' then return end
-    Status('软解并行')
+    Status(hwdec == 'no' and '软解并行' or '硬解播放')
 end
 
 local function Prepare()
@@ -475,6 +491,9 @@ local function Prepare()
         return
     end
     pending = nil
+    -- 切到显式硬解时下面会提前返回。清空预算前要归还上一策略接管的队列，
+    -- 否则第一帧到达后仍会按旧队列访问已经失效的软解预算。
+    RestorePool('重新评估解码策略')
     state = {}
     Status(o.enabled and '标准解码' or '已关闭')
     if not o.enabled then return end
@@ -496,13 +515,35 @@ local function Prepare()
     local avopts = mp.get_property_native('vd-lavc-o', {})
     -- 用户显式指定的工作线程数优先；自定义帧延迟只接管该项，不影响线程策略。
     if old_threads ~= 0 or avopts.threads ~= nil then return end
+    local auto_requested = mp.get_property_bool('option-info/vd-lavc-threads/set-from-commandline', false)
+    state.cores, state.processor_source = CoreCount()
     state.budget, state.memory_limit = MemoryBudget()
-    state.user_frame_delay = avopts.max_frame_delay ~= nil
-    local threads = ThreadFloor()
-    if HasDecoderDiagnostics() then
-        state.threads, state.original_threads = threads, old_threads
-        state.prepared = Local('vd-lavc-threads', threads)
+    local native_delay = mp.get_property_number('vd-lavc-dav1d-frame-delay')
+    state.native_delay = native_delay ~= nil
+    state.user_frame_delay = avopts.max_frame_delay ~= nil or (native_delay or 0) ~= 0
+        or mp.get_property_bool('option-info/vd-lavc-dav1d-frame-delay/set-from-commandline', false)
+    if auto_requested or not o.thread_ladder or not ladder_policy then
+        -- 用户明确要求 mpv 自动分配，或关闭线程梯子。仍可独立管理准入池。
+        state.automatic = true
+    elseif HasDecoderDiagnostics() then
+        local plan = ladder_policy.startup({
+            codec = track.codec, width = w, height = h,
+            frame_bytes = pool_policy and pool_policy.frame_bytes(w, h, track['format-name']),
+            fps = track['demux-fps'], speed = mp.get_property_number('speed', 1),
+            cores = state.cores, budget = state.budget, custom_delay = state.user_frame_delay,
+        }, {
+            ladder = o.thread_ladder, reserve = o.thread_ladder_reserve, max_threads = o.max_threads,
+            max_frame_delay = o.max_frame_delay, boundary = o.thread_ladder_boundary,
+        })
+        state.threads, state.original_threads = plan.initial, old_threads
+        state.ceiling = plan.ceiling
+        state.prepared = Local('vd-lavc-threads', state.threads)
         if not state.prepared then return end
+        -- 由核心只在真正打开 libdav1d 时读取，硬解探测不接收私有 AVOption。
+        if state.native_delay and plan.delay > 0
+            and Local('vd-lavc-dav1d-frame-delay', plan.delay) then
+            state.frame_delay = plan.delay
+        end
     else
         -- 旧核心没有梯子判定所需的解码/呈现计数；保留 mpv 自动线程，
         -- 避免把动态梯子误固定成 4 线程。重建带补丁核心后自动启用。
@@ -518,7 +559,9 @@ local function Prepare()
         local budget = math.max(1, math.floor(math.min(state.budget, QUEUE_DEFAULTS['vd-queue-max-bytes'])))
         SetPoolQueue(3, budget)
     end
-    if state.compat then
+    if state.automatic then
+        Status('自动线程／准入池')
+    elseif state.compat then
         Status('自动线程／准入池（核心诊断缺失）')
     else
         Status('硬解优先／软解预备')
@@ -539,6 +582,7 @@ mp.add_hook('on_load', 55, function()
         Local('hwdec', values.policy)
         Local('vd-lavc-threads', values.threads)
         Local('vd-lavc-o', values.avopts)
+        if values.native_delay ~= nil then Local('vd-lavc-dav1d-frame-delay', values.native_delay) end
         -- 恢复位置必须精确，不能受用户日常关键帧跳转偏好影响；首帧恢复后还原。
         RestoreSeek()
         local seek_mode = mp.get_property('hr-seek', 'yes')
@@ -588,7 +632,9 @@ local function OriginalOptions()
     end
     local threads = mp.get_property_native('vd-lavc-threads', 0)
     if state.prepared and threads == state.threads then threads = state.original_threads end
-    return threads, current
+    local native = mp.get_property_number('vd-lavc-dav1d-frame-delay')
+    if state.native_delay and state.frame_delay and native == state.frame_delay then native = 0 end
+    return threads, current, native
 end
 
 local function ActiveVideo()
@@ -618,6 +664,9 @@ local function ThreadLadderEligible()
         or mp.get_property('video-sync') == 'desync' then
         return false, '非实时播放'
     end
+    if (mp.get_property_native('vd-lavc-o', {})).threads ~= nil then
+        return false, '外部线程设置优先'
+    end
     if threads.state then
         if path ~= threads.path or file_generation ~= threads.generation then
             return false, '文件代次已变化'
@@ -631,7 +680,7 @@ end
 
 local function SetupThreadLadder()
     local plan = ladder_policy.plan({
-        initial = state.threads, cores = CoreCount(),
+        initial = state.threads, cores = state.cores, ceiling = state.ceiling,
     }, {max_threads = o.max_threads, reserve = o.thread_ladder_reserve,
         boundary = o.thread_ladder_boundary})
     if not plan then return false end
@@ -647,9 +696,8 @@ local function SetupThreadLadder()
     threads.current = plan.initial
     threads.suspended = false
     threads.verdict = 'hold'
-    msg.info(('3FP 线程梯子：起步 %d，上限 %d，档位 %s；每 %.1f 秒按供帧缺口升一档')
-        :format(plan.initial, plan.ceiling, table.concat(plan.ladder, '/'),
-            o.thread_ladder_window))
+    msg.info(('3FP 线程梯子：可用逻辑处理器 %d，起步 %d，上限 %d，每 %.1f 秒按供帧缺口评估')
+        :format(plan.cores, plan.initial, plan.ceiling, o.thread_ladder_window))
     return true
 end
 
@@ -658,6 +706,11 @@ local function ApplyThreadLadder(action)
     local previous_delay = state.frame_delay
     local avopts = mp.get_property_native('vd-lavc-o', {})
     local current_delay = avopts.max_frame_delay
+    if state.native_delay then
+        if current_delay ~= nil then state.user_frame_delay = true end
+        current_delay = mp.get_property_number('vd-lavc-dav1d-frame-delay', 0)
+        if current_delay == 0 then current_delay = nil end
+    end
     local supports_owned_delay = ladder_policy
         and type(ladder_policy.frame_delay) == 'function'
         and not state.user_frame_delay
@@ -683,7 +736,7 @@ local function ApplyThreadLadder(action)
             threads = action.threads,
             budget = state.budget,
         }, {max_frame_delay = o.max_frame_delay})
-        if delay and delay > 0 then
+        if delay and delay > 0 and not state.native_delay then
             updated_avopts = Copy(avopts)
             if previous_delay == nil then state.original_avopts = Copy(avopts) end
             updated_avopts.max_frame_delay = tostring(delay)
@@ -693,25 +746,33 @@ local function ApplyThreadLadder(action)
     if vid ~= 'auto' and not vid:match('^%d+$') then vid = 'auto' end
     local paused = mp.get_property_bool('pause', false)
     local position = mp.get_property_number('time-pos', 0)
+    local update_delay = delay and delay > 0 and delay ~= previous_delay
     local avopts_count = 0
     for _ in pairs(avopts) do avopts_count = avopts_count + 1 end
-    local batchable = avopts_count == 0
+    -- 本套核心同一补丁提供原位跳帧属性和文件级线程合并。这里只检查
+    -- 接口是否存在；不要求当前编码能跳帧。旧核心保留原来的升档流程。
+    local grouped = state.native_delay and state.group_decoder_options
+    local batchable = grouped or avopts_count == 0
         or (updated_avopts and previous_delay ~= nil and avopts_count == 1)
     threads.applying, threads.deadline = true, mp.get_time() + 20
     if batchable then
-        local command = {
+        local command = grouped and {} or {
             'no-osd set pause yes',
             'no-osd set file-local-options/hwdec no',
             'no-osd set file-local-options/vid no',
-            'no-osd set file-local-options/vd-lavc-threads ' .. tostring(action.threads),
         }
-        if updated_avopts then
-            command[#command + 1] = 'no-osd set file-local-options/vd-lavc-o max_frame_delay='
-                .. tostring(delay)
+        command[#command + 1] = 'no-osd set file-local-options/vd-lavc-threads ' .. tostring(action.threads)
+        if update_delay then
+            local target = state.native_delay and 'vd-lavc-dav1d-frame-delay ' or 'vd-lavc-o max_frame_delay='
+            command[#command + 1] = 'no-osd set file-local-options/' .. target .. tostring(delay)
         end
-        command[#command + 1] = 'no-osd set file-local-options/vid ' .. vid
-        command[#command + 1] = ('no-osd seek %.6f absolute+exact'):format(position)
-        command[#command + 1] = 'no-osd set pause ' .. (paused and 'yes' or 'no')
+        -- 合并更新时，核心负责在新解码器取包之前回位。额外撤轨会切到
+        -- 空闲画面并打开两次解码器，手动定位还可能覆盖用户同时发出的跳转。
+        if not grouped then
+            command[#command + 1] = 'no-osd set file-local-options/vid ' .. vid
+            command[#command + 1] = ('no-osd seek %.6f absolute+exact'):format(position)
+            command[#command + 1] = 'no-osd set pause ' .. (paused and 'yes' or 'no')
+        end
         local called, ok, err = pcall(mp.command, table.concat(command, '; '))
         if not called or not ok then
             threads.applying, threads.deadline = false, nil
@@ -720,9 +781,9 @@ local function ApplyThreadLadder(action)
         end
         threads.current = action.threads
         state.threads = action.threads
-        if updated_avopts then state.frame_delay = delay end
+        if update_delay then state.frame_delay = delay end
         catchup.clock = nil
-        local delay_text = updated_avopts and ('／%d 帧延迟'):format(delay) or ''
+        local delay_text = update_delay and ('／%d 帧延迟'):format(delay) or ''
         msg.info(('解码供帧不足：工作线程 %d→%d%s，同一受控事务完成后回到当前播放位置')
             :format(previous, action.threads, delay_text))
         return
@@ -750,7 +811,8 @@ local function ApplyThreadLadder(action)
         RestoreVideo()
         return
     end
-    if updated_avopts and not Local('vd-lavc-o', updated_avopts) then
+    if update_delay and not Local(state.native_delay and 'vd-lavc-dav1d-frame-delay' or 'vd-lavc-o',
+            state.native_delay and delay or updated_avopts) then
         Local('vd-lavc-threads', previous)
         threads.applying, threads.deadline = false, nil
         RestoreVideo()
@@ -758,8 +820,8 @@ local function ApplyThreadLadder(action)
     end
     threads.current = action.threads
     state.threads = action.threads
-    if updated_avopts then state.frame_delay = delay end
-    local delay_text = updated_avopts and ('／%d 帧延迟'):format(delay) or ''
+    if update_delay then state.frame_delay = delay end
+    local delay_text = update_delay and ('／%d 帧延迟'):format(delay) or ''
     msg.info(('解码供帧不足：工作线程 %d→%d%s，视频链重建后回到当前播放位置')
         :format(previous, action.threads, delay_text))
     RestoreVideo()
@@ -803,13 +865,12 @@ local function DynamicThreads()
         or reload_state.active or catchup.transition or threads.applying
     local action = threads.state:step({
         now = now, blocked = blocked,
-        decoded = mp.get_property_number('video-decoded-frame-count', 0),
-        presented = mp.get_property_number('video-presented-frame-count', 0),
+        decoded = mp.get_property_number('video-decoded-frame-count'),
+        presented = mp.get_property_number('video-presented-frame-count'),
         source_fps = catchup.reference
-            and mp.get_property_number('estimated-vf-fps',
-                mp.get_property_number('container-fps', 30))
-            or mp.get_property_number('container-fps',
-                mp.get_property_number('estimated-vf-fps', 30)),
+            and mp.get_property_number('estimated-vf-fps')
+            or mp.get_property_number('container-fps')
+            or mp.get_property_number('estimated-vf-fps'),
         speed = mp.get_property_number('speed', 1),
     })
     threads.verdict = threads.state.verdict
@@ -838,7 +899,7 @@ local ApplyHardware
 ApplyHardware = function(policy)
     -- 新请求使上一事务遗留的延迟回调失效，防止旧选择覆盖新选择。
     reload_serial = reload_serial + 1
-    local threads, avopts = OriginalOptions()
+    local threads, avopts, native_delay = OriginalOptions()
     local restore_skip = (catchup.reference or catchup.transition) and catchup.baseline or nil
     local managed_skip = catchup.managed or restore_skip ~= nil
     if CatchupReset then CatchupReset('用户选择解码方式') end
@@ -856,7 +917,7 @@ ApplyHardware = function(policy)
         reload_state.kind = 'hardware'
         reload_state.queued, reload_state.started = nil, false
         pending = nil
-        local ok, err = Reload(policy, threads, avopts, {skipframe = restore_skip})
+        local ok, err = Reload(policy, threads, avopts, {skipframe = restore_skip, native_delay = native_delay})
         if not ok then
             CancelReload('重载命令执行失败')
             msg.error('安全重建解码器失败：' .. tostring(err))
@@ -1008,8 +1069,29 @@ CatchupInterrupt = function()
     catchup.clock = nil
 end
 
+-- 独立 ASS 层固定在左上角；不覆盖音量、进度条或用户自己的 OSD 对齐方式。
+local notice, notice_timer
+local function clear_notice()
+    if notice_timer then notice_timer:kill(); notice_timer = nil end
+    if notice then notice:remove() end
+end
+
+local function catchup_notice(text)
+    clear_notice()
+    if mp.get_property_number('osd-level', 1) == 0 then return end
+    notice = notice or mp.create_osd_overlay('ass-events')
+    notice.res_y = 720
+    notice.data = '{\\an7\\pos(18,18)\\fs22\\bord1.4\\shad0\\1c&HFFFFFF&\\3c&H151515&}' .. text
+    notice:update()
+    notice_timer = mp.add_timeout(1.8, clear_notice)
+end
+
 CatchupReset = function(reason)
+    clear_notice()
+    local was_reference = catchup.reference
+    catchup.live, catchup.software_sync = false, false
     catchup.reference, catchup.baseline, catchup.transition = false, nil, nil
+    if was_reference then ApplyPoolLimit() end
     catchup.reference_hwdec, catchup.sync_only = nil, false
     catchup.reason, catchup.suspended = reason, false
     catchup.managed = false
@@ -1024,13 +1106,16 @@ local function Eligible()
     if catchup.suspended then return false, '当前文件尊重外部解码设置' end
     if not ActiveVideo() then return false, '没有活动视频' end
     local safe, reason = CanReposition()
-    if not safe then return false, reason end
+    if not safe and not mp.get_property_bool('video-decoder-live-nonref', false) then
+        return false, reason
+    end
     if mp.get_property_bool('untimed', false) or mp.get_property('video-sync') == 'desync' then
         return false, '非实时播放不介入'
     end
     local track = ActiveVideo()
     local intra = {rawvideo = true, ffv1 = true, mjpeg = true, png = true, bmp = true}
     if intra[track.codec] then return false, '帧内编码保持完整解码' end
+    if mp.get_property_native('interpolation', false) then return false, '插值需要完整输入帧' end
     for _, filter in ipairs(mp.get_property_native('vf', {}) or {}) do
         local name = tostring(filter.name or ''):lower()
         if name:find('vapoursynth', 1, true) or name:find('rife', 1, true)
@@ -1039,6 +1124,8 @@ local function Eligible()
         end
     end
     local current = mp.get_property('vd-lavc-skipframe', 'default')
+    local avopts = mp.get_property_native('vd-lavc-o', {})
+    if not catchup.reference and avopts.skip_frame ~= nil then return false, '保留用户指定的解码跳帧' end
     if not catchup.reference and current ~= 'default' then return false, '保留用户指定的解码跳帧' end
     if not catchup.reference and mp.get_property_bool('option-info/vd-lavc-skipframe/set-from-commandline', false) then
         return false, '命令行解码跳帧优先'
@@ -1062,7 +1149,12 @@ local function Lag(now)
 end
 
 local function HardwareNonref(hwdec, track)
-    return NONREF_HARDWARE[hwdec] and track and NONREF_CODECS[track.codec] == true
+    if not NONREF_HARDWARE[hwdec] or not track then return false end
+    if track.codec == 'av1' and NONREF_CODECS.av1 == nil then
+        NONREF_CODECS.av1 = mp.get_property('ffmpeg-version', ''):find('-vanta-av1-nonref', 1, true) ~= nil
+            or mp.get_property('ffmpeg-avcodec-sha256', ''):lower() == AV1_NONREF_SHA256
+    end
+    return NONREF_CODECS[track.codec] == true
 end
 
 local function CatchupPosition()
@@ -1072,17 +1164,29 @@ local function CatchupPosition()
     return position
 end
 
-local function HardwareResync()
+local function supports_nonref(hwdec, track)
+    if not track then return false end
+    -- 普通视频共用监测，只有当前解码器确认能在包边界切换时才省略画面。
+    -- 旧核心缺少能力属性时保留已经验证的兼容路径。
+    local live = mp.get_property_native('video-decoder-live-nonref')
+    if live == false then return false end
+    if hwdec ~= 'no' then return HardwareNonref(hwdec, track) end
+    return live == true or track.codec == 'av1' or NONREF_CODECS[track.codec] == true
+end
+
+local function resync_playback()
+    if not CanReposition() then return end
     local position = CatchupPosition()
     local ok, err = mp.commandv('no-osd', 'seek', ('%.6f'):format(position), 'absolute+exact')
     policy:resynced(mp.get_time())
     catchup.clock = nil
     if not ok then
-        msg.warn('硬解追赶重新同步失败：' .. tostring(err))
+        msg.warn('过载追赶重新同步失败：' .. tostring(err))
         return
     end
     catchup.resyncs = catchup.resyncs + 1
-    msg.info(('硬解追赶重新同步：位置 %.3f 秒'):format(position))
+    msg.info(('过载追赶重新同步：位置 %.3f 秒'):format(position))
+    catchup_notice('已重新同步')
 end
 
 local function Reference(reference, automatic, resync)
@@ -1092,12 +1196,13 @@ local function Reference(reference, automatic, resync)
     local hwdec = mp.get_property('hwdec-current', 'no')
     if reference then
         if not catchup.enabled then return false, '过载追赶未开启' end
-        if hwdec ~= 'no' and not HardwareNonref(hwdec, ActiveVideo()) then
-            return false, '此硬解路径仅支持重新同步'
+        if not supports_nonref(hwdec, ActiveVideo()) then
+            return false, '此解码路径仅支持重新同步'
         end
         local ready, reason = Eligible()
         if not ready then return false, reason end
-    elseif not ActiveVideo() or not CanReposition() then
+    elseif not ActiveVideo() or (not CanReposition()
+        and not mp.get_property_bool('video-decoder-live-nonref', false)) then
         if mp.get_property_bool('idle-active', false) or mp.get_property('path', '') == '' then
             CatchupReset('播放已结束')
             return true
@@ -1107,6 +1212,17 @@ local function Reference(reference, automatic, resync)
     end
     local skip = reference and 'nonref' or catchup.baseline or 'default'
     if reference and not resync then catchup.baseline = mp.get_property('vd-lavc-skipframe', 'default') end
+    if not resync and mp.get_property_bool('video-decoder-live-nonref', false) then
+        -- 此路径无需暂停、撤轨或定位。已入队帧自然呈现，后续包应用新策略。
+        local ok = Local('vd-lavc-skipframe', skip)
+        if not ok then return false, '解码器未接受参考帧策略' end
+        catchup.transition = {reference = reference, skip = skip, live = true,
+            path = mp.get_property('path'), hwdec = hwdec}
+        CatchupComplete()
+        CatchupPublish()
+        return true
+    end
+    if not CanReposition() then return false, '当前流不可定位' end
     local position = automatic and reference and CatchupPosition() or mp.get_property_number('time-pos', 0)
     reload_serial = reload_serial + 1
     reload_state.active, reload_state.path = true, mp.get_property('path')
@@ -1148,11 +1264,14 @@ CatchupComplete = function()
     local actual = mp.get_property('vd-lavc-skipframe', 'default')
     if actual ~= transition.skip or mp.get_property('path') ~= transition.path then
         catchup.suspended, catchup.phase = true, '切换未应用，当前文件停止自动追赶'
+        if catchup.reference then ApplyPoolLimit() end
         msg.error('过载追赶解码参数未按请求生效')
         return
     end
     catchup.reference = transition.reference
+    if not transition.resync then catchup.live = transition.live == true end
     catchup.reference_hwdec = transition.reference and transition.hwdec or nil
+    if not transition.resync then ApplyPoolLimit() end
     catchup.sync_only = false
     catchup.managed = true
     if transition.resync then catchup.resyncs = catchup.resyncs + 1
@@ -1165,8 +1284,9 @@ CatchupComplete = function()
     else policy:commit(catchup.reference, mp.get_time()) end
     msg.info((transition.resync and '参考帧重新同步完成：' or '过载追赶切换完成：') .. actual
         .. ' / ' .. mp.get_property('hwdec-current', 'no'))
-    mp.osd_message(transition.resync and '过载追赶：保持参考帧模式并重新同步'
-        or catchup.reference and '过载追赶：跳过部分非参考画面' or '过载追赶：恢复完整解码', 2)
+    catchup_notice(transition.resync and '已重新同步'
+        or catchup.reference and '过载追赶 · 省略非参考帧'
+        or catchup.enabled and '已恢复完整解码' or '过载追赶已关闭 · 已恢复完整解码')
 end
 
 local function CatchupToggle(action)
@@ -1183,7 +1303,9 @@ local function CatchupToggle(action)
     if not saved then msg.error('过载追赶开关未能保存：' .. tostring(err or preferences)) end
     catchup.phase = enabled and '等待稳定播放' or catchup.reference and '等待恢复完整解码' or '关闭'
     CatchupPublish()
-    mp.osd_message(enabled and '过载追赶已开启，过载时会省略部分画面' or '过载追赶已关闭', 3)
+    if enabled or not catchup.reference then
+        catchup_notice(enabled and '过载追赶已开启 · 按需跳帧' or '过载追赶已关闭')
+    end
 end
 
 mp.register_script_message('decode-performance-catchup', CatchupToggle)
@@ -1204,6 +1326,16 @@ for _, property in ipairs({'pause', 'seeking', 'speed'}) do
     end)
 end
 mp.register_event('seek', CatchupInterrupt)
+
+-- 内置混帧和运动补偿都要完整输入。原位追赶正在跳帧时，选项改变就退出，
+-- 不必等到下一次负载采样。外部接管的跳帧选项仍由原有所有权检查处理。
+mp.observe_property('interpolation', 'native', function(_, mode)
+    CatchupInterrupt()
+    if mode and catchup.reference and catchup.live and not threads.applying
+        and mp.get_property('vd-lavc-skipframe') == 'nonref' then
+        Reference(false, false)
+    end
+end)
 
 if policy then
     policy:reset(mp.get_time())
@@ -1227,6 +1359,7 @@ if policy then
         end
         if catchup.reference and mp.get_property('vd-lavc-skipframe', 'default') ~= 'nonref' then
             catchup.reference, catchup.baseline, catchup.suspended = false, nil, true
+            ApplyPoolLimit()
             catchup.phase, catchup.reason = '尊重外部覆盖', '跳帧参数已被外部修改'
             CatchupPublish()
             return
@@ -1252,8 +1385,8 @@ if policy then
             or mp.get_property_bool('paused-for-cache', false)
         if blocked then catchup.clock = nil end
         local hardware = hwdec ~= 'no'
-        local sync_only = hardware and not HardwareNonref(hwdec, ActiveVideo())
-        catchup.sync_only = sync_only
+        local sync_only = not supports_nonref(hwdec, ActiveVideo())
+        catchup.sync_only, catchup.software_sync = sync_only, sync_only and not hardware
         local action = policy:step({now = now, blocked = blocked,
             reference = catchup.reference, sync_only = sync_only, recover_reference = hardware,
             lag = not blocked and Lag(now) or nil,
@@ -1261,12 +1394,12 @@ if policy then
             fps = mp.get_property_number('container-fps'),
             decoded = mp.get_property_number('video-decoded-frame-count'),
             speed = mp.get_property_number('speed', 1)})
-        catchup.phase = sync_only and '硬解同步监测'
+        catchup.phase = sync_only and '同步监测'
             or catchup.reference and (hardware and '硬解参考帧追赶' or '参考帧追赶') or '完整解码'
         catchup.reason = blocked and '暂停／跳转／缓存／画质重建期间不触发' or nil
         if not blocked then
             if sync_only then
-                catchup.reason = '此硬解路径在持续声画落后时重新同步'
+                catchup.reason = '此解码路径在持续声画落后时重新同步'
             elseif catchup.reference and policy.sync_suppressed then
                 catchup.reason = '解码供帧仍不足，已停止重复重新同步'
             elseif catchup.reference and not hardware and not o.catchup_recover then
@@ -1274,7 +1407,7 @@ if policy then
             end
         end
         if action then
-            if sync_only then HardwareResync()
+            if sync_only then resync_playback()
             else Reference(action ~= 'full', true, action == 'resync') end
         end
         CatchupPublish()
