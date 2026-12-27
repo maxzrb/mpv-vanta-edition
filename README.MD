@@ -71,7 +71,7 @@ pwsh -File tools/core-build/scripts/Build-Core.ps1 `
 4. `04-mpv-config-vX.Y.Z.7z`（个人设置，最后安装覆盖）
 
 包之间允许存在交集以保证各自可用性。04 作为最终覆盖层可覆盖前面所有包的同名文件。
-v2.0.2 使用 [mpv af4a2cd74](https://github.com/mpv-player/mpv/commit/af4a2cd74959d5f734f3d772dae7362c661cf740) 和 [libplacebo aaafef9d3](https://github.com/haasn/libplacebo/commit/aaafef9d3f42daadb89511a04a83f6355443abae)（7.420.0）。核心、播放性能开关、原位追赶、补帧和输出切换需要配套更新。公开包按 01、02、03、04 的顺序安装；个人全量包仅供本地保留，不上传公开 Release。随附 FFmpeg Max Shared 含 nonfree 组件，详见运行库的使用说明；项目所有者已决定按现状分发，使用者应自行确认授权范围。
+v2.0.3 使用基于 [mpv af4a2cd74](https://github.com/mpv-player/mpv/commit/af4a2cd74959d5f734f3d772dae7362c661cf740) 和 [libplacebo aaafef9d3](https://github.com/haasn/libplacebo/commit/aaafef9d3f42daadb89511a04a83f6355443abae)（7.420.0）的更新核心，新增杜比视界转 SDR、呈现方式与 D3D11 窗口路径；核心、播放性能开关、补帧和输出切换需要配套更新。公开包按 01、02、03、04 的顺序安装；个人全量包仅供本地保留，不上传公开 Release。随附 FFmpeg Max Shared 含 nonfree 组件，详见运行库的使用说明；项目所有者已决定按现状分发，使用者应自行确认授权范围。
 
 在「视频滤镜 → 补帧 → mpv 运动补偿 · GPU」可手动启用上游 [运动补偿](https://github.com/mpv-player/mpv/blob/af4a2cd74959d5f734f3d772dae7362c661cf740/DOCS/man/options.rst#L6283-L6299)。默认关闭。此模式由 `gpu-next` 合成中间帧，会增加 GPU 开销，在遮挡、快切等场景可能产生伪影。Alt+i 仍切换低负载的轻量插值。两种内置模式和 VS 补帧互斥。杜比视界使用 CB1 映射或请求 TV-led 直通时，播放器会保留原帧。退出这两种模式后，内置补帧按原选择自动恢复。再次选择当前模式或使用「关闭补帧」即可关闭，脚本会恢复此前接管的同步选项。
 
@@ -302,15 +302,19 @@ gaoxing64/MPV-lazy-full (v2.0.0)
 
 本项目各组件的许可证见各自源文件。原始项目按原作者 dyphire 的许可证约定执行。
 
-## 本地色彩准确优化（未发布）
+## 色彩准确优化
 
-「画面 > 色彩」按标准、HQ 高色准、系统 ICC、查看状态排列；HQ 自动匹配 SDR／HDR，系统 ICC 为显式校色选择。主模式会记住选择，ICC 和指定峰值按显示器身份及桌面模式保存；临时滤镜、调色与片源修正不跨启动恢复，已有历史记录保留。画质处理统一使用「着色器」「视频滤镜」菜单。详见[标准与 HQ 色彩模式](docs/modernization/标准与HQ色彩模式-20261012.md)。
+「画面 > 色彩」可切换标准、CB1 杜比视界与 HQ 高色准，也可显式选择系统 ICC。播放器记住主模式，显示器偏好按屏幕身份和桌面模式区分。增强处理在「着色器」「视频滤镜」中选择。路线与诊断见[项目架构](docs/项目架构.md#播放与色彩的职责边界)。
 
 菜单保留标准模式的磨砂噪点；HQ 的线性输出采用材质校正，让噪点更细腻。该调整只作用于菜单图层。`uosc.conf` 的 `menu_frosted_noise` 控制强度，`menu_frosted_match=no` 恢复原材质行为。实测及亮背景差异见[菜单磨砂验证](docs/modernization/菜单磨砂噪点匹配-20261012.md)。
 
 播放器跟随 Windows 的 HDR 开关。HQ 使用配套 3FP 核心时，自动 HDR 直出优先协商 scRGB，协商失败时回落 SDR。`hdr_backend=pq` 可以显式选择 PQ，旧核心保留 scRGB → PQ → SDR 的兼容顺序。标准模式使用原配置的自动目标和 `hdr-contrast-recovery=0.30`，HQ 使用 0。模式切换见[模式验收](docs/modernization/标准与HQ色彩模式-20261012.md)。
 
-HQ 的 3FP 静态曲线按 MaxCLL、母版峰值、1000 nit 的顺序选择源峰值，并应用 203 nit 的下界。系统 SDR 参考白决定目标亮度。旧核心上的 MaxCLL 滤镜由 `script-opts/hdr-content-peak.conf` 控制。兼容路线说明见 [MaxCLL 修复](docs/modernization/HQ-MaxCLL优先修复-20261115.md)。
+HQ 的 3FP 静态曲线按 MaxCLL、母版峰值、1000 nit 的顺序选择源峰值，并应用 203 nit 的下界。杜比视界动态帧保留 RPU 重建。两条路线的 HDR→SDR 映射白默认 203 nit，可在「画面 > HDR > 输出峰值／参考白」调整。系统 SDR 白位、ACM 交接基准和真实 HDR 输出峰值各自独立。
+
+CB1 的 SDR 参考档为 100 nit／Gamma 2.4 和 200 nit／Gamma 2.2。Windows 开启 SDR 自动色彩管理时，两档均通过线性 FP16 输出。HDR 桌面强制 SDR 时交给系统的是 sRGB。在「画面 > 色彩 > CB1 杜比视界」中调整映射。「画面 > 色彩 > 杜比视界防跳变」同时控制 CB1 和 HQ 默认杜比转 SDR 的镜头内亮度保护。影音诊断会显示当前参与保护的路线、实际映射、RPU 来源和适用的调色状态。详见[杜比转 SDR 实测](docs/modernization/杜比转SDR与无损优化-20261226.md)。
+
+如果只想对照同一镜头的亮度变化，用「杜比视界防跳变」开关即可。它保留当帧的杜比重建和调色。`Alt+D` 切换的是动态／静态映射偏好。静态仅在非 CB1 的 P7／P8 上生效，P5 和 CB1 继续使用动态重建。切回兼容的片源后，播放器会沿用保存的偏好。
 
 ## 项目目录与维护
 
