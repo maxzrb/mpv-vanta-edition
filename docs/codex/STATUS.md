@@ -1,6 +1,6 @@
 # STATUS.md — MPV 便携配置项目
 
-## v2.0.3 正式发布检查（2026-12-26）
+## v2.0.3 正式发布检查（2026-12-27）
 
 项目所有者指定 2.0.3，明确允许分发并豁免《发布流程.md》第 3.2 节大改动 Gate。未修改发布流程；FFmpeg nonfree 原始提示保留，分发责任由项目所有者承担。
 
@@ -8,7 +8,7 @@
 
 - [x] 起点 `master...origin/master` 同为 `1f22534`；`git fetch origin` 无新增远端提交。
 - [x] 工作区原有 88 个已跟踪改动、76 个未跟踪条目；功能与测试改动已整理为提交 `f6675ff`（`feat: improve Dolby tone mapping and D3D11 presentation for v2.0.3`）。`$null`、`参考用优秀mpv/` 保持未跟踪，不纳入提交。
-- [ ] 构建记录提交、附注标签、推送与发布结果提交待完成。
+- [x] 构建记录提交 `c416145`；附注标签 `v2.0.3`（标签对象 `2212cb263e74641ffd8590d0154b8c4d2f54083b`，解引用到 `c4161459dfa96917dbc8a180717cdda8c8347870`）已推送，远端标签与本地一致。
 
 ### 3.2 发布内容影响评估（大改动 Gate）
 
@@ -21,7 +21,7 @@
 - [x] `README.MD` 已更新为 v2.0.3 公开口径；`本地色彩准确优化（未发布）` 已改为 `色彩准确优化`。
 - [x] `version/版本迭代记录.md` 已建立“当前版本 v2.0.3（正式发布）”，v2.0.2 移入历史；`version/工作进度.md` 已追加公开发布条目。
 - [x] 根 `.vanta-version` 与 `portable_config/.vanta-version` 均为 UTF-8 无 BOM、无换行、逐字节 `2.0.3`。
-- [ ] 上传完成后补 Release 链接与 ModelScope 结果。
+- [x] 已补 Release 链接与 ModelScope 结果（见第 6 至 8 节）。
 
 ### 3.4 功能验证
 
@@ -47,10 +47,10 @@
 
 ### 6 至 8 节
 
-- [ ] 构建记录提交、附注标签 `v2.0.3`、推送 `master --tags`。
-- [ ] 创建正式 GitHub Release 并上传 6 个公开资产（不上传私包），核对远端大小与 SHA-256。
-- [ ] 同步 ModelScope `AerithDream/mpv-vanta-edition/v2.0.3/` 并核验匿名下载。
-- [ ] 提交发布结果记录，确认 `master` 与 `origin/master` 同步。
+- [x] 构建记录提交 `c416145`；附注标签 `v2.0.3` 指向 `c416145…`；`git push origin master --tags` 成功，`master` 与 `origin/master` 同步。
+- [x] 正式 Release https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v2.0.3 ，`isDraft=false`、`isPrerelease=false`、`isLatest=true`；发布时间 2026-12-27 14:01:26（Asia/Shanghai）；恰好 6 个公开资产，无重复或私包；GitHub 返回的大小与 `digest` 全部匹配本地 SHA-256。
+- [x] ModelScope `AerithDream/mpv-vanta-edition/v2.0.3/` 目录恰好 6 项，目录提交 `d4a0f237a8772ba81753335d8c48e8855fd2cb4d`；六项匿名 Range 均 HTTP 206，`Content-Range` 总大小与 `X-Linked-ETag` 匹配本地 SHA-256，无私包。
+- [x] `docs/modernization/release-results-v2.0.3.json` 已记录发布结果；发布结果记录提交并推送后确认 `master` 与 `origin/master` 同步。
 
 ## 2026-12-26 v2.0.3 本地私包
 
