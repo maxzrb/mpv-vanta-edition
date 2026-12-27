@@ -6,8 +6,11 @@
 local mp = require 'mp'
 local msg = require 'mp.msg'
 local utils = require 'mp.utils'
+local has_store, safe_file = pcall(dofile, mp.find_config_file('script-modules/safe-file.lua')
+    or utils.join_path(utils.split_path(debug.getinfo(1,'S').source:gsub('^@','')), '../script-modules/safe-file.lua'))
 
 local LABEL = 'dv-static'
+local PROFILE = 'current-tracks/video/dolby-vision-profile'
 local preference_path = mp.command_native({'expand-path', '~~/files/dv-map-preferences.json'})
 local preference = 'dynamic'
 local last_mode, last_preference, last_fel
@@ -26,37 +29,29 @@ local function ReadPreference()
     end
 end
 
-local function SavePreference()
+local function SavePreference(mode, compose)
     local directory = utils.split_path(preference_path)
-    if directory and directory ~= '' then pcall(utils.mkdir, directory) end
-    local file, err = io.open(preference_path, 'w')
-    if not file then
-        msg.error('保存杜比视界映射偏好失败：' .. tostring(err))
-        return false
+    local ok,err
+    if has_store then
+        ok,err=safe_file.ensure_directory(directory or '')
+        if ok then ok,err=safe_file.write(preference_path,utils.format_json({mode=mode,fel=compose})) end
+    else
+        err=safe_file
     end
-    local ok, write_err = file:write(utils.format_json({mode = preference,fel=fel}))
-    file:close()
     if not ok then
-        msg.error('保存杜比视界映射偏好失败：' .. tostring(write_err))
+        msg.error('保存杜比视界映射偏好失败：' .. tostring(err))
+        mp.osd_message('保存杜比视界映射偏好失败',3)
         return false
     end
     return true
 end
 
 local function Video()
-    local params = mp.get_property_native('video-params', {}) or {}
-    local output = mp.get_property_native('video-out-params', {}) or {}
-    local profile = tonumber(params['dolby-vision-profile'] or output['dolby-vision-profile'])
-    if not profile then
-        for _, track in ipairs(mp.get_property_native('track-list', {}) or {}) do
-            if track.type == 'video' and track.selected then
-                profile = tonumber(track['dolby-vision-profile'])
-                if profile then break end
-            end
-        end
-    end
-    local is_dv = profile ~= nil or output.colormatrix == 'dolbyvision'
-        or params['dolby-vision-profile'] ~= nil
+    -- 静态滤镜会移除输出矩阵的 DV 标记。优先依据当前轨道和滤镜之前的输入。
+    local profile = mp.get_property_number(PROFILE) or mp.get_property_number('video-params/dolby-vision-profile')
+        or mp.get_property_number('video-out-params/dolby-vision-profile')
+    local is_dv = profile ~= nil or mp.get_property('video-params/colormatrix') == 'dolbyvision'
+        or mp.get_property('video-out-params/colormatrix') == 'dolbyvision'
     return is_dv, profile
 end
 
@@ -100,10 +95,11 @@ local function Publish()
     mp.set_property_native('user-data/dv-map', payload)
 end
 
-local function Apply(mode, announce, save)
+local function Apply(mode, announce, save, compose)
     if mode ~= 'dynamic' and mode ~= 'static' then return end
-    preference = mode
-    if save ~= false then SavePreference() end
+    if compose == nil then compose=fel end
+    if save ~= false and not SavePreference(mode,compose) then return end
+    preference,fel = mode,compose
     local is_dv, profile = Video()
     local cb1 = mp.get_property_native('user-data/color-target/cb1_target')
     local installed=false
@@ -111,7 +107,10 @@ local function Apply(mode, announce, save)
     if not fel and is_dv and not installed then
         local ok,err=mp.commandv('vf','add','@dv-base:format=enhancement-layer=no')
         if not ok then msg.error(tostring(err)) end
-    elseif (fel or not is_dv) and installed then mp.commandv('vf','remove','@dv-base') end
+    elseif (fel or not is_dv) and installed then
+        local ok,err=mp.commandv('vf','remove','@dv-base')
+        if not ok then msg.error('恢复增强层失败：'..tostring(err)) end
+    end
     if mode=='static' and (profile==7 or profile==8) and not cb1 then
         AddStaticFilter()
     else
@@ -124,9 +123,9 @@ local function Apply(mode, announce, save)
     elseif HasStaticFilter() then
         mp.osd_message('杜比视界映射：静态', 3)
     elseif mode == 'static' and not is_dv then
-        mp.osd_message('杜比视界映射：静态', 4)
+        mp.osd_message('已保存杜比视界静态映射偏好', 4)
     elseif mode == 'static' and profile == 5 then
-        mp.osd_message('杜比视界 P5 不支持静态映射，保持动态', 4)
+        mp.osd_message('已保存静态偏好，杜比视界 P5 保持动态映射', 4)
     else
         mp.osd_message('杜比视界映射：动态', 3)
     end
@@ -135,28 +134,33 @@ end
 ReadPreference()
 Publish()
 mp.register_script_message('compose-fel',function(value)
-    fel=value~='no'
-    Apply(preference,false,true)
+    Apply(preference,false,true,value~='no')
 end)
-mp.observe_property('vid','native',function() Apply(preference,false,false) end)
 
 mp.register_script_message('toggle', function()
-    if mp.get_property_native('user-data/color-target/cb1_target') then
-        Apply(preference == 'static' and 'dynamic' or 'static', true)
-        return
-    end
-    Apply(HasStaticFilter() and 'dynamic' or 'static', true)
+    -- 菜单勾选的是已保存的偏好。P5、CB1 和普通 SDR 都可能临时没有静态滤镜。
+    Apply(preference == 'static' and 'dynamic' or 'static', true)
 end)
 mp.register_script_message('dynamic', function() Apply('dynamic', true) end)
 mp.register_script_message('static', function() Apply('static', true) end)
 
 mp.observe_property('vf', 'native', Publish)
-mp.observe_property('user-data/color-target/cb1_target', 'string', function()
-    Apply(preference, false, false)
-end)
-mp.register_event('file-loaded', function()
-    -- vf 会在换片时重置；等视频参数就绪后恢复已保存的映射偏好。
-    mp.add_timeout(0.15, function()
-        Apply(preference, false, false)
+-- 换片会重置 vf。合并同轮通知，迟到的轨道标记由实际属性变化触发，不靠固定延时。
+local timer
+local function Schedule()
+    if timer then return end
+    timer=mp.add_timeout(0,function()
+        timer=nil
+        if not mp.get_property_native('user-data/color-output-rebuilding') then
+            Apply(preference,false,false)
+        end
     end)
+end
+for _,key in ipairs({'vid',PROFILE,'video-params/colormatrix','video-params/dolby-vision-profile',
+    'user-data/color-target/cb1_target','user-data/color-output-rebuilding'}) do
+    mp.observe_property(key,'native',Schedule)
+end
+mp.register_event('file-loaded',Schedule)
+mp.register_event('end-file',function()
+    if timer then timer:kill();timer=nil end
 end)

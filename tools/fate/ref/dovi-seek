@@ -1,0 +1,8 @@
+d3d11-sdr transitions=3 seek-reset=3 replay=3 paused-off-on=3
+d3d11-acm transitions=3 seek-reset=3 replay=3 paused-off-on=3
+d3d11-cb1-100 transitions=3 seek-reset=3 replay=3 paused-off-on=3
+d3d11-cb1-100-acm transitions=3 seek-reset=3 replay=3 paused-off-on=3
+d3d11-cb1-200 transitions=3 seek-reset=3 replay=3 paused-off-on=3
+d3d11-cb1-200-acm transitions=3 seek-reset=3 replay=3 paused-off-on=3
+vulkan-sdr transitions=3 seek-reset=3 replay=3 paused-off-on=3
+vulkan-acm transitions=3 seek-reset=3 replay=3 paused-off-on=3

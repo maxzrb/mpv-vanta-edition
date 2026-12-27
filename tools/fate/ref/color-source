@@ -1,0 +1,23 @@
+mapping pending=80 first=80 rebuild=80 restored=80
+dynamic frames=240 list=0 writes=0
+profile=5 signal=dv native=false
+profile=none signal=hdr native=true
+reported frames=240 reads=0 writes=240 peak=640
+matrix=dolbyvision signal=dv
+p5 native=false mapping=80 contrast=inf
+locked engine=mpv requested=sdr mapping=80 active=false disk=true
+engine=hq/sdr trc=gamma2.4 white=100 reference=100
+change=hq/sdr trc=gamma2.2 white=200 reference=200 contrast=40000 saved=80
+reset=hq/sdr trc=gamma2.4 white=100 contrast=20000
+vulkan=hq/sdr mapping=80 active=false
+d3d11=hq/sdr active=true
+move=hq/sdr trc=gamma2.4 active=true
+acm sdr-acm scrgb cb1-sdr-white=100 white=80
+bright sdr-acm scrgb cb1-sdr-white=200 white=80
+acm-fallback sdr srgb cb1-sdr-white=100 white=110
+hdr-desktop sdr srgb cb1-sdr-white=100 white=110
+unmanaged sdr gamma2.4 hdr-reference-white=100 white=100
+peak=hq/hdr10 trc=pq target=750 contrast=150000
+timeout=hq/sdr trc=gamma2.4 active=true
+return=hq/sdr mapping=80 white=120
+dither=1

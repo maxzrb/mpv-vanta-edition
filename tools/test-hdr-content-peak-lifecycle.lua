@@ -1,5 +1,5 @@
 -- 固定输入事件和参考输出：检查恢复、动态元数据边界、滤镜所有权及失败回退。
-local props={path='fixture.mkv',['current-vo']='gpu-next',vf={},['track-list']={}}
+local props={path='fixture.mkv',['current-vo']='gpu-next',vf={}}
 local observers,events,messages,timers,queue={},{},{},{},{}
 local writes,fail_once=0,false
 local mp={}
@@ -7,6 +7,20 @@ function mp.get_property(k,d) if props[k]==nil then return d end;return props[k]
 mp.get_property_native=mp.get_property
 function mp.set_property_native(k,v)
     if k=='vf' and fail_once then fail_once=false;return nil,'故障注入' end
+    if k=='user-data/color-target' then
+        -- mpv 只向实际变化的子属性发送通知。
+        for name,observer in pairs(observers) do
+            local relative=name:match('^user%-data/color%-target/(.+)$')
+            if relative then
+                local child=v
+                for key in relative:gmatch('[^/]+') do child=child and child[key] end
+                if child~=props[name] then
+                    props[name]=child
+                    queue[#queue+1]=function() observer(name,child) end
+                end
+            end
+        end
+    end
     props[k]=v
     if k=='vf' then writes=writes+1 end
     if observers[k] then queue[#queue+1]=function() observers[k](k,v) end end
@@ -62,16 +76,23 @@ for _,field in ipairs({'scene-max-r','scene-max-g','scene-max-b','scene-avg','ma
 end
 Source({gamma='hlg'});assert(not Peak())
 Source({gamma='srgb'});assert(not Peak())
-Source();mp.set_property_native('track-list',{{type='video',selected=true,['dolby-vision-profile']=8}});Flush()
-assert(not Peak());mp.set_property_native('track-list',{});Flush();assert(Peak()==97)
+local profile='current-tracks/video/dolby-vision-profile'
+Source();mp.set_property_native(profile,8);Flush()
+assert(not Peak());mp.set_property_native(profile,nil);Flush();assert(Peak()==97)
 Pass('dynamic-hdr-hlg-and-sdr-preservation')
 Mode('standard','standard');assert(not Peak())
 Mode('hq','hdr-scrgb');assert(not Peak())
 Mode('hq','hdr-pq');assert(not Peak())
 Mode('hq','sdr-acm',{['target-peak']=100});assert(not Peak())
+mp.set_property_native('user-data/color-target',{pipeline='hq',mode='sdr-acm',
+    actual_settings={['hq-3fp-sdr-peak']=203}});Flush();assert(not Peak())
 Mode('hq','sdr-acm');assert(Peak()==97)
-mp.set_property_native('video-out-params',{gamma='srgb'});Flush();assert(not Peak())
-mp.set_property_native('video-out-params',{gamma='pq'});Flush();assert(Peak()==97)
+mp.set_property_native('user-data/color-target',{pipeline='hq',mode='sdr-acm',
+    actual_target={['hq-source-peak']=650}})
+assert(#timers==0 and #queue==0,'逐帧渲染报告不参与静态源峰值判定')
+Mode('hq','sdr-acm');assert(Peak()==97)
+mp.set_property_native('video-out-params/gamma','srgb');Flush();assert(not Peak())
+mp.set_property_native('video-out-params/gamma','pq');Flush();assert(Peak()==97)
 Pass('output-route-switch-and-external-target')
 local custom={name='format',label='custom-peak',params={['max-luma']='300'}}
 mp.set_property_native('vf',{user,custom,props.vf[2]});Flush();assert(not Peak() and props.vf[2]==custom)

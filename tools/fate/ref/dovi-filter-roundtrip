@@ -1,0 +1,4 @@
+d3d11 dynamic dolbyvision pq hq lavfi=True
+d3d11 static bt.2020-ncl pq static lavfi=True
+vulkan dynamic dolbyvision pq hq lavfi=True
+vulkan static bt.2020-ncl pq static lavfi=True

@@ -305,7 +305,8 @@ props={
     ['icc-intent']=1,['d3d11-output-format']='auto',['d3d11-output-csp']='auto',
     ['hdr-reference-white']='auto',['hdr-compute-peak']='no',['inverse-tone-mapping']=false,
     ['hdr-contrast-recovery']=0,['treat-srgb-as-power22']='no',['sdr-adjust-gamma']='auto',
-    ['hq-3fp-color']=false,['hq-3fp-sdr-peak']=0,['user-data/display-info']={
+    ['hq-3fp-color']=false,['hq-3fp-sdr-peak']=0,['cb1-sdr']=false,['cb1-hdr10']=false,['cb1-sdr-white']='auto',
+    ['user-data/display-info']={
         uid='native-acm',['hdr-supported']=false,['hdr-status']='off',['max-luminance']=270,['min-luminance']=.01,['bit-depth']=8},
     ['user-data/display-color']={mode='wcg',identity='native-acm',sdr_white_nits=80,bits=8},
 }
@@ -328,6 +329,32 @@ assert(props['hdr-compute-peak']=='no','恢复 HQ 时须重新应用自动策略
 messages['reference-white-set']('200')
 assert(props['hq-3fp-sdr-peak']==200 and props['hdr-reference-white']==80,'手动映射白位不能抬高 SDR ACM 输出白点')
 assert(status().custom.sdr_white==200 and status().reference_control.value==200)
+do
+    local before_info,before_color=props['user-data/display-info'],props['user-data/display-color']
+    local before_target,actual=props['video-target-params'],{}
+    for _,case in ipairs(dofile('tools/fate/samples/icc-handoff.lua')) do
+        local name,desktop,screen,profile,action=(table.unpack or unpack)(case)
+        props['video-target-params']=desktop=='wcg' and action~='timeout' and before_target
+            or {gamma='srgb',primaries='bt.709',pixelformat='rgb10a2'}
+        props['user-data/display-info']={uid=screen,['hdr-status']='off',['hdr-supported']=false,['bit-depth']=8}
+        mp.set_property_native('user-data/display-color',{mode=desktop,identity=screen,system_icc=profile,sdr_white_nits=120,bits=8})
+        if action=='choose' then messages['color-select']('icc')
+        elseif action=='clear' then messages['color-icc']('')
+        else events['start-file']();events['file-loaded']() end
+        if status().mode=='准备 SDR ACM 输出' then tick(.2) end
+        if action=='timeout' then tick(4) end
+        actual[#actual+1]=string.format('%s mode=%s auto=%s native=%s map=%s white=%s',
+            name,status().mode,tostring(props['icc-profile-auto']),tostring(props['hq-3fp-color']),
+            props['hq-3fp-sdr-peak'],props['hdr-reference-white'])
+    end
+    local ref=assert(io.open('tools/fate/ref/icc-handoff','r'))
+    local expected=ref:read('*a')
+    ref:close()
+    assert(table.concat(actual,'\n')..'\n'==expected,table.concat(actual,'\n'))
+    props['user-data/display-info'],props['video-target-params']=before_info,before_target
+    mp.set_property_native('user-data/display-color',before_color)
+    tick(.2)
+end
 messages['reference-white-step']('1')
 assert(props['hq-3fp-sdr-peak']==201 and props['hdr-reference-white']==80,'微调也只能改映射白位')
 props['user-data/display-color']={mode='wcg',identity='native-acm',sdr_white_nits=120,bits=8}
@@ -386,6 +413,151 @@ do
     local expected=ref:read('*a')
     ref:close()
     assert(table.concat(actual,'\n')..'\n'==expected,table.concat(actual,' / '))
+end
+do
+    local input=dofile('tools/fate/samples/color-source.lua')
+    local actual,profile_key={},'current-tracks/video/dolby-vision-profile'
+    local function record(format,...) actual[#actual+1]=string.format(format,...) end
+    local function profile(n)
+        props['track-list']={{type='video',selected=true,['dolby-vision-profile']=n}}
+        mp.set_property_native(profile_key,n)
+    end
+    local desktop={mode='sdr',identity='native-A',sdr_white_nits=120,bits=10}
+    props['user-data/display-color']=desktop
+    props['video-target-params']=input.sdr
+    display(true,false,'native-A')
+    messages['color-pipeline']('hq')
+    messages['color-custom']('desktop','auto')
+    -- 容器先报告尺寸，首帧才有传递函数。滤镜重建也会短暂回到相同的未决状态。
+    mp.set_property_native('video-params',input.pending)
+    local ready=props['hq-3fp-sdr-peak']
+    mp.set_property_native('video-params',input.video)
+    local first=props['hq-3fp-sdr-peak']
+    mp.set_property_native('video-params',input.pending)
+    local rebuild=props['hq-3fp-sdr-peak']
+    mp.set_property_native('video-params',input.video)
+    record('mapping pending=%s first=%s rebuild=%s restored=%s',ready,first,rebuild,props['hq-3fp-sdr-peak'])
+    profile(input.profile)
+    input.video['max-pq-y']=.6
+    mp.set_property_native('video-params',input.video)
+    local base,lists,read=#writes,0,mp.get_property_native
+    mp.get_property_native=function(k,...)
+        if k=='track-list' then lists=lists+1 end
+        return read(k,...)
+    end
+    for i=1,input.frames do
+        input.video['max-pq-y']=.6+i*.0001
+        observers['video-params']('video-params',input.video)
+    end
+    mp.get_property_native=read
+    record('dynamic frames=%d list=%d writes=%d',input.frames,lists,#writes-base)
+    profile(input.other)
+    record('profile=%d signal=%s native=%s',input.other,status().signal,tostring(props['hq-3fp-color']))
+    profile(nil)
+    record('profile=none signal=%s native=%s',status().signal,tostring(props['hq-3fp-color']))
+    -- 只有实际场景峰值变化时，仍逐次发布新值，不能整套重读色彩选项。
+    local function rendered(peak)
+        local report={}
+        for k,v in pairs(input.rendered) do report[k]=v end
+        report['hq-source-peak']=peak
+        props['video-target-params']=report
+        observers['video-target-params']('video-target-params',report)
+        assert(status().actual_target['hq-source-peak']==peak)
+    end
+    local peak,reads=input.rendered['hq-source-peak'],0
+    rendered(peak)
+    mp.get_property_native=function(k,...)
+        if k=='libplacebo-opts' then reads=reads+1 end
+        return read(k,...)
+    end
+    base=#writes
+    for i=1,input.frames do rendered(peak+i) end
+    mp.get_property_native=read
+    record('reported frames=%d reads=%d writes=%d peak=%d',input.frames,reads,#writes-base,
+        status().actual_target['hq-source-peak'])
+    input.rendered['max-luma']=120
+    rendered(peak)
+    assert(status().actual_target['max-luma']==120 and writes[#writes][1]=='user-data/color-target')
+    input.video.colormatrix='dolbyvision'
+    mp.set_property_native('video-params',input.video)
+    record('matrix=%s signal=%s',input.video.colormatrix,status().signal)
+    profile(input.other)
+    record('p5 native=%s mapping=%s contrast=%s',tostring(props['hq-3fp-color']),
+        props['hq-3fp-sdr-peak'],props['target-contrast'])
+    profile(nil)
+    -- Windows 上打开旧文件但不共享删除，模拟另一个进程占用偏好。失败不能留下未保存的引擎。
+    messages['color-custom']('dvmap','mpv')
+    messages['color-select']('sdr')
+    local locked=assert(io.open(test_prefs_path,'rb'))
+    local saved=locked:read('*a')
+    messages['color-custom']('dvmap',input.locked_engine)
+    locked:close()
+    local after=assert(io.open(test_prefs_path,'rb'))
+    record('locked engine=%s requested=%s mapping=%s active=%s disk=%s',
+        status().custom.dvmap,status().requested,props['hq-3fp-sdr-peak'],
+        tostring(props['cb1-sdr']),tostring(saved==after:read('*a')))
+    after:close()
+    messages['color-custom']('dvmap','cb1')
+    local function route() return status().pipeline..'/'..tostring(status().cb1_target) end
+    record('engine=%s trc=%s white=%s reference=%s',route(),props['target-trc'],props['target-peak'],props['hdr-reference-white'])
+    messages['cb1-option']('black',tostring(input.black))
+    messages['reference-white-set'](tostring(input.white))
+    messages['reference-white-set'](tostring(input.invalid_white))
+    record('change=%s trc=%s white=%s reference=%s contrast=%s saved=%s',route(),props['target-trc'],
+        props['target-peak'],props['hdr-reference-white'],props['target-contrast'],status().custom.sdr_white)
+    messages['reference-white-auto']()
+    record('reset=%s trc=%s white=%s contrast=%s',route(),props['target-trc'],props['target-peak'],props['target-contrast'])
+    mp.set_property_native('gpu-api','vulkan')
+    record('vulkan=%s/%s mapping=%s active=%s',status().pipeline,status().mode,
+        props['hq-3fp-sdr-peak'],tostring(props['cb1-sdr']))
+    mp.set_property_native('gpu-api','d3d11')
+    record('d3d11=%s active=%s',route(),tostring(props['cb1-sdr']))
+    messages['color-select']('sdr')
+    mp.set_property_native('user-data/display-color',input.moved)
+    record('move=%s trc=%s active=%s',route(),props['target-trc'],tostring(props['cb1-sdr']))
+    local function reference(step)
+        local ctrl=status().reference_control
+        record('%s %s %s %s=%s white=%s',step,status().mode,props['target-trc'],ctrl.property,ctrl.value,props['hdr-reference-white'])
+    end
+    props['video-target-params']=input.acm_target
+    mp.set_property_native('user-data/display-color',input.acm)
+    tick(.2)
+    reference('acm')
+    messages['cb1-option']('white',tostring(input.white))
+    tick(.2)
+    reference('bright')
+    props['video-target-params']=input.sdr
+    messages['reference-white-auto']()
+    -- 暂停时先触发一次重画，仍未获得 FP16 时退回编码正确的 sRGB。
+    tick(.2)
+    tick(4)
+    reference('acm-fallback')
+    mp.set_property_native('user-data/display-color',input.hdr)
+    display(true,true,'native-B')
+    reference('hdr-desktop')
+    mp.set_property_native('user-data/display-color',input.moved)
+    reference('unmanaged')
+    assert(props['cb1-sdr-white']=='auto')
+    messages['color-select']('hdr')
+    assert(props['cb1-hdr10'] and props['target-trc']=='pq')
+    messages['reference-white-set'](tostring(input.peak))
+    record('peak=%s trc=%s target=%s contrast=%s',route(),props['target-trc'],props['target-peak'],props['target-contrast'])
+    tick(4)
+    record('timeout=%s trc=%s active=%s',route(),props['target-trc'],tostring(props['cb1-sdr']))
+    display(true,false,'native-A')
+    mp.set_property_native('user-data/display-color',desktop)
+    messages['color-custom']('dvmap','auto')
+    input.video.colormatrix='bt.2020-ncl'
+    mp.set_property_native('video-params',input.video)
+    record('return=%s/%s mapping=%s white=%s',status().pipeline,status().mode,props['hq-3fp-sdr-peak'],props['hdr-reference-white'])
+    local start,count=#writes,0
+    messages['color-pipeline']('standard')
+    for i=start+1,#writes do if writes[i][1]=='dither-depth' then count=count+1 end end
+    record('dither=%d',count)
+    local ref=assert(io.open('tools/fate/ref/color-source','r'))
+    local expected=ref:read('*a')
+    ref:close()
+    assert(table.concat(actual,'\n')..'\n'==expected,table.concat(actual,'\n'))
 end
 events['shutdown']()
 os.remove(test_prefs_path)

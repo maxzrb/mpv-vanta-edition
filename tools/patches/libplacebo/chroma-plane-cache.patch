@@ -1,0 +1,71 @@
+diff --git a/src/renderer.c b/src/renderer.c
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -637,6 +637,7 @@
+ enum sampler_usage {
+     SAMPLER_MAIN,
+     SAMPLER_PLANE,
++    SAMPLER_CHROMA,
+     SAMPLER_LOWPASS,
+ };
+ 
+@@ -744,7 +745,9 @@
+         goto fallback;
+ 
+     pl_renderer rr = pass->rr;
+-    struct sampler_info info = sample_src_info(pass, src, usage);
++    // 色度沿用已有平面重建核。这里只区分两次正交采样之间的暂存精度。
++    struct sampler_info info = sample_src_info(pass, src,
++        usage == SAMPLER_CHROMA ? SAMPLER_PLANE : usage);
+     pl_shader_obj *lut = NULL;
+     switch (info.dir) {
+     case SAMPLER_NOOP:
+@@ -821,6 +824,25 @@
+             .h  = src1.new_h,
+             .comps = src->components,
+         };
++
++        // 全范围 Cb/Cr 以整数中点为基准。纵向重建后先存 FP16 会在减去中点前
++        // 丢失色度，尤其会放大近中性色的误差。仅提高这张色度纹理的精度。
++        if (usage == SAMPLER_CHROMA && !params->force_low_bit_depth_fbos &&
++            params->min_fbo_precision < 32 && !params->cb1_tone_map) {
++            const struct pl_color_map_params *map = params->color_map_params;
++            const struct pl_color_repr *repr = &pass->image.repr;
++            bool hq = map && (map->vanta_3fp_color || map->vanta_3fp_sdr_peak > 0);
++            bool full = repr->sys != PL_COLOR_SYSTEM_DOLBYVISION &&
++                        pl_color_levels_guess(repr) == PL_COLOR_LEVELS_FULL;
++            if (hq || full || pass->image.icc || pass->target.icc) {
++                enum pl_fmt_caps caps = PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
++                                        PL_FMT_CAP_LINEAR;
++                if (pl_shader_is_compute(tsh))
++                    caps |= PL_FMT_CAP_STORABLE;
++                // 没有可线性采样的浮点格式时保留原 FBO，不能更换用户选择的滤镜。
++                img.fmt = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, img.comps, 32, 32, caps);
++            }
++        }
+ 
+         src2.tex = img_tex(pass, &img);
+         src2.scale = 1.0;
+@@ -1730,8 +1752,9 @@
+                  src.rect.x0, src.rect.y0, src.rect.x1, src.rect.y1);
+ 
+         pl_shader plane_sh = pl_dispatch_begin_ex(rr->dp, true);
+-        dispatch_sampler(pass, plane_sh, &rr->samplers_el[i], SAMPLER_PLANE,
+-                         NULL, &src);
++        enum sampler_usage usage = detect_plane_type(plane, &el->repr) == PLANE_CHROMA
++                                 ? SAMPLER_CHROMA : SAMPLER_PLANE;
++        dispatch_sampler(pass, plane_sh, &rr->samplers_el[i], usage, NULL, &src);
+ 
+         ident_t sub = sh_subpass(sh, plane_sh);
+         pl_dispatch_abort(rr->dp, &plane_sh);
+@@ -2076,8 +2099,8 @@
+                 src.vanta_visible_w = image->vanta_visible_w >> i;
+                 src.vanta_visible_h = image->vanta_visible_h >> i;
+             }
+-            dispatch_sampler(pass, st->img.sh, &rr->samplers_src[i],
+-                             SAMPLER_PLANE, NULL, &src);
++            enum sampler_usage usage = st->type == PLANE_CHROMA ? SAMPLER_CHROMA : SAMPLER_PLANE;
++            dispatch_sampler(pass, st->img.sh, &rr->samplers_src[i], usage, NULL, &src);
+             st->img.err_enum |= PL_RENDER_ERR_SAMPLING;
+             st->img.rect.x0 = st->img.rect.y0 = 0.0f;
+             st->img.w = st->img.rect.x1 = src.new_w;

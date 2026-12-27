@@ -45,7 +45,11 @@
         "tools/patches/mpv/live-nonref.patch",
         "tools/patches/mpv/vo-burst-pacing.patch",
         "tools/patches/mpv/d3d11-present-guard.patch",
-        "tools/patches/mpv/dovi-frame-mixing.patch"
+        "tools/patches/mpv/dovi-frame-mixing.patch",
+        "tools/patches/mpv/hdr-frame-metadata.patch",
+        "tools/patches/mpv/ictcp-transfer.patch",
+        "tools/patches/cb1/mpv-cb1-frame.patch",
+        "tools/patches/mpv/d3d11-presentation.patch"
       ],
       "output_version_file": "MPV_VERSION",
       "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/af4a2cd74959d5f734f3d772dae7362c661cf740",
@@ -65,7 +69,12 @@
         "tools/patches/libplacebo/d3d11-timer-validity.patch",
         "tools/patches/libplacebo/vulkan-surface-capabilities.patch",
         "tools/patches/libplacebo/d3d11-swapchain-format.patch",
-        "tools/patches/libplacebo/d3d11-fp16-store.patch"
+        "tools/patches/libplacebo/d3d11-fp16-store.patch",
+        "tools/patches/libplacebo/chroma-plane-cache.patch",
+        "tools/patches/libplacebo/hq-yuv-origin.patch",
+        "tools/patches/libplacebo/full-range-chroma.patch",
+        "tools/patches/libplacebo/hq-single-frame-cache.patch",
+        "tools/patches/cb1/libplacebo-cb1-frame.patch"
       ],
       "archive_url": "https://codeload.github.com/haasn/libplacebo/tar.gz/aaafef9d3f42daadb89511a04a83f6355443abae",
       "archive_size": 1036238,
@@ -182,7 +191,16 @@
     "tools/patches/mpv/avcodec-runtime-id.patch": "7d0f728d079ab9184740bfb4b1810341e8a3bd7782d0cbd368100e0a118677ec",
     "tools/patches/mpv/live-nonref.patch": "67ff4fa3b90edfe23912592d29559bf232f4602af794506c7ff5d977623d8d75",
     "tools/patches/mpv/vo-burst-pacing.patch": "991a0e177cc68b164232db956397b7fa32f917421361b47be061444303bf39ea",
-    "tools/patches/libplacebo/d3d11-fp16-store.patch": "4e4dfeb756ba1befeb5610201110896bab1483612fd80ee659d80ca3b4e983e0"
+    "tools/patches/libplacebo/d3d11-fp16-store.patch": "4e4dfeb756ba1befeb5610201110896bab1483612fd80ee659d80ca3b4e983e0",
+    "tools/patches/mpv/hdr-frame-metadata.patch": "8bec8cb1caf50893fde985a658838a7689ae1368c90ecd185281c33a5e9e93c6",
+    "tools/patches/mpv/ictcp-transfer.patch": "8b352afd1c6df0602c5bf471908fdc864876b491116460641c4229326b756d0c",
+    "tools/patches/mpv/d3d11-presentation.patch": "672618685ddff0b73a8e5c915ebff53a516f3edb9903311dbe8ca2858f04f6d4",
+    "tools/patches/cb1/mpv-cb1-frame.patch": "f53695b47beae51863ad02816c5eebc30272687764b22de6588ba9ed77282833",
+    "tools/patches/libplacebo/chroma-plane-cache.patch": "10f07934141c8cb455882a51ce2049cc730cb739cf9ecf41115fa94b2ebd4991",
+    "tools/patches/libplacebo/hq-yuv-origin.patch": "9e3014ebebe02a84599dbdf2b45da34c1cbeb7f64a7f847de6f4c5537d03f3af",
+    "tools/patches/libplacebo/full-range-chroma.patch": "a2f5a45b9d0c08cf5c011e2ca591bd77895294bdc797f54b8236643d28d51a9b",
+    "tools/patches/libplacebo/hq-single-frame-cache.patch": "57d9a464d486e3fc9cf237f0dce5218c6ebb2703df98cf23618f0cb66e1b680f",
+    "tools/patches/cb1/libplacebo-cb1-frame.patch": "66eaf2defeb9cd036a6dc8acf21db3624054c16f80d01f538eb50d21021b08ea"
   },
   "toolchain": {
     "packages_lock": "tools/core-build/locks/msys2-packages.lock",

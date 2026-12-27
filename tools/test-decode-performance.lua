@@ -56,10 +56,9 @@ function mp.command(command)
 end
 function mp.add_timeout(_, callback) events.timeout = callback end
 function mp.find_config_file(name)
-    if name == 'script-modules/overload-policy.lua' then return 'portable_config/' .. name end
-    if name == 'script-modules/decode-pool-policy.lua' then return 'portable_config/' .. name end
-    if name == 'script-modules/decode-thread-policy.lua' then return 'portable_config/' .. name end
-    return 'tools/test-preference-store-stub.lua'
+    -- 仅隔离偏好写入，其余模块与真实播放器一致，包含进程的处理器预算。
+    if name == 'script-modules/preference-store.lua' then return 'tools/test-preference-store-stub.lua' end
+    if name:match('^script%-modules/[%w%-]+%.lua$') then return 'portable_config/' .. name end
 end
 function mp.get_time() return now end
 function mp.add_periodic_timer(_, callback)
@@ -120,6 +119,9 @@ now = 1.1
 props['vd-lavc-threads'] = 0
 RunHook('on_loaded')
 props['container-fps'] = 60
+-- 首次获知帧率时才建立观察窗口。此前缺少需求帧率，不能作为供帧不足的证据。
+periodic[#periodic]()
+assert(props['vd-lavc-threads'] == 4)
 props['video-decoded-frame-count'] = 60
 props['video-presented-frame-count'] = 0
 now = 3.2
@@ -133,6 +135,45 @@ props['video-decoded-frame-count'] = 120
 now = 6.4
 periodic[#periodic]()
 assert(props['vd-lavc-threads'] == 12)
+-- 只有倍帧滤镜占用视频链时推迟按吞吐重建。移除后必须用全新的观察窗口。
+local function FilterPressure()
+    local previous_time = now
+    local ref = assert(io.open('tools/fate/ref/decode-filter-load', 'r'))
+    local output = {}
+    local function SetChain(chain)
+        props.vf = chain
+        if observers.vf then observers.vf('vf', Copy(chain)) end
+    end
+    local function Tick(delta, decoded)
+        now = now + delta
+        props['video-decoded-frame-count'] = decoded
+        props['video-presented-frame-count'] = decoded
+        periodic[#periodic]()
+    end
+    for _, case in ipairs(dofile('tools/fate/samples/decode-filter-load.lua')) do
+        Start('ffv1', 'no')
+        props.pause, props['container-fps'] = false, 24
+        SetChain(case.chain)
+        Tick(1.1, 0)
+        Tick(2, 32)
+        local active, rebuilds = props['vd-lavc-threads'], #commands
+        if rebuilds > 0 then events['playback-restart']() end
+        SetChain({})
+        Tick(1.1, 52)
+        assert(props['vd-lavc-threads'] == active, case.name)
+        Tick(2, 84)
+        output[#output+1] = ('%s threads=%d rebuilds=%d removed=%d'):format(
+            case.name, active, rebuilds, props['vd-lavc-threads'])
+        if #commands > 0 then events['playback-restart']() end
+    end
+    local expected = ref:read('*a')
+    ref:close()
+    local actual = table.concat(output, '\n') .. '\n'
+    assert(actual == expected, actual)
+    io.write(actual)
+    now = previous_time
+end
+FilterPressure()
 os.getenv = old_getenv
 
 -- 通用准入池按帧字节开档；达到五帧上限后，压力不会触发只涨内存的空升档。
@@ -142,6 +183,10 @@ props['video-params'] = {w = 3840, h = 2160, pixelformat = 'yuv420p10le'}
 props['container-fps'] = 30
 props['current-tracks/video']['decoder-desc'] = 'HEVC 主配置'
 events.observe()
+-- 解码器描述可先到，首帧确认软解之前保持初始准入量。
+assert(tonumber(props['vd-queue-max-samples']) == 3)
+props['hwdec-current'] = 'no'
+events['playback-restart']()
 assert(tonumber(props['vd-queue-max-samples']) == 5)
 assert(tonumber(props['vd-queue-max-bytes']) == 256 * 1024 * 1024)
 props['video-queue-pump-ticks'] = 100

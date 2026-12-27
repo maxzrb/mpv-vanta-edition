@@ -41,25 +41,35 @@ def sdr_linear(value):
     return value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4
 
 
-def launch(media, name, simulated_hdr=False, size='256x256'):
+def launch(media, name, hdr_peak=None, size='256x256'):
     # 去掉遮挡测试色块的 UI；保留主配置及实际色彩／滤镜／硬解管理脚本。
     excluded = ['uosc', 'stats.lua', 'startup-format-logos.lua', 'quality_status.lua', 'window-size-position.lua']
-    if simulated_hdr:
+    if hdr_peak:
         excluded += ['display-info.dll', 'display-color.lua']
     config = create_config(name, exclude_scripts=excluded)
     p, probe = create_player(['--config-dir=' + str(config), '--ao=null','--script-opts-append=color-target-pipeline=hq', '--hwdec=no', '--pause=yes',
         '--geometry=' + size, '--autofit=' + size, '--autofit-smaller=' + size,
         '--osd-level=0', '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-media-keys=no',
-        '--image-display-duration=inf', '--loop-file=inf', str(media)], name,
-        executable=os.environ.get('MPV_COLOR_TEST_EXE'))
-    p.wait_video()
-    if simulated_hdr:
-        p.command('set_property', 'user-data/display-info', {'uid': 'output-fixture', 'hdr-status': 'on',
-            'hdr-supported': True, 'max-luminance': 10000, 'min-luminance': .01, 'bit-depth': 10})
-        wait(p, lambda s: s['mode'] == 'hdr-scrgb')
-    else:
-        wait(p, lambda s: s['mode'] in ('sdr-acm','sdr','icc'))
-    return p, probe
+        '--image-display-duration=inf', '--loop-file=inf'], name,
+        executable=os.environ.get('MPV_COLOR_TEST_EXE'), idle=True)
+    try:
+        # 挂载读回后再加载视频，避开启动阶段并发初始化显卡库。
+        p.command('loadfile', str(media))
+        p.wait_video()
+        if hdr_peak:
+            # 只提供显示能力和桌面模式。由活动管理器决定交换链、目标峰值和参考白。
+            p.command('set_property', 'user-data/display-info', {'uid': 'output-fixture', 'hdr-status': 'on',
+                'hdr-supported': True, 'max-luminance': hdr_peak, 'min-luminance': .001, 'bit-depth': 10})
+            p.command('set_property', 'user-data/display-color', {'mode': 'hdr', 'identity': 'output-fixture',
+                'sdr_white_nits': 80})
+            status = wait(p, lambda s: s['mode'] == 'hdr-scrgb' and s['peak'] == hdr_peak)
+            assert status['hdr_active'] and status['actual_settings']['target-peak'] == hdr_peak
+        else:
+            wait(p, lambda s: s['mode'] in ('sdr-acm','sdr','icc'))
+        return p, probe
+    except BaseException:
+        close(p, probe)
+        raise
 
 
 def close(p, probe):
@@ -68,7 +78,7 @@ def close(p, probe):
 
 
 def floating(frame):
-    assert frame.meta['format'] == 10, frame.meta
+    assert frame.meta['format'] == 10 and frame.meta['color_space'] == 1, frame.meta
     # 格式记录包括源平面与辅助资源，不冒充逐阶段主图像证明。
     assert any(t['format'] == 10 and t['bind'] & 32 for t in frame.meta['textures'])
 
@@ -85,10 +95,11 @@ def run_calibration():
         '--geometry=256x256','--border=no','--osc=no','--osd-level=0','--pause=yes',
         '--target-trc=scrgb','--target-prim=bt.709','--d3d11-output-format=rgba16f',
         '--d3d11-output-csp=linear','--dither-depth=no','--loop-file=inf',
-        '--glsl-shaders='+str(shader),str(source)],'output-calibration',
-        executable=os.environ.get('MPV_COLOR_TEST_EXE'))
+        '--glsl-shaders='+str(shader)],'output-calibration',
+        executable=os.environ.get('MPV_COLOR_TEST_EXE'),idle=True)
     rows=[]
     try:
+        p.command('loadfile',str(source))
         p.wait_video()
         for values in ([.25,.5,.75],[2.54,-.125,1.25]):
             p.command('set_property','glsl-shaders',[])
@@ -99,7 +110,6 @@ def run_calibration():
             frame=probe.read(p);floating(frame)
             observed=frame.pixel(frame.meta['width']//2,frame.meta['height']//2)[:3]
             assert max(abs(a-b) for a,b in zip(values,observed)) < .002,observed
-            assert frame.meta['color_space']==1,frame.meta
             rows.append(dict(written=values,read=observed))
         return dict(test='原始FP16读回标尺及扩展值',trials=rows)
     finally:close(p,probe)
@@ -128,18 +138,9 @@ def run_sdr():
 
 def run_reference(name, colors, transfer):
     media, decoded = hdr['fixture'](name, colors, transfer)
-    p, probe = launch(media, 'output-' + name, simulated_hdr=transfer != 'iec61966-2-1')
+    peak = None if transfer == 'iec61966-2-1' else 1000 if transfer == 'arib-std-b67' else 10000
+    p, probe = launch(media, 'output-' + name, hdr_peak=peak)
     try:
-        if transfer == 'arib-std-b67':
-            p.command('set_property', 'user-data/display-info', {'uid': 'output-fixture', 'hdr-status': 'on',
-                'hdr-supported': True, 'max-luminance': 1000, 'min-luminance': .001, 'bit-depth': 10})
-            wait(p, lambda s: s['mode'] == 'hdr-scrgb' and s['peak'] == 1000)
-        if transfer != 'iec61966-2-1':
-            # 本机是 SDR 桌面；屏蔽真实桌面目标提示，避免覆盖软件注入的 HDR 峰值。
-            p.command('set_property','target-colorspace-hint',False)
-            # scRGB 在 SDR 桌面会用参考白覆盖目标峰值；这里仅为模拟 HDR 数学隔离。
-            p.command('set_property','hdr-reference-white',1000 if transfer=='arib-std-b67' else 10000)
-            time.sleep(.3)
         frame = probe.read(p)
         floating(frame)
         assert (frame.meta['width'], frame.meta['height']) == (256,256)
@@ -156,7 +157,7 @@ def run_reference(name, colors, transfer):
         assert any(v < 0 for rgb in observed for v in rgb), '广色域负值被提前截断'
         return dict(test=name, max_linear_error=max(errors), max_error_nits=max(errors)*80,
                     observed=observed, expected=expected, target=p.get('video-target-params'),
-                    scope='活动色彩逻辑、原始FP16交换链；HDR能力注入，并隔离SDR桌面提示／参考白覆盖；非真实HDR桌面')
+                    scope='活动配置与原始 FP16 交换链，' + ('模拟 HDR 显示能力' if peak else '真实 SDR ACM 桌面'))
     finally:
         close(p, probe)
 

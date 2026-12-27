@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "date": "2026-12-25",
+  "date": "2026-12-26",
   "retired_components": [
     "uosc_danmaku"
   ],
@@ -21,7 +21,7 @@
       },
       {
         "path": "mpv-core.dll",
-        "sha256": "dc90827fe0a0a135a4ccd3b5f2493455a6fe55190527b38f915e9f19752790fc"
+        "sha256": "0108f1e8db0084881870bfc18e3f3a32299adef24801d296c9d691f6d4bbbdd7"
       },
       {
         "path": "d3dcompiler_43.dll",
@@ -50316,9 +50316,9 @@
     "license": "MIT",
     "policy": "automatic display matching; session manual override; trusted ICC and peak keyed by display identity and desktop HDR mode",
     "legacy_hdr": "scripts/hdr-mode.lua（保留上游 MIT 署名，本地重写并委托统一管理器）",
-    "gpu": "gpu-next / D3D11",
-    "hdr_candidate": "FP16 scRGB，协商失败尝试 PQ，最终 SDR 回退",
-    "validation": "实际SDR ACM灰阶／广色域及原始FP16读回通过；软件隔离PQ／HLG数值通过；非DWM或面板测量",
+    "gpu": "gpu-next / D3D11、Vulkan，CB1 菜单采用 D3D11",
+    "hdr_candidate": "HQ 原生优先 FP16 scRGB，也可显式选择 PQ。原生协商失败回退 SDR，旧核心保留 scRGB 转 PQ 重试。CB1 HDR10 失败回到 CB1 SDR",
+    "validation": "HQ 杜比转 SDR 双后端 RGB10／FP16 灰阶与时序、CB1 SDR／HDR10 逐帧读回、SDR ACM 灰阶与广色域通过。PQ／HLG 含软件隔离协商，不代表 DWM 或面板实测",
     "native_detector": "scripts/display-color.lua + script-modules/display-color-native.lua",
     "sdr_acm": "DisplayConfig v2 WCG / linear BT.709 FP16 scRGB；Windows owns display calibration"
   },

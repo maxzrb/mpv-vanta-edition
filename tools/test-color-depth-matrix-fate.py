@@ -30,6 +30,7 @@ def yuv_codes(rgb16, depth, color_range):
     cb = (blue - luma) / (2 - 2 * KB)
     cr = (red - luma) / (2 - 2 * KR)
     if color_range == 'full':
+        # 历史色板按对称区间排布测试码，保留固定平面摘要。解码参考只依赖实际整数。
         return [
             round(luma * maximum),
             round((.5 + cb) * maximum),
@@ -48,8 +49,10 @@ def decoded_codes(yuv, depth, color_range):
     maximum = (1 << depth) - 1
     if color_range == 'full':
         luma = yuv[0] / maximum
-        cb = (yuv[1] - maximum / 2) / maximum
-        cr = (yuv[2] - maximum / 2) / maximum
+        # H.273 式 37、38 的中点为整数 2^(n−1)，首尾码的均值会低半码。
+        midpoint = 1 << (depth - 1)
+        cb = (yuv[1] - midpoint) / maximum
+        cr = (yuv[2] - midpoint) / maximum
     else:
         scale = 1 << (depth - 8)
         luma = (yuv[0] - 16 * scale) / (219 * scale)
@@ -346,7 +349,7 @@ def fp16_lines(sample, executable, backends):
     presentation = []
     for chroma, depths in sample['fp16_presentation_depths'].items():
         for depth in depths:
-            ranges = ['limited', 'full'] if chroma == '444' and depth in sample['yuv_planar']['full_depths'] \
+            ranges = ['limited', 'full'] if depth in sample['yuv_planar']['full_depths'] \
                 else ['limited']
             for color_range in ranges:
                 presentation.append(next(

@@ -1,0 +1,8 @@
+d3d11 full bilinear intermediate=none soft=ok p010=ok
+d3d11 full spline36 intermediate=rg32f soft=ok p010=ok
+d3d11 limited bilinear intermediate=none soft=ok p010=ok
+d3d11 limited spline36 intermediate=rg32f soft=ok p010=ok
+vulkan full bilinear intermediate=none soft=ok p010=ok
+vulkan full spline36 intermediate=rg32f soft=ok p010=ok
+vulkan limited bilinear intermediate=none soft=ok p010=ok
+vulkan limited spline36 intermediate=rg32f soft=ok p010=ok

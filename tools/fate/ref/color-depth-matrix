@@ -49,6 +49,26 @@ decode gbrp10-full exact=yes sha256=617cb68c3e953704ecf9b4cab0a237b23d20abba455a
 decode gbrp12-full exact=yes sha256=062e85e97ab9908097e0608c8a9e5ca46ad4592f5eb11801908e930691a947c8 format=gbrp12 depth=12 levels=full matrix=rgb primaries=bt.709 gamma=srgb
 decode gbrp14-full exact=yes sha256=000bbf5f78a3d96e2bcec166dcaae639ad8f14e8027e8dd92df6646f5088fed7 format=gbrp14 depth=14 levels=full matrix=rgb primaries=bt.709 gamma=srgb
 decode gbrp16-full exact=yes sha256=6fb874763560193581d9cb038353a2518b4132f54ed805cfcf9100901be86c3f format=gbrp16 depth=16 levels=full matrix=rgb primaries=bt.709 gamma=srgb
+fp16 d3d11 yuv420p8-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p8-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p9-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p10-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p10-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p12-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p12-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p14-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p16-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv420p16-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p8-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p8-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p9-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p10-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p10-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p12-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p12-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p14-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p16-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 d3d11 yuv422p16-full output=rgba16hf finite=yes error=fp16-bounded
 fp16 d3d11 yuv444p8-limited output=rgba16hf finite=yes error=fp16-bounded
 fp16 d3d11 yuv444p8-full output=rgba16hf finite=yes error=fp16-bounded
 fp16 d3d11 yuv444p9-limited output=rgba16hf finite=yes error=fp16-bounded
@@ -67,6 +87,26 @@ fp16 d3d11 yuv444p16-full output=rgba16hf finite=yes error=fp16-bounded
 10bit d3d11 yuv444p10-limited output=rgb10_a2 finite=yes max-code-error<=2
 10bit d3d11 yuv444p12-limited output=rgb10_a2 finite=yes max-code-error<=2
 10bit d3d11 yuv444p16-limited output=rgb10_a2 finite=yes max-code-error<=2
+fp16 vulkan yuv420p8-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p8-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p9-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p10-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p10-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p12-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p12-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p14-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p16-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv420p16-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p8-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p8-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p9-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p10-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p10-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p12-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p12-full output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p14-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p16-limited output=rgba16hf finite=yes error=fp16-bounded
+fp16 vulkan yuv422p16-full output=rgba16hf finite=yes error=fp16-bounded
 fp16 vulkan yuv444p8-limited output=rgba16hf finite=yes error=fp16-bounded
 fp16 vulkan yuv444p8-full output=rgba16hf finite=yes error=fp16-bounded
 fp16 vulkan yuv444p9-limited output=rgba16hf finite=yes error=fp16-bounded

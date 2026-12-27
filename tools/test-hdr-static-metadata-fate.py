@@ -1,4 +1,5 @@
 """固定 PQ 灰阶及独立样条参考：区分母版峰值与内容峰值，不修改播放配置。"""
+import argparse
 import hashlib
 import json
 import runpy
@@ -12,10 +13,12 @@ OUT = ROOT / 'tmp/modernization/hdr-static-metadata-fate'
 SAMPLE = json.loads((ROOT / 'tools/fate/samples/hdr-static-metadata.json').read_text(encoding='utf-8'))
 REF = runpy.run_path(str(ROOT / 'tools/color-map-reference.py'))
 HQ = runpy.run_path(str(ROOT / 'tools/test-hq-sdr-fate.py'))
-Player = HQ['Player']
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mpv', type=Path, default=ROOT / 'mpv.exe')
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     # 原始整数码值由固定输入及 ST 2084 公式生成，参考值不从 GPU 拟合。
     codes = [REF['pq'](v / 10000) for v in SAMPLE['gray_nits']]
@@ -29,7 +32,7 @@ def main():
         for code in codes:
             # 与固定有限范围 16 位输入的取整完全对应。
             actual_code = (round((16 + 219 * code) * 256) - 4096) / (219 * 256)
-            mapped = REF['spline'](actual_code,
+            mapped = REF['spline_7420'](actual_code,
                 REF['pq'](SAMPLE['minimum_nits'] / 10000), REF['pq'](peak / 10000),
                 0, 0, REF['pq'](SAMPLE['target_nits'] / 10000))
             values.append(REF['unpq'](mapped) * 10000 / 80)
@@ -37,17 +40,19 @@ def main():
     rows, lines = [], []
     for backend in ('d3d11', 'vulkan'):
         module = 'gpu-readback.py' if backend == 'd3d11' else 'gpu-readback-vulkan.py'
-        Probe = runpy.run_path(str(ROOT / 'tools' / module))['Probe']
+        create = runpy.run_path(str(ROOT / 'tools' / module))['create_player']
         config = Path(tempfile.mkdtemp(prefix=backend + '-', dir=OUT))
         (config / 'files').mkdir()
-        probe = Probe()
-        player = Player(['--no-config', '--config-dir=' + str(config), '--load-auto-profiles=no',
+        player, probe = create(['--no-config', '--config-dir=' + str(config), '--load-auto-profiles=no',
             '--vo=gpu-next', '--gpu-api=' + backend, '--hwdec=no', '--aid=no', '--ao=null',
             '--pause=yes', '--script=' + str(ROOT / 'portable_config/scripts/color-target.lua'),
-            '--script-opts=color-target-pipeline=hq', '--geometry=256x256', '--border=no',
-            '--osc=no', '--osd-level=0', str(media)], 'hdr-static-metadata-' + backend,
-            before_resume=probe.attach)
+            # 本项固定验证 libplacebo 的两种静态峰值。原生 3FP 另按 203 nit 下界验算。
+            '--script-opts=color-target-pipeline=hq,color-target-native_3fp_sdr=no',
+            '--geometry=256x256', '--border=no',
+            '--osc=no', '--osd-level=0'], 'hdr-static-metadata-' + backend,
+            executable=args.mpv.resolve(strict=True), idle=True)
         try:
+            assert player.command('loadfile', str(media))['error'] == 'success'
             player.wait_video()
             player.command('set_property', 'user-data/display-info', {
                 'uid': 'static-metadata', 'hdr-status': 'unsupported', 'hdr-supported': False,
@@ -55,14 +60,21 @@ def main():
             player.command('set_property', 'user-data/display-color', {
                 'mode': 'wcg', 'identity': 'static-metadata', 'sdr_white_nits': SAMPLE['target_nits']})
             HQ['wait'](player, lambda s: s.get('mode') == 'sdr-acm')
+            assert not player.get('hq-3fp-color') and not player.get('hq-3fp-sdr-peak')
             for variant in SAMPLE['variants']:
                 peak = variant['mapping_peak_nits']
                 result = player.command('vf', 'set', 'format=max-luma=' + str(peak)
                     + ':min-luma=' + str(SAMPLE['minimum_nits'])
                     + ':max_cll=' + str(SAMPLE['content_peak_nits']))
                 assert result['error'] == 'success', result
-                # 等待重新配置，所有样本帧相同，读回不会受帧推进影响。
-                time.sleep(.25)
+                # 等当前灰阶的实际滤镜输出就绪，避免采到上一档的亮度元数据。
+                deadline = time.monotonic() + 8
+                while True:
+                    params = player.get('video-out-params') or {}
+                    if params.get('max-luma') == peak and params.get('max-cll') == SAMPLE['content_peak_nits']:
+                        break
+                    assert time.monotonic() < deadline, params
+                    time.sleep(.02)
                 frame = probe.read(player)
                 assert frame.meta['format'] == 10, frame.meta
                 measured = [frame.pixel(i % 4 * 64 + 32, i // 4 * 64 + 32)[:3] for i in range(16)]

@@ -1,0 +1,265 @@
+diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -213,6 +213,11 @@
+     // 在线性目标 RGB 上应用当前帧的 Expert 色度控制。
+     bool (*cb1_linear_trim)(pl_shader, const void *, enum pl_color_primaries);
+     const void *cb1_trim_plan;
++    const struct pl_cb1_sdr_trim *cb1_sdr_trim;
++    // 仅本帧的 CB1 参考显示目标，和实际窗口的传递函数分开。
++    const struct pl_color_space *cb1_sdr_target;
++    // HQ 的受保护 L1 参与单帧缓存键。峰值为 0 时完整保留源元数据。
++    float vanta_dovi_peak, vanta_dovi_avg;
+ 
+     // Configures the settings used to dither to the output depth. Leaving this
+     // as NULL disables dithering.
+@@ -739,6 +744,10 @@
+     int vanta_visible_w, vanta_visible_h;
+ };
+ 
++// CB1 取样与正片渲染在 acquire 之前共用同一项边界判断。
++PL_API bool pl_vanta_can_sample_padded(const struct pl_frame *image,
++                                      const struct pl_render_params *params);
++
+ // Helper function to infer the chroma location offset for each plane in a
+ // frame. This is equivalent to calling `pl_chroma_location_offset` on all
+ // subsampled planes' shift_x/shift_y variables.
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -371,6 +371,8 @@
+     // storage precision only, not the curve or lookup operator. Requires
+     // matching CB-patched headers/library; this is not an upstream ABI field.
+     bool cb1_fp32_tone_lut;
++    // 有限对比度下，杜比 SDR 的信号黑应编码为 0，避免色域查表舍入抬高黑位。
++    bool vanta_sdr_black;
+ 
+     // Visualize the tone-mapping LUT and gamut mapping 3DLUT, in IPT space.
+     bool visualize_lut;
+@@ -416,6 +418,12 @@
+ #define pl_color_map_params(...) (&(struct pl_color_map_params) { PL_COLOR_MAP_DEFAULTS __VA_ARGS__ })
+ PL_API extern const struct pl_color_map_params pl_color_map_default_params;
+ PL_API extern const struct pl_color_map_params pl_color_map_high_quality_params;
++
++// 仅用于当前杜比 SDR 帧的 L2 控制。区域坐标使用源画面像素，不是解码器纹理尺寸。
++struct pl_cb1_sdr_trim {
++    float sop[3], chroma[2];
++    pl_rect2df area;
++};
+ 
+ // Execution arguments for the `pl_shader_color_map_ex` call. Distinct from
+ // `pl_color_map_params` because it is filled by internally-provided execution
+@@ -458,6 +466,9 @@
+     // 在线性目标 RGB 上应用当前帧的 Expert 色度控制。
+     bool (*cb1_linear_trim)(pl_shader, const void *, enum pl_color_primaries);
+     const void *cb1_trim_plan;
++    const struct pl_cb1_sdr_trim *cb1_sdr_trim;
++    enum pl_color_transfer cb1_output_transfer;
++    pl_rect2df cb1_src_rect;
+ };
+ 
+ #define PL_CB1_EXPERT_TONE_ABI ((1u << 16) | (unsigned)sizeof(struct pl_color_map_args))
+diff --git a/src/renderer.c b/src/renderer.c
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -1053,6 +1053,7 @@
+             const struct pl_color_map_params *cmp = pass->params->color_map_params;
+             struct pl_color_map_params overlay_cmp = *PL_DEF(cmp, &pl_color_map_default_params);
+             overlay_cmp.visualize_lut = false;
++            overlay_cmp.vanta_sdr_black = false;
+             pl_shader_color_map_ex(sh, &overlay_cmp, pl_color_map_args(
+                 .src   = ol_color,
+                 .dst   = color,
+@@ -2664,9 +2665,39 @@
+ 
+     const bool linear_xyz = target_encodes_linear_xyz(target);
+     if (need_conversion && (params->cb1_tone_map || !map_3fp_color(pass, sh, prelinearized))) {
+-        struct pl_color_space target_csp = target->color;
++        struct pl_color_space target_csp = params->cb1_sdr_target ?
++                                           *params->cb1_sdr_target : target->color;
+         if (target->icc || linear_xyz)
+             target_csp.transfer = PL_COLOR_TRC_LINEAR;
++
++        // 杜比重建不经过静态 3FP 曲线。HQ 映射白仅决定本次 RPU 映射的目标，
++        // 交换链、字幕和后续色彩管理仍使用原输出色彩空间。
++        const struct pl_color_map_params *map = params->color_map_params;
++        struct pl_color_map_params dovi_map;
++        struct pl_color_space source_csp = image->color;
++        float scrgb_scale = 1;
++        if (map && map->vanta_3fp_sdr_peak > 0 && image->repr.sys == PL_COLOR_SYSTEM_DOLBYVISION &&
++            image->repr.dovi && !params->cb1_tone_map && !params->lut && !image->lut && !target->lut &&
++            !image->icc && !target->icc && target_csp.primaries == PL_COLOR_PRIM_BT_709 &&
++            (target_csp.transfer == PL_COLOR_TRC_SRGB || target_csp.transfer == PL_COLOR_TRC_SCRGB)) {
++            const float peak = map->vanta_3fp_sdr_peak;
++            if (params->vanta_dovi_peak > 0) {
++                source_csp.hdr.max_pq_y = params->vanta_dovi_peak;
++                source_csp.hdr.avg_pq_y = params->vanta_dovi_avg;
++            }
++            struct pl_hdr_metadata *hdr = &target_csp.hdr;
++            bool finite_black = hdr->min_luma > PL_COLOR_HDR_BLACK && hdr->max_luma > 0;
++            hdr->min_luma = finite_black ? hdr->min_luma * peak / hdr->max_luma : PL_COLOR_HDR_BLACK;
++            hdr->max_luma = peak;
++            if (target_csp.transfer == PL_COLOR_TRC_SCRGB)
++                scrgb_scale = PL_COLOR_SCRGB_WHITE / peak;
++            dovi_map = *map;
++            dovi_map.lut_size = PL_MAX(dovi_map.lut_size, 4096);
++            dovi_map.cb1_fp32_tone_lut = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, 1, 32, 32,
++                PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_LINEAR) != NULL;
++            dovi_map.vanta_sdr_black = finite_black;
++            map = &dovi_map;
++        }
+ 
+         if (pass->need_peak_fbo && !img_tex(pass, img))
+             return;
+@@ -2676,19 +2707,25 @@
+         sh = img_sh(pass, img); // `get_feature_map` dispatches previous shader
+ 
+         // current -> target
+-        pl_shader_color_map_ex(sh, params->color_map_params, pl_color_map_args(
+-            .src           = image->color,
++        pl_shader_color_map_ex(sh, map, pl_color_map_args(
++            .src           = source_csp,
+             .dst           = target_csp,
+             .prelinearized = prelinearized,
+             .state         = &rr->tone_map_state,
+             .feature_map   = feature_map,
+             .cb1_linear_trim = params->cb1_linear_trim,
+             .cb1_trim_plan = params->cb1_trim_plan,
++            .cb1_sdr_trim  = params->cb1_sdr_trim,
++            .cb1_output_transfer = params->cb1_sdr_target ? target->color.transfer : PL_COLOR_TRC_UNKNOWN,
++            .cb1_src_rect  = image->crop,
+             .cb1_tone_map  = params->cb1_tone_map,
+             .cb1_tone_shape = {params->cb1_tone_shape[0], params->cb1_tone_shape[1],
+                                params->cb1_tone_shape[2]},
+         ));
+ 
++        // sRGB 自带黑白归一化。scRGB 的单位固定为 80 nit，交给 ACM 时只折算一次。
++        if (scrgb_scale != 1)
++            GLSLF("color.rgb *= vec3("$"); \n", SH_FLOAT(scrgb_scale));
+         if (target->icc)
+             pl_icc_encode(sh, target->icc, &rr->icc_state[ICC_TARGET]);
+     }
+@@ -3888,6 +3925,20 @@
+     *target = pass.target;
+ }
+ 
++bool pl_vanta_can_sample_padded(const struct pl_frame *image,
++                                const struct pl_render_params *params)
++{
++    // 去色带、颗粒、自定义钩子和增强层仍然需要先去掉解码器填充。
++    return image->num_planes == 2 &&
++        image->field == PL_FIELD_NONE && !image->enhancement_layer &&
++        image->film_grain.type == PL_FILM_GRAIN_NONE &&
++        !params->deband_params && !params->num_hooks &&
++        !params->disable_builtin_scalers && params->plane_upscaler &&
++        (pl_filter_config_eq(params->plane_upscaler, &pl_filter_bilinear) ||
++         pl_filter_config_eq(params->plane_upscaler, &pl_filter_spline36)) &&
++        image->crop.x1 > image->crop.x0 && image->crop.y1 > image->crop.y0;
++}
++
+ static bool pass_init(struct pass_state *pass, bool acquire_image)
+ {
+     struct pl_frame *image = pass->src_ref < 0 ? NULL : &pass->image;
+@@ -3896,17 +3947,8 @@
+     if (!acquire_frame(pass, target, &pass->acquired.target))
+         goto error;
+     if (acquire_image && image) {
+-        // 仅对已处理边界的平面采样开放。去色带、颗粒、自定义钩子和
+-        // 增强层依然要求先把解码器填充裁掉。
+         const struct pl_render_params *params = pass->params;
+-        image->vanta_allow_padded = image->num_planes == 2 &&
+-            image->field == PL_FIELD_NONE && !image->enhancement_layer &&
+-            image->film_grain.type == PL_FILM_GRAIN_NONE &&
+-            !params->deband_params && !params->num_hooks &&
+-            !params->disable_builtin_scalers && params->plane_upscaler &&
+-            (pl_filter_config_eq(params->plane_upscaler, &pl_filter_bilinear) ||
+-             pl_filter_config_eq(params->plane_upscaler, &pl_filter_spline36)) &&
+-            image->crop.x1 > image->crop.x0 && image->crop.y1 > image->crop.y0;
++        image->vanta_allow_padded = pl_vanta_can_sample_padded(image, params);
+         if (!acquire_frame(pass, image, &pass->acquired.image))
+             goto error;
+ 
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -2276,6 +2276,33 @@
+     if (!args->prelinearized)
+         pl_shader_linearize(sh, &src);
+ 
++    // 在映射前标记信号黑。阈值沿用库的无限对比度哨值，低于首个非零的 12 位 PQ 码。
++    // 不按几何范围覆盖黑边，黑边里的非黑像素仍按正常曲线输出。
++    if (params->vanta_sdr_black)
++        GLSL("bool cb1_black = all(lessThanEqual(color.rgb, vec3("$"))); \n",
++             SH_FLOAT(PL_COLOR_HDR_BLACK / PL_COLOR_SDR_WHITE));
++
++    const struct pl_cb1_sdr_trim *trim = args->cb1_sdr_trim;
++    if (trim) {
++        // 使用裁剪和旋转之前的源像素坐标。只限制附加调色，不覆盖黑边中的字幕。
++        ident_t pos = sh_attr_vec2(sh, "sdr_source", &args->cb1_src_rect);
++        float box[4] = {trim->area.x0, trim->area.y0, trim->area.x1, trim->area.y1};
++        ident_t bounds = sh_var(sh, (struct pl_shader_var) {
++            .var = pl_var_vec4("sdr_bounds"), .data = box, .dynamic = true});
++        // 用重建后的线性信号保护近黑，避免正偏移把编码黑抬亮。
++        // 按 203 nit 的线性单位在约 0.03 至 0.12 nit 间渐入，保留低亮饱和色。
++        GLSL("vec3 sig = max(color.rgb, vec3(0.0));                          \n"
++             "float strength = max(dot(sig, vec3(0.2627,0.6780,0.0593)),    \n"
++             "                     0.25 * max(sig.r, max(sig.g, sig.b)));   \n"
++             "vec4 bounds = "$";                                            \n"
++             "vec2 source = "$";                                            \n"
++             "bool inside = all(greaterThanEqual(source, bounds.xy)) &&      \n"
++             "              all(lessThan(source, bounds.zw));                \n"
++             "float sdr_weight = inside ? smoothstep(0.00015, 0.00060,      \n"
++             "                                       strength) : 0.0;       \n",
++             bounds, pos);
++    }
++
+     pl_matrix3x3 rgb2lms = pl_ipt_rgb2lms(pl_raw_primaries_get(src.primaries));
+     pl_matrix3x3 lms2rgb = pl_ipt_lms2rgb(pl_raw_primaries_get(dst.primaries));
+     ident_t lms2ipt = SH_MAT3(pl_ipt_lms2ipt);
+@@ -2605,7 +2632,45 @@
+         SH_FAIL(sh, "CB1 Expert linear RGB trim failed");
+         return;
+     }
+-    pl_shader_delinearize(sh, &dst);
++    if (trim) {
++        // L2 的斜率、偏移和幂作用于目标伽马码值。色度与遮罩在目标线性 RGB 上计算。
++        const float gamma = dst.transfer == PL_COLOR_TRC_GAMMA22 ? 2.2f : 2.4f;
++        const float black = pl_signal_black(dst.hdr.min_luma, PL_HDR_NITS) / PL_COLOR_SDR_WHITE;
++        const float range = dst.hdr.max_luma / PL_COLOR_SDR_WHITE - black;
++        ident_t sop = sh_var(sh, (struct pl_shader_var) {
++            .var = pl_var_vec3("sdr_sop"), .data = trim->sop, .dynamic = true});
++        ident_t chroma = sh_var(sh, (struct pl_shader_var) {
++            .var = pl_var_vec2("sdr_chroma"), .data = trim->chroma, .dynamic = true});
++        sh_describe(sh, "CB1 SDR L2");
++        GLSL("if (sdr_weight > 0.0) {                                         \n"
++             "    vec3 sop = "$"; vec2 ch = "$";                               \n"
++             "    float floor_y = "$", extent = "$", gamma_sdr = "$";          \n"
++             "    vec3 n = clamp((color.rgb - floor_y) / extent, 0.0, 1.0);   \n"
++             "    vec3 code = pow(n, vec3(1.0 / gamma_sdr));                  \n"
++             "    n = pow(clamp(code * sop.x + sop.y, 0.0, 1.0),              \n"
++             "            vec3(sop.z * gamma_sdr));                           \n"
++             "    float y = dot(n, vec3(0.2126, 0.7152, 0.0722));             \n"
++             "    if (ch.y != 0.0 && y > 0.0)                                \n"
++             "        n *= pow(max((1.0 + ch.x) * n / y, vec3(1e-6)), vec3(ch.y));\n"
++             "    vec3 adjusted = floor_y + extent * clamp(n, 0.0, 1.0);     \n"
++             "    color.rgb = mix(color.rgb, adjusted, sdr_weight);            \n"
++             "}                                                               \n",
++             sop, chroma, SH_FLOAT(black), SH_FLOAT(range), SH_FLOAT(gamma));
++    }
++    // L2 已在参考显示器域完成。仅在末端编码一次，避免先写伽马码再解码，
++    // 也避免把 100／200 nit 的参考档当成 scRGB 窗口的额外增益。
++    if (args->cb1_output_transfer == PL_COLOR_TRC_SCRGB) {
++        const float black = pl_signal_black(dst.hdr.min_luma, PL_HDR_NITS) / PL_COLOR_SDR_WHITE;
++        const float range = dst.hdr.max_luma / PL_COLOR_SDR_WHITE - black;
++        GLSL("color.rgb = clamp((color.rgb - vec3("$")) * "$", 0.0, 1.0); \n",
++             SH_FLOAT(black), SH_FLOAT(1.0f / range));
++    } else {
++        if (args->cb1_output_transfer == PL_COLOR_TRC_SRGB)
++            dst.transfer = PL_COLOR_TRC_SRGB;
++        pl_shader_delinearize(sh, &dst);
++    }
++    if (params->vanta_sdr_black)
++        GLSL("if (cb1_black) color.rgb = vec3(0.0); \n");
+     GLSL("}\n");
+ }
+ 

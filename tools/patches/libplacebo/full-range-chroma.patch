@@ -1,0 +1,36 @@
+diff --git a/src/colorspace.c b/src/colorspace.c
+--- a/src/colorspace.c
++++ b/src/colorspace.c
+@@ -1929,15 +1929,26 @@
+         break;
+     }
+     case PL_COLOR_LEVELS_FULL:
+-        // Note: For full-range YUV, there are multiple, subtly inconsistent
+-        // standards. So just pick the sanest implementation, which is to
+-        // assume MAX_INT == 1.0.
+         ymax = 1.0;
+         ymin = 0.0;
+-        cmax = 1.0;
+-
+         double cscale = (1LL << col_bits) / ((1LL << col_bits) - 1.0);
+-        cmid = 128 / 256. * cscale; // *not* exactly 0.5
++        cmid = 128 / 256. * cscale;
++        // H.273 式 36～38 和 BT.2100 表 9 规定全范围色度的跨度为 2^n−1。
++        // 正端在整数化后会裁剪，不能从裁剪后的最大码反推色度增益。
++        switch (repr->sys) {
++        case PL_COLOR_SYSTEM_BT_601:
++        case PL_COLOR_SYSTEM_BT_709:
++        case PL_COLOR_SYSTEM_SMPTE_240M:
++        case PL_COLOR_SYSTEM_BT_2020_NC:
++        case PL_COLOR_SYSTEM_BT_2020_C:
++        case PL_COLOR_SYSTEM_BT_2100_PQ:
++        case PL_COLOR_SYSTEM_BT_2100_HLG:
++            cmax = cmid + 0.5;
++            break;
++        default:
++            cmax = 1.0;
++            break;
++        }
+         break;
+     default:
+         pl_unreachable();

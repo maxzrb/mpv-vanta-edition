@@ -57,4 +57,10 @@ events['end-file']();Flush();assert(#props.vf==1 and props.vf[1]==user)
 for _,case in ipairs({{'yuv444p','full'},{'yuv444p16','full'},{'yuv444p12','limited'},{'rgb48','full'}}) do
     Start();Image(case[1],case[2]);assert(#props.vf==1)
 end
-io.write('范围校正所有权／改链／删除／切片／错误回滚 PASS\n')
+observers,events,queue,timers={},{},{},{}
+props['mpv-version']='mpv v0.42.0-dev-gaf4a2cd74-vanta-cb1-hdrsubs-subcache'
+dofile('portable_config/scripts/color-range-fix.lua')
+assert(props['user-data/color-range-fix'].state=='未适用' and not next(observers))
+Image('yuv420p10','full')
+assert(not next(timers) and #props.vf==1 and props.vf[1]==user)
+io.write('范围校正所有权／改链／删除／切片／错误回滚／新版免监听 PASS\n')

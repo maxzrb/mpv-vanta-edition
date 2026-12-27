@@ -54,9 +54,9 @@ orientation=hflip>hvflip>clear rotate=90>reset vf=kept
 pipeline=standard>cb1>hq>standard contrast=1>0 extras=kept
 menu=roots+ui presets=11 custom=RGB/HEX clip=file gif=file>subs torrent=info shortcuts=no-conflict
 Ctrl+Alt=R,V,C,T,S,B,M progress=roundtrip time=roundtrip Ctrl+t=trc Ctrl+T=menu
-pipeline=hq>standard>cb1>hq>standard guard=off>on dvmap=auto curve=sdr/2100/1250/0
+pipeline=hq>standard>cb1>hq>standard>hq guard=off>on dvmap=auto curve=sdr/2100/1250/0 white=175>200>175 contrast=40000 guard-route=cb1>none>hq>none>hq details=cb1+hq
 command-line=off external=on toggle=off reopen=off
-contrast=1 locked=rollback stability=rollback disk=kept retry=2 reset=0
+contrast=1 locked=rollback stability=rollback engine=mpv+sdr disk=kept retry=2 reset=0 dv+fel=rollback retry=dynamic
 SDR=130 ACM-white=80 auto=203 HDR=850 Ctrl+T=menu step=+1/-1 custom=130 keys=Ctrl+Up/Down pixels=changed
 pq standard>hq fullscreen>window
 transfer=pq>sdr>pq

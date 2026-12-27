@@ -6,6 +6,7 @@ local options = require 'mp.options'
 local o = {enabled=true}
 options.read_options(o,'hdr-content-peak')
 local LABEL = 'hdr-content-peak'
+local DOLBY_PROFILE = 'current-tracks/video/dolby-vision-profile'
 local owned, timer, last_published, failure
 local writing, suppressed = false, false
 local file_active = mp.get_property('path') ~= nil
@@ -67,16 +68,12 @@ local function Choice(source,color,chain)
     end
     if source.gamma ~= 'pq' then return nil,'当前不是 PQ 片源' end
     -- 动态亮度、杜比色彩重建和 HLG 的 OOTF 不在静态峰值覆盖范围内。
-    if source['dolby-vision-profile'] or source.colormatrix == 'dolbyvision' then
+    if source['dolby-vision-profile'] or source.colormatrix == 'dolbyvision'
+        or mp.get_property_native(DOLBY_PROFILE) then
         return nil,'保留杜比视界元数据'
     end
     for _,key in ipairs({'scene-max-r','scene-max-g','scene-max-b','scene-avg','max-pq-y','avg-pq-y'}) do
         if Number(source[key]) then return nil,'保留片源动态亮度元数据' end
-    end
-    for _,track in ipairs(mp.get_property_native('track-list',{}) or {}) do
-        if track.type == 'video' and track.selected and track['dolby-vision-profile'] then
-            return nil,'保留杜比视界元数据'
-        end
     end
     for _,filter in ipairs(chain) do
         local params = filter.params or {}
@@ -85,8 +82,8 @@ local function Choice(source,color,chain)
             return nil,'源峰值已由其他滤镜指定'
         end
     end
-    local output = mp.get_property_native('video-out-params')
-    if output and output.gamma and output.gamma ~= 'pq' then return nil,'滤镜输出已转换传递函数' end
+    local gamma = mp.get_property_native('video-out-params/gamma')
+    if gamma and gamma ~= 'pq' then return nil,'滤镜输出已转换传递函数' end
     local peak = Number(source['max-cll'])
     if not peak then return nil,'MaxCLL 缺失或无效，保留原有元数据' end
     if peak <= (Number(source['min-luma']) or 0)
@@ -151,8 +148,11 @@ mp.observe_property('video-params','native',function(_,source)
     if Same(key,source_key) then return end
     source_key=key;Schedule()
 end)
-for _,property in ipairs({'video-out-params/gamma','track-list','current-vo',
-        'user-data/color-target','user-data/color-output-rebuilding'}) do
+-- 只订阅 Choice 实际使用的目标字段，动态场景峰值不触发静态滤镜审查。
+for _,property in ipairs({'video-out-params/gamma',DOLBY_PROFILE,'current-vo',
+        'user-data/color-target/pipeline','user-data/color-target/mode',
+        'user-data/color-target/external_overrides','user-data/color-target/actual_settings/hq-3fp-sdr-peak',
+        'user-data/color-output-rebuilding'}) do
     mp.observe_property(property,'native',Schedule)
 end
 mp.observe_property('vf','native',function(_,chain)

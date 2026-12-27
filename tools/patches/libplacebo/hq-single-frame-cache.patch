@@ -1,0 +1,48 @@
+diff --git a/src/renderer.c b/src/renderer.c
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -4526,6 +4526,21 @@
+             goto fallback;
+         }
+ 
++        // HQ 的单帧缓存位于色调映射之后、写入整数交换链之前。
++        // 在此写入半精度会使暂停和播放的同一画面相差一个码值。只提升这一张缓存，
++        // 保留原有缩放纹理、实际混帧和线性浮点输出，缺少可用格式时直接呈现。
++        pl_fmt cache_fmt = pass.fbofmt[4];
++        const struct pl_color_map_params *map = params->color_map_params;
++        if (single_frame && map && (map->vanta_3fp_color || map->vanta_3fp_sdr_peak > 0) &&
++            target->color.transfer == PL_COLOR_TRC_SRGB && target->num_planes == 1 &&
++            target->planes[0].texture->params.format->type == PL_FMT_UNORM) {
++            cache_fmt = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, 4, 32, 32,
++                                    PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_LINEAR |
++                                    PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_BLENDABLE);
++            if (!cache_fmt)
++                goto fallback;
++        }
++
+         if (!f) {
+             // Signature does not exist in the cache at all yet,
+             // so grow the cache by this entry.
+@@ -4544,6 +4559,7 @@
+         if (can_reuse && strict_reuse) {
+             can_reuse = f->tex->params.w == out_w &&
+                         f->tex->params.h == out_h &&
++                        f->tex->params.format == cache_fmt &&
+                         pl_rect2d_eq(f->crop, img->crop) &&
+                         f->params_hash == par_info.hash &&
+                         pl_color_space_equal(&f->color, &target->color) &&
+@@ -4571,11 +4587,11 @@
+             bool ok = pl_tex_recreate(rr->gpu, &f->tex, pl_tex_params(
+                 .w = out_w,
+                 .h = out_h,
+-                .format = pass.fbofmt[4],
++                .format = cache_fmt,
+                 .sampleable = true,
+                 .renderable = true,
+-                .blit_dst = pass.fbofmt[4]->caps & PL_FMT_CAP_BLITTABLE,
+-                .storable = pass.fbofmt[4]->caps & PL_FMT_CAP_STORABLE,
++                .blit_dst = cache_fmt->caps & PL_FMT_CAP_BLITTABLE,
++                .storable = cache_fmt->caps & PL_FMT_CAP_STORABLE,
+             ));
+ 
+             if (!ok) {

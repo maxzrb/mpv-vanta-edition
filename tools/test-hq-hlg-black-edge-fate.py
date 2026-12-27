@@ -45,8 +45,11 @@ def trial(backend, executable, sample, source, width, height):
     ]
     if backend == 'd3d11':
         options.extend(['--d3d11-output-format=rgba16f', '--d3d11-output-csp=linear'])
-    player, reader = probe['create_player']([*options, str(source)], f'{NAME}-{backend}', executable)
+    # 与静态 HDR 及位深矩阵共用启动顺序，避免在系统图形库并发加载时挂载读回。
+    player, reader = probe['create_player'](options, f'{NAME}-{backend}', executable, idle=True)
     try:
+        reply = player.command('loadfile', str(source), 'replace')
+        assert reply['error'] == 'success', reply
         player.wait_video()
         source_params = player.get('video-out-params')
         assert source_params['gamma'] == 'hlg' and source_params['primaries'] == 'bt.2020', source_params

@@ -1,0 +1,6 @@
+ccd-rife threads=4 rebuilds=0 removed=8
+minterpolate threads=4 rebuilds=0 removed=8
+rife threads=4 rebuilds=0 removed=8
+disabled threads=8 rebuilds=1 removed=12
+ccd threads=8 rebuilds=1 removed=12
+lavfi-null threads=8 rebuilds=1 removed=12

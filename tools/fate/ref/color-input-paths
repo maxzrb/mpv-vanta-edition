@@ -1,5 +1,9 @@
 ffv1-v4 gbrpf32le exact=yes
 d3d11 gbrpf32 depth=32 rgba16hf dark-steps=3
 d3d11 hevc-main10 d3d11va p010 rgba16hf soft-hard-match=yes
+d3d11 hevc-main10-full no yuv420p10 rgba16hf reference=ok
+d3d11 hevc-main10-full d3d11va p010 rgba16hf reference=ok
 vulkan gbrpf32 depth=32 rgba16hf dark-steps=3
 vulkan hevc-main10 d3d11va-copy p010 rgba16hf soft-hard-match=yes
+vulkan hevc-main10-full no yuv420p10 rgba16hf reference=ok
+vulkan hevc-main10-full d3d11va-copy p010 rgba16hf reference=ok

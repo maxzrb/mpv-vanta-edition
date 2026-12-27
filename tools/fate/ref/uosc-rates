@@ -1,0 +1,16 @@
+6.0 Mbps 2.0 MB/s
+redraws=100 reads=0 measures=0 hits=100
+fade=32 measures=0 hits=32
+resize fade options click restored
+redraws offline=0 unchanged=0 live-only=0 average-only=0 fallback=ok
+updates=32 texts=128 measures=64 hits=32 same=32
+single-updates=32 measures=32 same=32
+8.5 Mbps 3.0 MB/s
+5.0 Mbps 3.0 MB/s
+10.0 Mbps -
+8.5 Mbps -
+4.0 Mbps -
+3.9 Mbps -
+spdif=true
+pcm=false
+fps stable=240 redraws=0 collects=0 labels=23.976FPS,50FPS,24FPS,59.940FPS

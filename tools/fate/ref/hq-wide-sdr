@@ -1,0 +1,4 @@
+d3d11 sdr source=exact colors=1646 gray=257 extended=0 rgb10=ok
+d3d11 wcg source=exact colors=1646 gray=257 extended=832 fp16=ok
+vulkan sdr source=exact colors=1646 gray=257 extended=0 rgb10=ok
+vulkan wcg source=exact colors=1646 gray=257 extended=832 fp16=ok

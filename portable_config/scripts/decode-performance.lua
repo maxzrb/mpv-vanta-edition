@@ -8,6 +8,7 @@ local utils = require 'mp.utils'
 local o = { enabled = true, max_threads = 32, max_frame_delay = 32,
     max_memory_mib = 8192, catchup = false,
     pool = true, pool_settle = 2, pool_growth_mib = 64, lookahead_seconds = .15,
+    d3d11_pacing = true,
     thread_ladder = true, thread_ladder_reserve = -1,
     thread_ladder_window = 2, thread_ladder_settle = 1,
     thread_ladder_boundary = 0,
@@ -18,6 +19,14 @@ local o = { enabled = true, max_threads = 32, max_frame_delay = 32,
     catchup_sync_lag = .75, catchup_sync_hold = 2, catchup_sync_interval = 10,
     catchup_sync_max_retries = 1 }
 options.read_options(o, 'decode-performance')
+
+if o.enabled and o.d3d11_pacing then
+    local path = mp.find_config_file('script-modules/d3d11-pacing.lua')
+    if path then
+        local ok, err = pcall(function() dofile(path)(mp, msg) end)
+        if not ok then msg.warn('D3D11 窗口调度不可用：' .. tostring(err)) end
+    end
+end
 
 local pool_ok, pool_policy = pcall(function()
     local path = mp.find_config_file('script-modules/decode-pool-policy.lua')
@@ -643,6 +652,25 @@ local function ActiveVideo()
     return track
 end
 
+-- 解码帧计数受下游取帧速度限制。插帧滤镜可能占满流水线，重建解码器还会重载整套模型。
+-- 分开判断是否需要完整输入、是否改变帧率。单独降噪或普通格式转换不影响线程升档。
+local function FilterRequirements(chain)
+    local complete = false
+    for _, filter in ipairs(chain or {}) do
+        if filter.enabled ~= false then
+            local name = tostring(filter.name or ''):lower()
+            local vs = name:find('vapoursynth', 1, true)
+            if (vs and filter.label == 'quality-memc') or name:find('rife', 1, true)
+                or (name == 'lavfi' and tostring(filter.params and filter.params.graph or ''):find('minterpolate', 1, true)) then
+                return true, true
+            end
+            if vs then complete = true end
+        end
+    end
+    return complete, false
+end
+local complete_input, generating_frames = FilterRequirements(mp.get_property_native('vf'))
+
 local function ResetThreadLadder()
     threads.state, threads.plan, threads.path, threads.generation = nil, nil, nil, nil
     threads.current, threads.verdict, threads.suspended = nil, nil, false
@@ -651,6 +679,7 @@ end
 
 local function ThreadLadderEligible()
     if not o.thread_ladder or not ladder_policy then return false, '线程梯子关闭' end
+    if generating_frames then return false, '插帧期间保留当前解码线程' end
     if not state.prepared or not state.threads then
         return false, '解码并行尚未应用'
     end
@@ -1116,13 +1145,7 @@ local function Eligible()
     local intra = {rawvideo = true, ffv1 = true, mjpeg = true, png = true, bmp = true}
     if intra[track.codec] then return false, '帧内编码保持完整解码' end
     if mp.get_property_native('interpolation', false) then return false, '插值需要完整输入帧' end
-    for _, filter in ipairs(mp.get_property_native('vf', {}) or {}) do
-        local name = tostring(filter.name or ''):lower()
-        if name:find('vapoursynth', 1, true) or name:find('rife', 1, true)
-            or name == 'lavfi' and tostring(filter.params and filter.params.graph or ''):find('minterpolate', 1, true) then
-            return false, '时域滤镜需要完整输入帧'
-        end
-    end
+    if complete_input then return false, '时域滤镜需要完整输入帧' end
     local current = mp.get_property('vd-lavc-skipframe', 'default')
     local avopts = mp.get_property_native('vd-lavc-o', {})
     if not catchup.reference and avopts.skip_frame ~= nil then return false, '保留用户指定的解码跳帧' end
@@ -1329,11 +1352,24 @@ mp.register_event('seek', CatchupInterrupt)
 
 -- 内置混帧和运动补偿都要完整输入。原位追赶正在跳帧时，选项改变就退出，
 -- 不必等到下一次负载采样。外部接管的跳帧选项仍由原有所有权检查处理。
-mp.observe_property('interpolation', 'native', function(_, mode)
+local function TemporalChanged(_, active)
     CatchupInterrupt()
-    if mode and catchup.reference and catchup.live and not threads.applying
+    if active and catchup.reference and catchup.live and not threads.applying
         and mp.get_property('vd-lavc-skipframe') == 'nonref' then
         Reference(false, false)
+    end
+end
+mp.observe_property('interpolation', 'native', TemporalChanged)
+mp.observe_property('vf', 'native', function(_, chain)
+    local complete, generating = FilterRequirements(chain)
+    if generating ~= generating_frames then
+        generating_frames = generating
+        -- 同一采样周期内加上又撤掉的滤镜也要作废旧窗口。
+        if threads.state then threads.state:interrupt(mp.get_time()) end
+    end
+    if complete ~= complete_input then
+        complete_input = complete
+        TemporalChanged(nil, complete)
     end
 end)
 

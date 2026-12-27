@@ -18,7 +18,7 @@ pwsh -NoProfile -File tools/core-build/scripts/Test-ReproducibleBuild.ps1 `
   -CandidateBuild C:\VantaCoreBuild\v1.7.2-repro-2
 ```
 
-- 固定样本 `samples/core-build-artifacts.json` 列出三个核心文件、三个 FFmpeg 工具和两份构建清单。
+- 固定样本 `samples/core-build-artifacts.json` 列出三个核心文件、三个 FFmpeg 工具、VST3 与 TV-led 两个桥和两份构建清单。
 - `ref/core-build-repro` 保留旧静态核心的历史结果。动态核心参考 `ref/core-build-dynamic-repro` 须由两次独立的空目录构建共同确认。
 - 构建 A 与 B 使用不同的物理根目录、独立源码／Meson／Cargo 输出和同一份恢复后的锁定 MSYS2 前缀。全部路径在编译期映射到固定 `V:\`。
 - 需要新增参考时才使用 `-UpdateReference`。日常验证不得自动更新参考。
@@ -26,11 +26,12 @@ pwsh -NoProfile -File tools/core-build/scripts/Test-ReproducibleBuild.ps1 `
 
 ## CB1 镜头内亮度稳定性
 
-CB1 的 SDR 和 HDR10 路径默认启用防跳变，可用 `--cb1-stability=no` 或菜单「画面 > 色彩 > CB1 杜比视界 > 防跳变」关闭；关闭后完全跳过采样与改写。渲染器分别记录原始曲线请求与已应用曲线。比较相邻原始请求，避免对正常逐帧渐变累积误差。未触发保护的帧直接沿用 CB1 的完整渲染计划。
+CB1 的 SDR、HDR10 以及 HQ 默认杜比转 SDR 路径共用防跳变开关，可用 `--cb1-stability=no` 或「画面 > 色彩 > 杜比视界防跳变」关闭。关闭后跳过采样与亮度改写。当帧 L2 调色另由 `--cb1-sdr-trims` 控制。渲染器比较相邻原始请求，避免在正常逐帧渐变中累积误差。未触发保护的帧沿用原有渲染计划。
 
-- 每帧在重塑前合并采样 32×18 个亮度和色度点。只有曲线突变或保护已启动时才回读。比较亮度、色度、局部结构及亮度直方图，场景刷新标志只辅助判断。
+- 每帧在重塑前合并采样 L5 有效画幅内的 32×18 个亮度和色度点。只有曲线突变或保护已启动时才回读。比较亮度、色度、局部结构及亮度直方图，场景刷新标志只辅助判断。换画幅、尺寸、路线或目标时重置历史。
 - 对画面相似的候选帧，用亮度直方图对 16 个灰阶探针的预测 PQ 变化加权。SDR 估算动态曝光和样条映射，HDR10 评估亮度曲线、斜率修正与 CM v4.0 亮度微调。探针不参与实际像素生成。
-- 只有判定为突变后才沿用限速恢复。画面静止时，持续的新目标在 0.75 秒后开始逐步跟随。切镜或跳转清除保护，暂停、重绘和截图不推进历史。采样失败时记录警告，依靠相邻原始请求变化进行保守限速。重塑、色度、饱和度和增强层仍然使用当帧数据。
+- 只有判定为突变后才沿用限速恢复。画面静止时，持续的新目标在 0.75 秒后开始逐步跟随。切镜或跳转清除保护，暂停、重绘和截图不推进历史。采样失败时记录警告，CB1 保留既有的保守限速，HQ 直接使用原始元数据。重塑、色度、饱和度和增强层仍然使用当帧数据。
+- `video-target-params/dovi-stability` 报告参与分析的路线 `hq` 或 `cb1`。只在触发限速时才变更实际映射。HQ 只传入受保护的 L1 峰值、平均值，两个值参与渲染缓存键。实际混帧、手动峰值统计、ICC、LUT 或自定义曲线不借用默认 SDR 探针。
 - 相似画面上的刻意曝光阶跃与错误元数据可能无法区分。固定参考检验指定样本、目标与本机 GPU 路径，不能代替 HDR 面板测量或 Dolby 参考监看。
 
 ### 固定输入和参考输出
@@ -41,25 +42,67 @@ CB1 的 SDR 和 HDR10 路径默认启用防跳变，可用 `--cb1-stability=no` 
 | `fidelity-sdr`、`fidelity-hdr10` | `samples/cb1-fidelity.mkv`，P8.1 CM v2.9，含 L1、L2 | 未加防跳变的原始 CB1 |
 | `cm4-sdr`、`cm4-hdr10` | `samples/cb1-cm4.mkv`，P8.1 CM v4.0，HDR10 逐帧确认实际应用 L8 | 未加防跳变的原始 CB1 |
 | `off-sdr`、`off-hdr10` | `samples/cb1-stability.mkv`，附加 `--cb1-stability=no` | 未加防跳变的原始 CB1 |
+| `area-sdr`、`area-hdr10` | `cb1-area.mkv` 固定底图的 24 帧 L1／L2／L5，`cb1-trim.mkv` 的 8 个独立镜头 | 画幅改变首帧与直通结果逐位相同。独立按 ST 2084 计算锚点、斜率、偏移、幂和饱和度，校验字幕、近黑、旋转与旁路 |
+| `temporal-sdr`、`temporal-hdr10` | `cb1-ramp.mkv`，638×354、24000/1001 fps、78 帧，另用两个 64 帧正常场景 | 三处底图 YUV 不变时，保护后的整帧 RGB48 逐字节一致。连续段最大均值变化不超过 1 级。两个切镜首帧、第一处阶跃前和末尾切镜以后的画面与关闭保护时相同，正常样本逐字节不变 |
+| `fate-hq-dovi` | `cb1-area.mkv`、`cb1-ramp.mkv`、`cb1-fidelity.mkv` 与 `cb1-cm4.mkv` | D3D11 和 Vulkan 的 RGB10、FP16 实际交换链。独立 CB1 灰轴按目标伽马还原，检查两档映射白、黑白端点、三处底图整帧相同、两次切镜和正常段 |
+| `fate-dovi-profile5` | [P5 全范围](samples/cb1-profile5.mkv) 的 32 级灰阶和 8 个色块，预存静态偏好 | [独立线性 RGB](ref/profile5-linear.csv) 与 [六条路径](ref/dovi-profile5)。灰阶中性、色序与线性通道占比，两次只变 L1 时像素稳定，真正切镜时与直通一致。切换两次映射偏好，P5 始终保留重建 |
+| `fate-dovi-seek` | [灰阶渐变](samples/cb1-ramp.mkv)中第 20、35、48 帧的 L1 跃迁 | [8 条输出路线](ref/dovi-seek)分别从前两帧进入，检查保护、向前定位、回看和暂停开关时的首次呈现。定位后不保留先前曲线，连续回看时恢复保护 |
+| `fate-cb1-managed` | [两档白位、两种黑位及五次切屏](samples/cb1-managed.json)，使用画幅、调色、P5 共 10 帧 | [交换链与参考档](ref/cb1-managed)。按显式伽马还原普通 SDR，逐像素核对线性 FP16 及 sRGB。系统白位变化与切回普通 SDR 均逐位复核 |
+| `fate-dovi-filter-roundtrip` | `cb1-area.mkv` 单独使用动态或静态映射，再各接一次 `lavfi=[null]` | [两种后端的映射](ref/dovi-filter-roundtrip)都须保持原有矩阵、传递函数及每帧交换链字节。静态时用兼容 PQ 基层 |
+| `fate-hq-filter-peak` | [相同的 10 位 PQ 色板](samples/hq-3fp-static-hdr.json)，无标记、两个明确母版、MaxCLL、手动覆盖 | [双后端参考](ref/hq-filter-peak)规定源峰值和来源。比较暂停首帧与正常播放、直接与空滤镜前后的整帧 RGB10A2，另核对独立的 3FP 色块 |
 | `sunrise-sdr`、`sunrise-hdr10` | 本地提供《沙丘》P8.1 3840×1604、24000/1001 fps，D3D11VA，从 6309.303 秒开始的 80 帧，含下一个镜头第一帧 | 上一版强制防跳变核心 |
 
 两个彩条样本使用无损 HEVC Main10，320×192，24 fps，由 dovi_tool 2.3.4 注入合成 RPU。帧 0–7 为稳定段，8–15 为明显切镜后的稳定段，16–47 为连续亮度与元数据渐变，48–63 为保持亮度平面但切换色度的镜头。CM v4.0 另改变色度和饱和度。正常输入要求不启动限速，逐帧核对原始 CB1 的结果。
 
-像素参考固定 SDR 100 nit Gamma 2.4 和 HDR10 1000 nit PQ，关闭抖动。用 mpv IPC 逐帧确认时间戳与实际映射，再由随附 FFmpeg 将 16 位窗口 PNG 整理为 RGB48LE，对每帧全部 RGB 字节做 SHA-256。原始核心 SHA-256 为 `33db017c7237a3e71d59dbda4c2a03dd1e7573aec9129469f723cadd07960e3d`，上一版为 `cc2f62798dcac845dcb09afeb5507466116d64626c97b8a29c61febd6d1f3547`。跨 GPU 或驱动发生差异时先用同设备基准复核，禁止以候选输出自动更新参考。电影及切片不进入仓库。
+像素参考固定 SDR 100 nit Gamma 2.4 和 HDR10 1000 nit PQ，关闭抖动。用 mpv IPC 逐帧确认时间戳与实际映射，再由随附 FFmpeg 将 16 位窗口 PNG 整理为 RGB48LE，对每帧全部 RGB 字节做 SHA-256。跨 GPU 或驱动发生差异时先用同设备基准复核，禁止以候选输出自动更新参考。电影及切片不进入仓库。
+
+- [7.420 参考](ref/cb1-7.420/)的 HDR10 取自 v2.0.2 原核心。SDR 在独立重放 v2.0.2 补丁后，仅对 libplacebo 追加[参考精度补丁](samples/cb1-reference-7.420.patch)，使用 `--off --reference-sdr` 指定参考黑。两者都未应用本次帧处理补丁。每路 64 + 64 + 24 帧。参考路径及哈希见[本轮审查](../../docs/modernization/杜比转SDR与无损优化-20261226.md)。
+- 7.391 的历史参考仍在 `ref/cb1-*`。原始核心 SHA-256 为 `33db017c7237a3e71d59dbda4c2a03dd1e7573aec9129469f723cadd07960e3d`，上一版为 `cc2f62798dcac845dcb09afeb5507466116d64626c97b8a29c61febd6d1f3547`。只有该版本注册可选原片目标。
+- [HQ 灰轴参考](ref/hq-dovi-neutral.csv)记录原版 2.0.2 在 `cb1-area.mkv` 首帧 y=90、x=8,24,…,312 的 RGB48，关闭保护、无限对比度。两档分别按 2.4 和 2.2 次幂还原线性值。指定 `CB1_REFERENCE` 将另行逐值验证旧核心。未指定时直接读取固定参考，不从被测程序生成。
+- P5 固定输入为 320×192、24 fps、16 帧的全范围 10 位 IPT。第 4、8 帧只变元数据，第 12 帧切换画面。下半部色块取 I=384、P/T 以 512 为中心加上 CSV 前两列的偏移。按 dovi_tool 2.3.4 生成的 P5 RPU 矩阵从 IPT 转换到非线性 LMS，依 ST 2084 还原亮度，乘第二级校正矩阵和 HPE LMS → BT.2020 → BT.709 矩阵，得到独立参考。对各路线分别解码 sRGB、scRGB 或显示伽马，比较 RGB 各通道占总和的比例，最大绝对差须低于 0.01。低于母版峰值的灰阶另外检查中性和单调性。
+- 色彩管理用 D3D11 真交换链，在测试配置内提供桌面属性。普通 SDR 的 10 位输出按各档伽马解码，sRGB 以分段反函数解码。整数各按半个码值反推线性区间，FP16 按相邻可表示值核对。区间间隙不得超过 0.00001，黑位另检。先测 HQ 独立选 CB1 和自动黑，再测 CB1 主模式和 0.005 nit 手动黑。系统白位回报从 80 改到 120 时，SDR ACM 两次逐帧摘要必须完全相同。
 
 ### 运行
 
-在独立 Windows 桌面的 MSYS2 UCRT64 环境、FFmpeg 构建目录运行。指定 Windows Python 和相邻的 mpv.exe／mpv.com。六个固定目标不依赖外部片源，设置 `CB1_SUNRISE` 后才注册日出目标。
+在独立 Windows 桌面的 MSYS2 UCRT64 环境、FFmpeg 构建目录运行。指定 Windows Python 和相邻的 mpv.exe／mpv.com。18 个固定目标无需外部片源。HQ 交换链测试使用与现有 GPU 读回测试相同的 Python 依赖，可另传 `CB1_REFERENCE` 指定原版 mpv.exe。按顺序执行，避免多路占用显卡。
 
 ```bash
 CB1_ROOT="/c/Program portable/mpv2"
 cp "$CB1_ROOT/tools/fate/cb1-stability.mak" ./cb1-stability.mak
 cb1_args=(MAKEFILES=cb1-stability.mak CB1_ROOT="$CB1_ROOT" CB1_MPV="$CB1_ROOT/mpv.com" \
           CB1_EXE="$CB1_ROOT/mpv.exe" CB1_PYTHON="$CB1_PYTHON")
-make "${cb1_args[@]}" fate-cb1-{stability,fidelity,cm4}-{sdr,hdr10}
-# 可选，CB1_SUNRISE 为本地原片的 Windows 绝对路径。
-make "${cb1_args[@]}" CB1_SUNRISE="$CB1_SUNRISE" fate-cb1-sunrise-{sdr,hdr10}
+make -j1 "${cb1_args[@]}" fate-cb1-{stability,fidelity,cm4,off,area,temporal}-{sdr,hdr10} \
+     fate-hq-dovi fate-dovi-seek fate-dovi-profile5 fate-dovi-filter-roundtrip fate-hq-filter-peak fate-cb1-managed
+# area、temporal 和 managed 支持独立复测硬解。可选 CB1_REPORT 将逐帧均值和像素摘要写入项目 tmp 下的目录。
+make -j1 "${cb1_args[@]}" CB1_HWDEC=d3d11va CB1_REPORT="$CB1_ROOT/tmp/cb1-hw-report" \
+     fate-cb1-{area,temporal}-{sdr,hdr10} fate-cb1-managed
+# 仅当上面两个程序指向 7.391 时运行。CB1_SUNRISE 为本地原片的 Windows 绝对路径。
+make -j1 "${cb1_args[@]}" CB1_LEGACY=1 CB1_SUNRISE="$CB1_SUNRISE" fate-cb1-sunrise-{sdr,hdr10}
 ```
+
+### 可选的本地片源与播放耗时
+
+按 [输入登记](samples/dovi-external.json) 的顺序传入三个本地文件。先核对整文件 SHA-256，再核对 FFprobe 的档案、范围、帧率及 dovi_tool 提取的调色信息。P7 在 `vo-passes/fresh` 中必须出现增强层合成，临时关闭后应消失，重新开启应恢复原帧。比较两次定位后的同 PTS 交换链字节，并单独旁路调色和保护。[参考](ref/dovi-external)覆盖两种后端共 24 组，指定 D3D11 时只比较前 18 行，含两档 CB1 的普通 SDR 和线性 ACM。P5 合成样本的硬解复测取 [P5 参考](ref/dovi-profile5) 前 4 行。真实片源和截图均不入库。
+
+```powershell
+python -B -X utf8 tools/test-hq-dovi-fate.py --profile5 --backend d3d11 --hwdec d3d11va
+python -B -X utf8 tools/test-hq-dovi-fate.py --seek-history --backend d3d11 --hwdec d3d11va
+python -B -X utf8 tools/test-hq-dovi-fate.py --external $P5 $P7 $P7CM29 --report tmp/dovi-external.json
+python -B -X utf8 tools/test-hq-dovi-fate.py --external $P5 $P7 $P7CM29 --backend d3d11 --hwdec d3d11va --report tmp/dovi-hw.json
+python -B -X utf8 tools/benchmark-playback.py --cb1-media $Ramp4k --output tmp/cb1-playback
+python -B -X utf8 tools/benchmark-playback.py --hq-dovi-media $Ramp4k --output tmp/hq-playback
+python -B -X utf8 tools/benchmark-playback.py --hq-dovi-media $Ramp4k --cache-reference $BeforeCache --output tmp/hq-cache
+```
+
+跑分单独在非活动测试桌面执行。使用相同 4K P8.1 片段、D3D11VA 和画质配置。请求 1920×1080 窗口，实际尺寸见结果中的 `output.w` 和 `output.h`。CB1 默认只切换直采，HQ 只切换防跳变。另指定 `--cache-reference` 时，两边都打开保护并使用显示同步，应提供只相差待测试缓存精度的一对核心。单帧缓存和两遍色度重建的中间缓存分开比较。每个条件三轮，第二轮反序，每轮预热 5 秒后取样至少 20 秒。每次读取新帧各阶段的 GPU 耗时均值并求和，先取轮内中位数，再取三轮中位数。视频时钟、呈现帧数、掉帧、迟帧及单核 CPU 占用分别记录。缓存对照还用同一 PDH 计数器观察播放和暂停时的专用 GPU 内存。
+
+### 色彩通知和前端重绘
+
+- `tools/test-color-state.lua` 重放 [片源与实际输出变化](samples/color-source.lua)，对照 [状态参考](ref/color-source)。动态亮度不能触发换轨检查，场景峰值有变时仍要逐帧发布。标签迟到、换屏、手动白位、回滚与引擎选择单独检查。
+- `tools/test-hdr-lifecycle.lua` 用同一组[峰值变化](samples/color-source.lua)检查手动接管、旧自动入口的等待取消与恢复。逐帧报告不能触发整表读取，[参考输出](ref/hdr-legacy)只允许一次切换请求。测试不改变 Windows HDR 状态。
+- `tools/test-uosc-refresh.py` 在实际 uosc 中重放 [码率与布局](samples/uosc-rates.lua) 和 [视频变化](samples/video-refresh.lua)。[码率参考](ref/uosc-rates)检查 100 次静态重绘和 32 帧渐变的 ASS、透明度、文字测量、鼠标区域和布局还原。32 次连续改变码率和网速，每次只重画末组的两个标签和两个数字，只测量变化的两个数字。另测 32 次单独变动，每次只测量一个数字。离线、网速标签未改变、码率数据源未选中等 720 次通知应保留最新值但不触发重绘。四次真正改变可见数值或标签的通知仍应刷新。逐次比对强制重排的结果，再检查末组在窄窗口隐藏和恢复时的命中区。另连续发送 240 次帧率估计波动，显示不变时不重采集格式或请求重绘。再核对 23.976、50、容器回退 24 和 59.940 FPS。[视频参考](ref/video-refresh)检查缩略图、旋转与立体布局。对 8、30、120 秒素材重放同一组移动，核对请求合并、最终精确定位和计时器停止。使用只共享读取的 Windows 句柄占用上张 BGRA。核对释放后提交最新完整帧，待提交时新到的 7 字节截断图不能覆盖它。另验证两帧大小、恰好缺少或多出一整行的文件都被拒绝，120 次空检查不触发移图。真实管道和原生写入分别指定 200 和 192 像素最大宽度，按实际 DPI 和 16∶9 输入复算 BGRA 完整长度。关闭轨道与进程退出时一并核查源文件、两处暂存及已提交预览。
+- `tools/test-thumbfast-lifecycle.py` 在六组退出场景后，按[轨道切换输入](samples/thumbfast-track.json)生成保留音轨的 8 秒片段。普通管道与原生写入分别检查 2、4、7 秒的预览，单独取消视频轨，要求子进程与旧预览都消失。恢复轨道后必须能交付不同的 5 秒画面。见[轨道切换参考](ref/thumbfast-track)。
+- `tools/test-color-hdr-config.py` 使用便携 Python 和隔离配置，直接检查 PQ／HLG 在 CCD、CCD 加 RIFE 前后的 16 位静态色块，沿用最大绝对差 128 的限制，同时核对 1000 nit 默认峰值与 203 nit 映射白。模拟显示能力不会修改系统 HDR 开关。
 
 ## AVS2、AVS3 与 libplacebo_scene
 
@@ -109,19 +152,20 @@ python -X utf8 tools/test-core-runtime-fate.py --mpv <候选目录>\mpv.exe
 python -X utf8 tools/test-color-depth-matrix-fate.py --mpv <核心路径>
 ```
 
-- 固定输入为 `samples/color-depth-matrix.json`，参考输出为 `ref/color-depth-matrix`。参考共 83 行、11,817 字节，SHA-256 为 `369E5F3C74ED046AFC439A9582F555C9691CF4C6C3A7141982A2DC207E3908C7`。
+- 固定输入为 `samples/color-depth-matrix.json`，参考输出为 `ref/color-depth-matrix`。参考共 123 行、14,777 字节，SHA-256 为 `09DF3CA6DFDDB1A590878643DE0C4D3A4FF297D3E9F34622AA8BDB23A2AB10D6`。
 - 输入矩阵覆盖 YUV420／422／444 的 8／9／10／12／14／16-bit，常用深度的 full／limited，Rec.709、BT.2020、Display P3、DCI-P3、PQ 和 HLG。另覆盖 P010／P012／P016、P210／P212／P216、P410／P412／P416，以及 GBRP 8／9／10／12／14／16-bit。
 - 每个源先用 FFV1 无损编码，再由 FFmpeg 按原像素格式回读并与固定帧逐字节比较；真实 mpv 同时核对 `pixelformat`、`component-depth`、`colorlevels`、矩阵、原色和传递函数。Pxxx 解码后会规范为同精度 planar YUV，GBRP8 会规范为 `bgr0`，更高精度 GBRP 保持 planar RGB，均以实际解码元数据固定。
-- D3D11 读取 `rgba16hf` 交换链，覆盖 4:4:4 的 8／9／10／12／14／16-bit 及常用 full／limited。同一诊断进程随后切换到 `bgra8` 和 `rgb10_a2`，核对 8-bit 与 10-bit SDR 输出的量化码值。
-- Vulkan 在 `target-colorspace-hint=yes` 下先读取同一 4:4:4 深度矩阵的 FP16/scRGB，再切回 `rgb10a2` 核对 8／10／12／16-bit 的 10-bit SDR 输出。D3D11、Vulkan 的 HDR 路径继续由 HQ SDR、HQ/3FP 输出和 HLG FATE 覆盖。
-- 8-bit 源的线性容差为 `0.008 + 0.002×数值`，更高位深为 `0.003 + 0.002×数值`。8-bit 交换链允许 1 个码阶，10-bit 的 8-bit full 样本允许 4 个码阶，其余 10-bit 样本允许 2 个码阶。
-- 当前核心与回滚核心使用同一参考时输出逐字节一致。GPU 测试应在独立 Windows 桌面运行，不切换当前前台桌面。Frida 工具偶发在创建新 D3D11 上下文时停滞；本回归将 FP16、BGRA8 和 RGB10A2 集中到同一 D3D11 诊断进程，避免把诊断注入竞争误判为核心颜色回退。
+- D3D11 读取 `rgba16hf` 交换链，覆盖 4:2:0、4:2:2、4:4:4 的 8／9／10／12／14／16-bit 及常用 full／limited。同一诊断进程随后切换到 `bgra8` 和 `rgb10_a2`，核对 8-bit 与 10-bit SDR 输出的量化码值。
+- Vulkan 在 `target-colorspace-hint=yes` 下先读取上述三种采样格式的 FP16/scRGB，再切回 `rgb10a2` 核对 8／10／12／16-bit 的 10-bit SDR 输出。D3D11、Vulkan 的 HDR 路径继续由 HQ SDR、HQ/3FP 输出和 HLG FATE 覆盖。
+- 8-bit 源的线性容差为 `0.008 + 0.002×数值`，更高位深为 `0.003 + 0.002×数值`。8-bit 交换链允许 1 个码阶，10-bit 输出的 8-bit 源样本允许 4 个码阶，其余 10-bit 样本允许 2 个码阶。
+- 保留此前全范围色板构造方法和输入摘要，参考按实际整数解码。色度中点采用 `2^(n−1)`，不能直接取整段码值的均值。以上是通用兼容性检查，色度跨度另有下文的严格浮点检查。GPU 测试应在独立 Windows 桌面运行，不切换当前前台桌面。Frida 工具偶发在创建新 D3D11 上下文时停滞；本回归将 FP16、BGRA8 和 RGB10A2 集中到同一 D3D11 诊断进程，避免把诊断注入竞争误判为核心颜色回退。
 
 ## 浮点输入与 Main10 硬解交接
 
 在独立 Windows 桌面用 `python -X utf8 tools/test-color-input-paths-fate.py --mpv <核心路径>` 运行。输入色块由 `samples/color-input-paths.json` 固定，规范化结果对照 `ref/color-input-paths`。空闲时先确认尚无视频输出，再挂载交换链读回并打开样本。此顺序也用于下方的位深矩阵、静态 HDR 和 HQ 输出检查，避免诊断工具在播放器启动时与系统库加载相互干扰。
 
 - FFV1 v4 以实验编码选项承载 `gbrpf32le`。测试核对首帧回读字节、mpv 的 32-bit 解码属性，以及 D3D11 和 Vulkan FP16/scRGB 交换链上的三档近黑顺序和 sRGB 转换误差。
+- 另用固定的 16 组全范围 YCbCr 整数生成无损 Main10。软解和硬解都与独立矩阵参考比较，单个通道预算与浮点输入相同。加 `--trace-planes` 复测 HQ 下的全范围、限幅与两种色度重建。双线性不应增加中间写回，Spline36 纵向结果以 RG32F 保留，按对应整数平面的归一化值核对。见[色度重建参考](ref/chroma-planes)。
 - HEVC Main10 用同一条码流分别软解和硬解。D3D11 走 `d3d11va` 原生 P010 表面，Vulkan 走 `d3d11va-copy` 后上传 P010。检查实际后端、色彩属性、交换链和 16 个色块中心的最大线性 RGB 差值。需要支持 HEVC Main10 的 D3D11VA 设备及与位深矩阵相同的 GPU 读回环境。
 
 ## HQ SDR
@@ -153,6 +197,8 @@ python -X utf8 tools/test-hq-hlg-black-edge-fate.py
 
 ## HQ 与 3FP 的静态 HDR 转 SDR
 
+用 `python -B -X utf8 tools/test-hq-3fp-static-hdr-fate.py --filter-peaks` 单独复查缺失母版信息的问题。固定灰阶的两个样本分别没有母版值和真实标注 10000 nit，不能用数值大小猜测二者。真实 1000 nit、MaxCLL 400 nit 和显式覆盖 400 nit 分别校验来源。暂停时在加载前预约第一次呈现，正常播放在源时间超过三帧后再读回，中间不改显示配置。两次核对整张交换链的有效字节。
+
 另测 `pq-420-downscale`。将 MaxCLL 400 的固定色块以最近邻扩展为 1024×1024 的 HEVC Main 10 4:2:0 输入，用线性 Catmull-Rom 缩至 256×256。均匀色块中心复用 `pq-cll-400` 的 3FP 参考输出。本项只检查缩放后的色块亮度和颜色，不比较边缘滤波。
 
 ```powershell
@@ -163,7 +209,53 @@ python -X utf8 tools/test-hq-3fp-static-hdr-fate.py --mpv <候选核心路径>
 - `ref/hq-3fp-static-hdr` 的 `pq-cll-*`、`hlg` 和 `system-white-120` 来自 FFF.Player 2026.11.25 内嵌的原版 `FFF.Native.dll`，通过原生 D3D11 呈现及 `FFF3FP_ReadVideoPixel` 在手动映射目标 80／120 nit 下取得。`mapping-203-*` 由固定上游 3FP 数学公式独立计算。用同一公式分别重算 80 和 120 nit 时，各自与原版 DLL 同档参考相差不超过 1 个 10 位码。
 - 两个后端均通过生产 Lua 路由，在经典 SDR 目标下验证默认映射目标 203 nit，并覆盖系统 SDR 白位报告 80、120 及查询缺失回退 80。手动覆盖 80／120 nit 继续逐项对照原版 DLL。比较 RGB10A2 交换链的色块中心，允许每通道最多 2 个 10 位码阶。使用 `tmp/modernization/hq-3fp-static-hdr-fate/actual.json` 查看逐样本最大误差。
 
+## HQ 广色域 SDR 的整数和浮点交接
+
+`python -B -X utf8 tools/test-full-range-midpoint.py` 读取[固定整数输入](samples/full-range-chroma.json)，按 [H.273 式 30～32 和 36～38](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.273-202407-I%21%21PDF-E&lang=e&type=items#page=18)独立计算 YCbCr。全范围色度为 `(C − 2^(n−1)) / (2^n − 1)`，限幅分母为 `224 × 2^(n−8)`。固定 BT.709 原色和 sRGB 传递，只切换矩阵、位深与范围。显式覆盖两个色度端点和中点相邻码。D3D11 与 Vulkan 分别核对三个源平面、保留越界分量的 RGBA32F 缓存和钳位后的 RGB10。浮点误差不超过 0.000002，舍入误差不超过半码加一次 FP32 乘法预算。对照 [48 行独立参考](ref/full-range-chroma)。此入口取代旧版有意断言 10／12 位中点偏移的历史诊断。
+
+`luajit tools/test-color-state.lua` 按 [ICC 切屏和换片序列](samples/icc-handoff.lua)与[固定参考](ref/icc-handoff)检查十种状态。用 `python -B -X utf8 tools/test-color-preferences.py` 在隔离配置复核实际换片、系统配置关联变化、ACM 和跨启动恢复，要求未选 ICC 的屏幕不会被自动写入偏好。
+
+`python -B -X utf8 tools/test-gamut-general.py --kind native-sdr` 走原生 HQ 配置。依赖与逐阶段 GPU 读回相同。以[样本定义](samples/hq-wide-sdr.json)和 [gamut-study-fixture.py](../gamut-study-fixture.py) 生成全范围 BT.2020、sRGB 传递、16 位 4:4:4 夹具。FFmpeg 无损往返后核对原始平面的 SHA-256，再按源与目标的 xy 原色、D65 白点和 sRGB 分段传递函数独立计算 1646 个色块的线性参考。
+
+经典 SDR 在目标边界裁切并编码到 RGB10。量化前的 FP32 与独立参考比较，量化后再核对 RGB10 半码，合成误差也须达标。ACM 的 scRGB 使用线性值，每个分量按所在量级的 FP16 间隔加矩阵运算误差核对。超出 BT.709 单位立方体 0.001 以上的 832 块应保留负值或大于 1 的值。两种输出都要通过 257 级灰阶单调性和源平面逐字节校验。[固定输出](ref/hq-wide-sdr)涵盖 D3D11 与 Vulkan。诊断中的 ΔE00 仅表示应用端数值与数学目标的差异。
+
+PQ 和 HLG 转 SDR 用 `python -B -X utf8 tools/test-gamut-general.py --kind native-hdr`。重新标记[同一套色码](samples/hq-wide-hdr.json)的传递函数，原始 16 位三平面摘要不变。每个输入在 D3D11／Vulkan 上分别核对普通 SDR、SDR ACM 和 203／200 nit 映射白。白位在启动前写入隔离配置，逐项确认实际生效，防止切换提示覆盖测试色块。要求真实源峰值报告为缺少母版时的 1000 nit，灰阶不逆转。普通 SDR 直接读 RGB10，ACM 在读回后按 sRGB 分段函数编码到同一比较标尺。每分量沿用 [3FP 原版色板](samples/hq-3fp-static-hdr.json)的 2 码上限，另检查连续颜色的 ΔE00。对应[16 行参考](ref/hq-wide-hdr)。
+
+这里用双精度计算静态映射。用 BT.2020 和 BT.709 的 xy 原色、D65 和 HPE 推导两套锥体响应矩阵。令 PQ 峰值为 S，目标白为 W，膝点 K 为 (3W − S)／2。对大于 K 的强度 I，按两端函数值和斜率约束，映射到 W 的剩余距离为 `(W − K) × (max(S − I, 0) / (S − K))³`。当 I 下降时，色度包络 `I(3 − I)²` 的比值不小于强度比。因而可直接按强度比缩放三个 PQ 锥体分量，省去被测着色器的两次 IPT 矩阵变换。先在 [原版固定参考](ref/hq-3fp-static-hdr)的九组输入上核对该推导，再检查完整色板。旧 `--kind sdr`、`pq`、`hlg` 使用 2026 年 10 月的自适应映射模型，不能用来验收当前 3FP 静态曲线。
+
+对显式 ICC 另用 `python -B -X utf8 tools/test-gamut-general.py --kind icc --production`，沿用 [CIEDE2000 的 34 对外部测试数据](https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/)做算法自检。把作者页面的 `ciede2000testdata.txt` 放在项目 `tmp/modernization/gamut-general-20261012/` 下，测试不会更改系统 ICC。
+
+### ICtCp 的传递特性和原色
+
+`python -B -X utf8 tools/test-gamut-general.py --kind ictcp` 读取 [10 位 ICtCp 输入](samples/ictcp.json)，由 [H.273 的式 79～84](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.273-202407-I%21%21PDF-E&lang=e&type=items#page=20)和 [BT.2100 表 7](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I%21%21PDF-E.pdf#page=10)独立求解。矩阵编号都是 14，传递标记 18 使用 HLG 系数。先由 I、Ct、Cp 还原非线性锥体信号。PQ 逐分量解码到显示光，再转 BT.2020 RGB。HLG 先逆光电转换再转线性 RGB，按亮度施加系统伽马 1.2。全范围色度中点 512，跨度 1023。限幅色度跨度 896。
+
+[64 行光度参考](ref/ictcp-light.csv)以 54 位十进制有效数字按行列式计算两次线性方程组，结果保留小数点后 10 位。每次测试先用双精度矩阵求逆复核至 1e−8 nit，再计算最终画面。四组各有 4 个灰阶和 12 个彩色样本，均有 3 个色块在线性 BT.709 中出现负分量。
+
+FFV1 4:4:4 走 MKV 标签，HEVC Main10 4:2:0 同时含码流标签。两类交替省略原色。先以 FFmpeg 回读无损帧，再逐行核对 GPU 源平面。D3D11VA 按[实际 P010 视图](https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format)对应的数组切片和字节行距读取 Y 与 UV，Vulkan 复核硬解回传后的两平面。不能以软件回退通过硬解项。两后端检查普通 SDR、空滤镜往返、SDR ACM 和模拟 HDR 下的 scRGB。SDR 沿用每分量 2 个 RGB10 码和 ΔE00 ≤ 1 的上限，HDR 沿用线性参考的 `0.00125 + 0.002 × |参考值|`，同时核对负分量。对照 [40 行参考](ref/ictcp)。
+
+标签复测使用 `python -B -X utf8 tools/test-color-input-paths-fate.py --ictcp-tags`。通过同一核心的 mpv.com 和 `--vo=null` 检查容器合并、滤镜返回以及手动指定原色、矩阵和传递特性的结果。见 [26 行标签参考](ref/ictcp-tags)。
+
+定位复测使用 `python -B -X utf8 tools/test-gpu-readback-invariance.py --ictcp-seek`。两种后端均用无损 HEVC，覆盖 PQ 和 HLG 两种范围的硬解 HDR，以及限幅 PQ 软解转 SDR。每组按[预设帧号](samples/ictcp.json)往返定位 16 次，首先在未挂读回的进程中核对播放状态与日志，再创建只读交换链的实例。第三个进程沿用同一设备和命令池，每次定位都在当前帧再次精确定位，读取中间纹理和交换链。序列反复经过第 43 帧（硬解）或第 11 帧（软解）。色板整段恒定，去掉行尾填充后，16 次交换链读回的全部 FP16 或 RGB10A2 字节均应相同，逐阶段读回也须在每个位置逐字节一致。参见[定位参考](ref/ictcp-seek)。
+
+### 整数灰阶与 FP16 舍入
+
+`python -B -X utf8 tools/test-gpu-pipeline-hdr.py --dense-gray` 在两个后端复用现有色板生成、逐阶段读回和缩小测试。[样例输入](samples/hq-dense-gray.json)给出 RGB16 的全部 65,536 个码值，以及限幅 YUV444P12 的 3,505 个合法亮度码，两个色度平面均为 2048。分别验证整数纹理、线性中间写回和 FP16 scRGB 交换链。12 位源另验证 RGB10 舍入和缩小前的 BT.1886 线性值。
+
+[参考计数](ref/hq-dense-gray)从数学值计算。将输入按区间两端归一化为 `x`。当 `x ≤ 0.04045` 时，线性值为 `x / 12.92`，其余为 `((x + 0.055) / 1.055)^(12/5)`。枚举非负半精度编码 `0x0000…0x3c00`。向零取整时边界为下一个表示值，最近偶数取整时为两值中点。所有边界都能精确表示为 `2^-25` 的整数倍，幂函数段可取五次方后交叉相乘比较整数。两种舍入独立得到相同的不同值数量，分别为 10,871 和 3,491。逐点按不超过一个半精度间距加上 0.000002 的线性运算误差验收，另核对灰阶单调性、通道和后续写回。
+
+### 颜色测试的 FFmpeg FATE 入口
+
+在配置好的 FFmpeg FATE 构建目录里用 [color-pipeline.mak](color-pipeline.mak) 加载测试。`COLOR_ROOT` 指向项目根，`COLOR_EXE` 指向待测目录的 mpv.exe，`COLOR_PYTHON` 是具备上文读回依赖的 Python。由隔离桌面启动，七项串行运行，使用 `rawdiff`，逐行结果应与仓库参考一致。GPU 读回依赖放在项目 `tmp/modernization/vs105-instrument/deps`。Windows 的 MSYS2 下可用不含空格的项目路径别名。
+
+```sh
+make -j1 MAKEFILES="$COLOR_ROOT/tools/fate/color-pipeline.mak" \
+  COLOR_ROOT="$COLOR_ROOT" COLOR_EXE="$COLOR_EXE" COLOR_PYTHON="$COLOR_PYTHON" \
+  fate-full-range-chroma fate-hq-wide-sdr fate-hq-wide-hdr fate-ictcp fate-ictcp-seek fate-ictcp-tags fate-hq-dense-gray
+```
+
 ## HQ 的高精度 ACM 与静态 HDR 直出
+
+`python -B -X utf8 tools/test-hq-3fp-output-fate.py --routes sdr acm --names hdr10plus-sequence` 单独检查状态同步。三个场景的 MaxSCL 按样本中的 0.1 nit 单位还原，与每段实际渲染峰值和色彩状态逐次比较，输出选项和映射白须保持不变。
 
 ```powershell
 python -X utf8 tools/test-hq-3fp-output-fate.py
@@ -183,6 +275,8 @@ python -X utf8 tools/test-hq-3fp-output-fate.py
 普通 HEVC 解码可在后续帧重复同一份 side data。第一组验证这一实际行为。第二组用 lavfi `sidedata` 根据原始 PTS 清除指定帧的动态元数据，验证普通流在缺失帧恢复静态光级。第三组使用可选 `--declared-mpv`。其诊断构建在 `vd_lavc.c` 读取 `lav_codecpar->coded_side_data` 前，通过 `av_packet_side_data_new` 为测试流补入 `AV_PKT_DATA_DYNAMIC_HDR10_PLUS` 声明；解码、滤镜、队列和输出均使用同一份生产实现。带声明时，第 60 个连续缺失帧沿用旧光级，第 61 帧恢复静态值。新 SEI 立即更新，跨场景 seek 清除旧值。此组参考取自 3FP `HdrProcessor.cpp` 的保持规则。
 
 ## 静态 HDR 母版峰值与内容峰值
+
+此项和下方的 HQ MaxCLL 测试显式关闭原生 3FP，独立验证 libplacebo 7.420 的样条路径。`spline_7420` 使用该版本的拐点自适应系数 0.3 和肩部系数 0.15，以端点和斜率约束解出两段样条并保留高光直线段。保留既有线性容差。3FP 的 203 nit 下限和原生输出另按上面的固定样本验证。
 
 ```powershell
 python -X utf8 tools/test-hdr-static-metadata-fate.py
@@ -217,6 +311,7 @@ python -X utf8 tools/test-overload-fate.py
 - 固定输入：`samples/overload.json`，包含编码样本参数及播放快照时间序列。
 - 参考输出：`ref/overload-policy`、`ref/overload`；真实结果与规范化参考逐字比较。
 - 策略用例包含无解码计数、计数回退、倍速变化、纯输出掉帧、暂停／跳转／缓存、音画差正在收敛和持续供帧不足。只有同一稳定窗口能证明解码不足才尝试省帧，供帧仍不足或落后正在收敛时不做补救定位。
+- 真实播放启用 `lavfi=[minterpolate=fps=48:mi_mode=blend]` 时，原位追赶必须退出。同一个 24 fps 源模拟每秒只解出 16 帧，插帧启用期间 3 秒内保持 4 线程。撤销插帧后按完整新窗口升至 8 线程，含起播共打开解码器两次。
 - 两个输出后端均测试 AV1、H.264、HEVC、MPEG-2 和 VP9。真实 mpv 检查暂停画面原位切换、解码器打开次数、视频及字幕轨、时间戳、换片／重启、用户指定选项、无音轨、HQ／标准切换和左上角提示的独立清除。VP9 保持全帧，仅同步监测。用 [固定传感输入](samples/overload-playback.lua) 驱动过载窗口，解码、线程升档、用户定位和恢复仍由 mpv 执行。
 - 同一组编码还要按 `thread_update` 单独验证持续播放中的 4 → 8 线程升档。开启 `strict=normal`，等待首帧真正呈现和起播定位结束后模拟供帧不足。含起播共打开解码器两次，升档后播放位置继续推进。音视频及两条字幕的选择、硬解偏好、倍速和解码器选项均应保持，只有 libdav1d 需要同时调整帧深。
 - D3D11VA 在 D3D11 上直接输出，在 Vulkan 上使用复制回传。以完整解码与非参考帧模式分别读取时间戳，检查自动恢复和仅同步监测。带 `-vanta-av1-nonref` 标记或实际加载的 avcodec 与[固定 SHA-256](samples/overload.json) 一致时，AV1 硬解的三个应省略时间戳来自样本帧头，使用 [专用参考](ref/overload-av1-nonref)。其他版本遵守 [通用参考](ref/overload)。
@@ -340,7 +435,15 @@ python -X utf8 tools/test-vanta-ui-layout-fate.py
 - 实际套用 App.xaml 的全局 `ProgressBar` 样式，核对 0／50／100% 时的不透明轨道、品牌紫填充和 `PART_Indicator` 宽度。
 - 同时核对安装页百分比文字颜色与左下版本号左边距，防止浅色主题下再次出现白字混入背景或版本号偏左。
 
+## D3D11 高帧率窗口呈现
+
+`python -B -X utf8 tools/test-playback-preferences.py --mpv ./mpv.exe` 按[呈现方式输入](samples/d3d11-presentation.json)核对[手写参考](ref/d3d11-presentation)。检查默认兼容、四项菜单名称及勾选、重启、文件局部值、命令行覆盖和其他字段保留。旧核心应隐藏相应入口。实际接口由 [D3D11 读回工具](../gpu-readback.js)跟踪原窗口交换链、合成交换链或 IPresentationManager 设置的纹理。图像对照和不带读回的呈现记录分开采集，详见[桌面验证](../../docs/modernization/D3D11硬件独立翻转-20261226.md)。
+
+`pwsh -NoProfile -File tools/fate/finish/health/run-fate.ps1` 中的 `d3d11-pacing` 用[固定状态序列](finish/health/samples/d3d11-pacing.lua)和[手写参考](finish/health/ref/d3d11-pacing)逐项比较提交间隔写入及最终值。覆盖同卡竞争、焦点交接、窗口与刷新率变化、滤镜、手动值、写入失败、掉帧回退和换片清理。参考约定来自策略的作用域与所有权，性能和像素检查另见[桌面实测](../../docs/modernization/D3D11窗口呈现与桌面合成-20261226.md)。
+
 ## 3FP 软解线程梯子
+
+`luajit tools/test-decode-performance.lua` 按[滤镜负载](samples/decode-filter-load.lua)和[参考结果](ref/decode-filter-load)区分普通降噪、本包的 `quality-memc` 滤镜、独立 RIFE 和 minterpolate。启用这些倍帧滤镜时下游取帧速度不能代表解码上限，不改变已选线程，不重载模型。禁用或移除插帧后重新积累样本，不影响用户明确指定的线程数。
 
 ```powershell
 python -X utf8 tools/test-thread-ladder-fate.py
@@ -430,7 +533,7 @@ $test = 'tools/test-d3d11va-sampling-fate.py'
 python -B -X utf8 $test --mpv .\mpv.exe --reference-mpv .\mpv.exe --mode default --steady --fixture-gamut bt.709 --tag steady-hw
 ```
 
-`--steady` 对内容固定的输入连续读回四个不同时间戳。参考来自常规传输的同一画面，后续三帧须继续满足 [时间稳定性参考](ref/d3d11va-steady)，各分量逐位一致，输出信令保持不变。带时间变化的样例仍比较首帧，运动序列另用 `--sequence`。软解和回传分别追加 `--software`、`--copyback`，关闭加速的控制组用 `--mode no`。
+`--steady` 对内容固定的输入连续读回四个不同时间戳。参考来自常规传输的同一画面，后续三帧须继续满足 [时间稳定性参考](ref/d3d11va-steady)，各分量逐位一致，输出信令保持不变。HQ 与 CB1 的动态杜比样例在直采、软解和回传时均对照各自全部 8、16、24 或 78 帧，确认映射、实际传输路径和每帧摘要。包含全范围 P5、L2、画幅、SDR ACM 及 HDR 桌面强制 SDR。其他时变样例比较首帧，运动序列另用 `--sequence`。软解和回传分别追加 `--software`、`--copyback`，关闭加速的控制组用 `--mode no`。
 
 跨桌面或显示状态比较时，还要区分编码原色和实际映射色域。未传参数时仍使用当前显示目标。给合成首帧或运动组加 `--fixture-gamut bt.709` 或 `--fixture-gamut bt.2020`，在参考与候选中使用同一目标色域。已经有明确色域的样例（如 HQ ACM）保留原值。命令只影响测试进程，不改播放配置。两边都要逐位对照，不能拿一种色域的像素摘要充当另一种色域的参考。
 
@@ -462,6 +565,7 @@ python -B -X utf8 $test @pair --tag output-switch --mode default --output-switch
 - 在独立桌面串行运行 `python -B -X utf8 tools/test-d3d11va-sampling-fate.py --mpv $CandidateMpv --source-p010 wild $LgVideo --source-p010 kaguya $KaguyaVideo --tag p010-local`。FFmpeg 直接从 D3D11VA 下载 P010，核对[片段及取样位置](samples/d3d11-av1-external.json)和[逐帧 SHA-256 参考](ref/d3d11-av1-p010)。每帧原始像素为 7680 × 4320 × 3 字节。摘要记录片名键、输入起点（秒）、相对 PTS（帧）和像素摘要，完全绕过色彩映射及窗口呈现。
 - 参考来自同片段的 CPU 解码。对每个起点执行 `ffmpeg -nostdin -filter_threads 2 -threads 1 -c:v libdav1d -ss $Start -i $Source -map 0:v:0 -an -sn -dn -frames:v 4 -vf format=p010le -threads 1 -pix_fmt p010le -c:v rawvideo -f framehash -hash sha256 -`。LG 另用 libaom-av1 复核。辉夜的 `seq_level_idx=23` 被这版 libaom 拒绝，使用 dav1d 单线程与双线程分别解码确认。不得用硬解结果更新参考。
 - 用便携 Python 运行 `.\python.exe -B -X utf8 tools/test-op-gpu-source.py --mpv $CandidateMpv --source $OpVideo --backend d3d11` 检查原片第 5 秒。输入为 [AV1 实片定义](samples/d3d11-av1-external.json) 中的 `op`。FFmpeg 单线程解码的三平面是独立参考，逐字节核对 24,883,200 个 12 位样本，另按矩阵与 BT.1886 公式核对 324 个线性 RGB 分量。省略 `--backend` 时依次检查 D3D11、Vulkan。整套配置先进入空闲，再挂载探针并加载文件，要求挂载前尚未创建视频输出。用 `MPV_PIPELINE_OUT` 为每次运行指定独立的项目内临时目录。
+- 对照 [AV1 实片](samples/d3d11-av1-external.json)时，`--external op $OpVideo --external wild $LgVideo --mode default` 会在参考进程关闭直采，在候选进程使用默认路径。先让两边加载同一份核心，按[零像素差参考](ref/d3d11-av1-external)判断传输是否等价。另传 `--reference-mpv $OldMpv` 可以测量色彩算法随版本的变化。结果中 `pixels` 统计所有原始分量有差异的像素，包含透明度。若存在差异，另给出整幅 RGB 的 `max_abs` 和 `mean_abs`，`linear` 表示线性光，`rgb10` 表示拆分 RGB10A2 后的 10 位码。跨版本的差异仍按同一参考报告失败，不能用它替换同版的通过条件。
 - [暂停切换](samples/d3d11va-switch.json) 以[固定路径](ref/d3d11va-switch)检查同帧重映射。[连续切换](samples/d3d11-stream-switch.json) 的[参考](ref/d3d11-stream-switch)每行按帧号、正向上传、正向硬解、反向上传、反向硬解排列。计时路径和视图作独立校验，切换发生的第一帧也参与像素比较。另以[硬解每帧的映射参考](ref/d3d11va-live-views)核对全部 12 帧。样例从 0 计数，第 3 和第 8 帧的直接视图或复制操作必须立即符合新设置。
 - 故障验证仅在生产补丁应用完毕后的独立测试源码树中追加 [硬解视图失败](samples/d3d11va-failure.patch) 和 [动态上传失败](samples/d3d11-stream-failure.patch)，分别在 mpv 与 libplacebo 应用，使用 `--fault`、`--fault --software` 和 `--fault --copyback`。另从生产源码单独追加 [未验证设备](samples/d3d11-unverified.patch) 后跑 `--fallback`。故障构建和模拟驱动构建不得投入实际播放。
 - 交换链故障在已应用生产补丁的 libplacebo 上额外应用[故障注入补丁](samples/d3d11-output-failure.patch)。单独构建后用 `--output-fault --mode default` 对照未注入的参考核心。[固定窗口与输入](samples/d3d11-output-failure.json)分别模拟无法调整格式、无法设置颜色和颜色失败后无法回滚格式。前两项应保留 RGB10A2 与 sRGB。第三项在颜色与格式不匹配期间应无新提交。解除故障后，首次恢复均须满足[参考输出](ref/d3d11-output-failure)，同时逐位核对有效像素和 HDR 信令。测试补丁不得加入正式编译清单。

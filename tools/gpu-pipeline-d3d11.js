@@ -13,13 +13,30 @@ function hook(o,n,label,handlers) {
     const address=method(o,n),key=label+address;
     if(seen.has(key))return;seen.add(key);Interceptor.attach(address,handlers);
 }
-function readTexture(context,source,meta) {
+function readTexture(context,source,meta,view) {
     let device=null,staging=null,mapped=false;
     try {
         const d=Memory.alloc(44),output=Memory.alloc(8);
         call(source,10,'void',['pointer'])(source,d);
-        const width=d.readU32(),height=d.add(4).readU32(),format=d.add(16).readU32();
-        const bytesPerPixel={10:8,11:8,24:4,28:4,87:4,56:2,61:1,49:2,35:4,54:2,34:4,2:16,41:4};
+        let width=d.readU32(),height=d.add(4).readU32(),format=d.add(16).readU32();
+        let startRow=0;
+        if(format===104 && meta.phase==='input' && view) {
+            // 解码表面是 P010，按实际着色器视图选择数组切片和亮度／色度平面。
+            const desc=Memory.alloc(24);
+            call(view,8,'void',['pointer'])(view,desc);
+            const dim=desc.add(4).readU32(), slice=dim===5?desc.add(16).readU32():0;
+            if((dim!==4 && dim!==5) || (dim===5 && desc.add(20).readU32()!==1) ||
+               d.add(8).readU32()!==1 || slice>=d.add(12).readU32() || width*height>16777216)
+                throw new Error('P010 视图维度或切片不支持');
+            meta={...meta,resource_format:format,subresource:slice};
+            format=desc.readU32();
+            if(format===35) {
+                // D3D11 staging 的 UV 紧跟全部 Y 行，两平面的字节行距相同。
+                startRow=height;
+                width/=2; height/=2;
+            } else if(format!==56) throw new Error('P010 平面格式不支持 '+format);
+        }
+        const bytesPerPixel={10:8,11:8,24:4,28:4,87:4,56:2,61:1,49:2,35:4,54:2,34:4,2:16,16:8,41:4};
         if(!bytesPerPixel[format]||width*height>16777216||d.add(20).readU32()!==1)
             throw new Error('阶段纹理格式或尺寸不支持 '+format+' '+width+'x'+height);
         call(source,3,'void',['pointer'])(source,output);device=output.readPointer();
@@ -33,7 +50,7 @@ function readTexture(context,source,meta) {
         if(call(context,14,'int',['pointer','uint','uint','uint','pointer'])(context,staging,0,1,0,map)!==0)throw new Error('阶段 Map 失败');
         mapped=true;const stride=map.add(8).readU32();
         send({...meta,capture:requested,sequence:sequence++,width,height,format,stride,bytes_per_pixel:bytesPerPixel[format]},
-             map.readPointer().readByteArray(stride*height));
+             map.readPointer().add(stride*startRow).readByteArray(stride*height));
     } catch(e) {send({capture:requested,sequence:sequence++,...meta,error:String(e)});}
     finally {if(mapped)call(context,15,'void',['pointer','uint'])(context,staging,0);release(staging);release(device);}
 }
@@ -44,7 +61,7 @@ function readView(context,view,meta) {
         call(view,7,'void',['pointer'])(view,output);source=output.readPointer();
         const kind=Memory.alloc(4);call(source,7,'void',['pointer'])(source,kind);
         if(kind.readU32()!==3)return; // 读取二维主图像；辅助 LUT 的作用由独立数值参考检验。
-        readTexture(context,source,{...meta,resource:source.toString()});
+        readTexture(context,source,{...meta,resource:source.toString()},view);
     } finally {release(source);}
 }
 function readConstants(context,buffers){

@@ -70,22 +70,66 @@ def scale_case(backend):
                 graph=[{'phase':m['phase'],'format':m['format'],'size':[m['width'],m['height']]} for m,b in rows])
 
 
-def dense_gray_case(backend):
-    media=output['png']('stage-gray16-all',512,128,lambda x,y:(y*512+x,)*3)
-    rows,status=capture(media,'stage-gray16-all',backend,size='512x128')
-    errors=[];lightness_errors=[];unique=[]
-    def lightness(v):return 116*v**(1/3)-16 if v>216/24389 else 24389/27*v
+FATE = ROOT / 'tools/fate'
+GRAY = json.loads((FATE / 'samples/hq-dense-gray.json').read_text(encoding='utf-8'))
+
+
+def linear_ramp(rows, encoded):
+    # 一次写成 FP16 后，同尺寸的后续写回和交换链不能再损失灰阶。
+    width, height = GRAY['size']
+    expected = [output['sdr_linear'](v) for v in encoded]
+    first = None
+    errors, lightness_errors, unique = [], [], []
+
+    def lightness(v):
+        return 116 * v**(1/3) - 16 if v > 216/24389 else 24389/27 * v
+
     for row in stages(rows):
-        values=[pixel(row,x,y)[0] for y in range(128) for x in range(512)]
-        if row[0]['format']==11:
-            assert values==[i/65535 for i in range(65536)],'RGB16 全码阶上传丢码'
+        meta = row[0]
+        if meta['format'] == 11:
             continue
-        expected=[output['sdr_linear'](i/65535) for i in range(65536)]
-        error=max(abs(a-b) for a,b in zip(values,expected))
-        de=max(abs(lightness(a)-lightness(b)) for a,b in zip(values,expected));assert de<.1,de
-        errors.append(error);lightness_errors.append(de);unique.append(len(set(values)))
-    return dict(test='65536-gray',backend=backend,stage_max_errors=errors,stage_max_delta_L=lightness_errors,stage_unique_linear_levels=unique,
-                source_16bit_all_codes_exact=True,reference_passed=max(errors)<.00125)
+        assert (meta['format'], meta['width'], meta['height']) == (10, width, height)
+        rgb = [pixel(row, i % width, i // width) for i in range(len(encoded))]
+        if first is None:
+            first = rgb
+        assert rgb == first, '中间写回与交换链不一致'
+        separated = [(i, v) for i, v in enumerate(rgb) if v[0] != v[1] or v[0] != v[2]]
+        if separated:
+            worst = max(separated, key=lambda item: max(item[1]) - min(item[1]))
+            raise AssertionError(('中性灰通道分离', len(separated), worst, separated[:4],
+                                  [len(set(ch)) for ch in zip(*rgb)]))
+        values = [v[0] for v in rgb]
+        assert all(a <= b for a, b in zip(values, values[1:])), '灰阶出现逆序'
+        error = max(abs(a - b) for a, b in zip(values, expected, strict=True))
+        # 以相邻半精度表示数的间距覆盖向零取整，另留与广色域 SDR 相同的 FP32 运算预算。
+        for i, (value, target) in enumerate(zip(values, expected, strict=True)):
+            spacing = 2.0 ** max(-24, math.frexp(target)[1] - 11) if target else 2.0 ** -24
+            assert abs(value - target) <= spacing + GRAY['linear_arithmetic_error'], (i, value, target)
+        de = max(abs(lightness(a) - lightness(b)) for a, b in zip(values, expected, strict=True))
+        assert de < .1 and error < .00125, (de, error)
+        errors.append(error)
+        lightness_errors.append(de)
+        unique.append(len(set(values)))
+    assert len(errors) >= 2 and rows[-1][0]['phase'] == 'present' and rows[-1][0]['format'] == 10
+    return errors, lightness_errors, unique
+
+
+def dense_gray_case(backend, executable=None):
+    width, height = GRAY['size']
+    low, high = GRAY['rgb16']
+    assert high - low + 1 == width * height
+    media = output['png']('stage-gray16-all', width, height, lambda x, y: (low + y * width + x,) * 3)
+    rows, status = capture(media, 'stage-gray16-all', backend, size=f'{width}x{height}', executable=executable)
+    assert status['mode'] == 'sdr-acm'
+    encoded = [i / 65535 for i in range(low, high + 1)]
+    sources = [row for row in rows if row[0]['format'] == 11]
+    assert sources, '缺少整数 RGB16 纹理'
+    for row in sources:
+        assert (row[0]['width'], row[0]['height']) == (width, height)
+        assert all(pixel(row, i % width, i // width) == (v, v, v) for i, v in enumerate(encoded)), 'RGB16 上传丢码'
+    errors, lightness_errors, unique = linear_ramp(rows, encoded)
+    return dict(test='65536-gray', backend=backend, stage_max_errors=errors, stage_max_delta_L=lightness_errors,
+                stage_unique_linear_levels=unique, source_16bit_all_codes_exact=True, reference_passed=True)
 
 
 def hdr_709_case():
@@ -119,32 +163,68 @@ def rgb_case(backend):
     return dict(test='rgb16-colors',backend=backend,source_rgb_channels_exact=True,stage_max_errors=errors)
 
 
-def video_gray12_case(backend):
-    count=3505;w,h=512,128
-    luma=[min(i,count-1)+256 for i in range(w*h)]
+def video_gray12_case(backend, executable=None):
+    low, high = GRAY['yuv12']
+    count = high - low + 1
+    w, h = GRAY['size']
+    luma = [min(i, count-1) + low for i in range(w*h)]
     raw=struct.pack('<'+'H'*(w*h),*luma)+struct.pack('<H',2048)*(w*h*2)
     raw_path=OUT/'gray12-tv.yuv';raw_path.write_bytes(raw*48)
     media=OUT/'gray12-tv.mkv'
     subprocess.run([str(ROOT/'runtimes/ffmpeg/ffmpeg.exe'),'-hide_banner','-loglevel','error','-y','-f','rawvideo',
-        '-pixel_format','yuv444p12le','-video_size','512x128','-framerate','24','-color_range','tv',
+        '-pixel_format','yuv444p12le','-video_size',f'{w}x{h}','-framerate','24','-color_range','tv',
         '-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-i',str(raw_path),'-c:v','ffv1',str(media)],check=True,timeout=20)
-    rows,status=capture(media,'video-gray12',backend,size='512x128')
+    rows,status=capture(media, 'video-gray12', backend, size=f'{w}x{h}', executable=executable)
     sources=[r for r in rows if r[0]['phase']=='input' and r[0]['format']==56]
     assert len(sources)==3
     for plane,(m,b) in enumerate(sources):
         visible=b''.join(b[y*m['stride']:y*m['stride']+w*2] for y in range(h))
         assert visible==raw[plane*w*h*2:(plane+1)*w*h*2]
-    values=[pixel(rows[-1],i%512,i//512)[0] for i in range(count)]
-    expected=[(i/3504)**2.4 for i in range(count)]
-    error=max(abs(a-b) for a,b in zip(values,expected));assert error<.00125,error
-    return dict(test='12bit-TV-all-gray',backend=backend,input_legal_gray_levels=count,output_unique_levels=len(set(values)),
-                max_linear_error=error,integer_source_exact=True)
+    def ramp(row):
+        data = [pixel(row, i % w, i // w)[0] for i in range(count)]
+        assert all(a <= b for a, b in zip(data, data[1:])), '灰阶出现逆序'
+        return data
+
+    # BT.709 SDR 的目标是保留原码。普通窗口写出归一化码值，ACM 按 sRGB 解到线性光。
+    # 与现有 HQ 12 位色块参考相同，此处用全部合法 12 位输入直接算，不经过 RGB10 取整。
+    assert status['mode'] == 'sdr-acm' and status['actual_settings']['hq-3fp-color'] is True
+    assert rows[-1][0]['format'] == 10
+    encoded = [i / (count - 1) for i in range(count)]
+    errors, _, unique = linear_ramp(rows, encoded)
+    classic, state = capture(media, 'video-gray12-sdr', backend, size=f'{w}x{h}', mode='sdr', executable=executable)
+    assert state['mode'] == 'sdr' and classic[-1][0]['format'] == 24
+    code_error = max(abs(v - x) for v, x in zip(ramp(classic[-1]), encoded))
+    assert code_error <= .5 / 1023 + 1e-6, code_error
+
+    # 缩小时单独核对 BT.1886 工作域。首次写回按 203 nit 为单位，参考白为 80 nit。
+    scaled, _ = capture(media, 'video-gray12-downscale', backend, size=f'{w//2}x{h//2}', executable=executable)
+    first = next(row for row in scaled if row[0]['phase'] == 'output' and row[0]['format'] == 10
+                 and (row[0]['width'], row[0]['height']) == (w, h))
+    working = max(abs(v * 203 / 80 - x ** 2.4) for v, x in zip(ramp(first), encoded))
+    assert working < .00125, working
+    return dict(test='12bit-TV-all-gray',backend=backend,input_legal_gray_levels=count,output_unique_levels=unique[-1],
+                max_linear_error=max(errors),max_sdr_code_error=code_error,bt1886_working_error=working,integer_source_exact=True)
+
+
+def dense_fate(executable):
+    lines = []
+    for backend in ('d3d11', 'vulkan'):
+        rgb = dense_gray_case(backend, executable)
+        yuv = video_gray12_case(backend, executable)
+        counts = [('rgb16', rgb['stage_unique_linear_levels'][-1]),
+                  ('yuv12', yuv['output_unique_levels'])]
+        for name, levels in counts:
+            low, high = GRAY[name]
+            line = f'{backend} {name} source={high - low + 1} linear={levels} monotone=yes copies=exact'
+            lines.append(line)
+            print(line, flush=True)
+    assert lines == (FATE / 'ref/hq-dense-gray').read_text(encoding='utf-8').splitlines()
 
 
 def main():
     results=[]
     for backend in ('d3d11','vulkan'):
-        for kind in (('wide','pq','hlg') if backend=='d3d11' else ('wide',)):
+        for kind in ('wide','pq','hlg'):
             row=reference_case(backend,kind);results.append(row);print('PASS',backend,kind,max(row['stage_max_errors']),flush=True)
         row=gray_case(backend);results.append(row);print('PASS',backend,'gray',max(row['stage_max_errors']),flush=True)
         row=scale_case(backend);results.append(row);print('PASS',backend,'scale',row['maximum_error'],flush=True)
@@ -155,4 +235,17 @@ def main():
     (OUT/'pipeline-hdr-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n',encoding='utf-8',newline='\n')
 
 
-if __name__=='__main__':main()
+if __name__ == '__main__':
+    import argparse
+    import sys
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dense-gray', action='store_true')
+    parser.add_argument('--mpv', type=Path)
+    args = parser.parse_args()
+    if args.dense_gray:
+        sys.stdout.reconfigure(newline='\n')
+        dense_fate(args.mpv.resolve(strict=True) if args.mpv else None)
+    elif args.mpv:
+        parser.error('--mpv 仅用于 --dense-gray')
+    else:
+        main()

@@ -1,4 +1,5 @@
 """真实 HEVC 静态元数据输入及独立映射参考；验证 MaxCLL 自动选择和生命周期。"""
+import argparse
 import hashlib
 import json
 import runpy
@@ -58,6 +59,9 @@ def fixture():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mpv', type=Path, default=ROOT / 'mpv.exe')
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     policy = subprocess.check_output([str(ROOT / 'luajit.exe'),
         str(ROOT / 'tools/test-hdr-content-peak-lifecycle.lua')], cwd=ROOT).decode('utf-8').replace('\r\n', '\n')
@@ -70,7 +74,8 @@ def main():
     (disabled / 'script-opts').mkdir()
     (disabled / 'script-opts/hdr-content-peak.conf').write_text('enabled=no\n', encoding='utf-8', newline='\n')
     player = Player(['--config=yes', '--config-dir=' + str(disabled), '--vo=null',
-        '--script=' + str(ROOT / 'portable_config/scripts/hdr-content-peak.lua')], 'hdr-content-peak-disabled')
+        '--script=' + str(ROOT / 'portable_config/scripts/hdr-content-peak.lua')], 'hdr-content-peak-disabled',
+        executable=args.mpv.resolve(strict=True))
     try:
         wait(player, lambda: (player.get('user-data/hdr-content-peak') or {}).get('reason') == '已禁用')
         assert mine(player) is None
@@ -79,16 +84,16 @@ def main():
         player.close()
     for backend in ('d3d11', 'vulkan'):
         module = 'gpu-readback.py' if backend == 'd3d11' else 'gpu-readback-vulkan.py'
-        Probe = runpy.run_path(str(ROOT / 'tools' / module))['Probe']
+        create = runpy.run_path(str(ROOT / 'tools' / module))['create_player']
         config = Path(tempfile.mkdtemp(prefix=backend + '-', dir=OUT))
         (config / 'files').mkdir()
-        probe = Probe()
-        player = Player(['--no-config', '--config-dir=' + str(config), '--load-auto-profiles=no',
+        player, probe = create(['--no-config', '--config-dir=' + str(config), '--load-auto-profiles=no',
             '--vo=gpu-next', '--gpu-api=' + backend, '--hwdec=no', '--ao=null', '--pause=yes',
             '--script=' + str(ROOT / 'portable_config/scripts/color-target.lua'),
             '--script=' + str(ROOT / 'portable_config/scripts/hdr-content-peak.lua'),
             '--script-opts=color-target-pipeline=hq,color-target-native_3fp_sdr=no', '--geometry=256x256', '--border=no',
-            '--osc=no', '--osd-level=0'], 'hdr-content-peak-' + backend, before_resume=probe.attach)
+            '--osc=no', '--osd-level=0'], 'hdr-content-peak-' + backend,
+            executable=args.mpv.resolve(strict=True), idle=True)
         try:
             player.command('set_property', 'user-data/display-info', {'uid': 'content-peak',
                 'hdr-status': 'unsupported', 'hdr-supported': False, 'max-luminance': 270})
@@ -106,9 +111,13 @@ def main():
                 wait(player, ready)
                 frame = probe.read(player)
                 actual = [frame.pixel(i % 4 * 64 + 32, i // 4 * 64 + 32)[:3] for i in range(16)]
-                expected = [REF['unpq'](REF['spline']((code - 64) / 876,
-                    REF['pq'](.001 / 10000), REF['pq']((peak or 1000) / 10000),
-                    0, 0, REF['pq'](80 / 10000))) * 10000 / 80 for code in codes]
+                # 覆盖旧核心的 MaxCLL 兼容滤镜，不能混入原生 3FP 曲线。
+                assert not player.get('hq-3fp-color') and not player.get('hq-3fp-sdr-peak')
+                assert frame.meta['format'] == 10
+                expected = [REF['unpq'](REF['spline_7420']((code - 64) / 876,
+                    REF['pq'](SAMPLE['minimum_nits'] / 10000),
+                    REF['pq']((peak or SAMPLE['mastering_peak_nits']) / 10000),
+                    0, 0, REF['pq'](SAMPLE['target_nits'] / 10000))) * 10000 / 80 for code in codes]
                 error = max(abs(v - e) for rgb, e in zip(actual, expected) for v in rgb)
                 assert error < SAMPLE['linear_tolerance'], (backend, peak, error, actual, expected)
                 assert player.get('video-params')['max-luma'] == 1000

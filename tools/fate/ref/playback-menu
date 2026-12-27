@@ -4,7 +4,7 @@
 880x495 right cascade columns=3 back=着色器 > 专家库
 calibration=step,repeat,reset-one,reset-group shortcuts=4,Ctrl+BS
 bottom-right hover=着色器 > 专家库
-search=CB1 防跳变 results=1 cancel=restored
+search=杜比视界防跳变 results=1 cancel=restored
 pipeline=hq,standard pause=kept pts=kept
 CB1=sdr gamma2.2 peak=200 contrast=40000
 open=cb1-settings

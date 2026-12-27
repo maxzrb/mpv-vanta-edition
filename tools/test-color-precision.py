@@ -10,6 +10,7 @@ from k7sfunc._internal import _mpv_color_spec
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'tmp/modernization/validation'
 core = vs.core
+rgb_reference = runpy.run_path(str(ROOT / 'tools/color-reference.py'))['rgb_reference']
 
 
 def samples(frame):
@@ -18,18 +19,6 @@ def samples(frame):
 
 def image_hash(frame):
     return hashlib.sha256(b''.join(bytes(frame[i]) for i in range(3))).hexdigest()
-
-
-def rgb_reference(values,bits,matrix,full):
-    # 按标准矩阵系数和整数合法范围独立计算，不调用 zimg 或 K7 参考转换。
-    scale = 2 ** (bits-8)
-    max_code = 2 ** bits-1
-    y = values[0]/max_code if full else (values[0]-16*scale)/(219*scale)
-    u = (values[1]-128*scale)/(max_code if full else 224*scale)
-    v = (values[2]-128*scale)/(max_code if full else 224*scale)
-    kr,kb = {1:(.2126,.0722),5:(.299,.114),6:(.299,.114),9:(.2627,.0593)}[matrix]
-    kg = 1-kr-kb
-    return [y+(2-2*kr)*v,y-kb*(2-2*kb)/kg*u-kr*(2-2*kr)/kg*v,y+(2-2*kb)*u]
 
 
 def source(bits,matrix,full):

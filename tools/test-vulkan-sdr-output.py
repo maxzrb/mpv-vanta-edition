@@ -1,5 +1,5 @@
 """Vulkan SDR ACM 独立参考及与 D3D11 的 HDR→SDR 数值对照。"""
-import ast,json,runpy
+import json,os,runpy
 from pathlib import Path
 root=Path(__file__).resolve().parents[1];out=root/'tmp/modernization/performance-followup-20261011';out.mkdir(parents=True,exist_ok=True)
 test=runpy.run_path(str(root/'tools/test-color-output.py'))
@@ -12,9 +12,9 @@ def config(name,exclude_scripts=()):
     return cfg
 
 
-def create_player(args,name,executable=None):
+def create_player(args,name,executable=None,*,idle=False):
     args=[a for a in args if not a.startswith('--gpu-api=')]
-    return vk['create_player']([*args,'--gpu-api=vulkan','--target-colorspace-hint=yes'],name+'-vk',executable=executable)
+    return vk['create_player']([*args,'--gpu-api=vulkan','--target-colorspace-hint=yes'],name+'-vk',executable=executable,idle=idle)
 
 
 def floating(frame):
@@ -25,10 +25,6 @@ g=test['launch'].__globals__
 g['create_config']=config;g['create_player']=create_player;g['floating']=floating
 g['OUT']=out/'vulkan-color';g['OUT'].mkdir(exist_ok=True)
 test['hdr']['fixture'].__globals__['OUT']=g['OUT']
-source=(root/'tools/test-color-output.py').read_text(encoding='utf-8')
-node=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=='run_calibration')
-exec(ast.get_source_segment(source,node).replace("frame.meta['color_space']==1","frame.meta['color_space']==1000104002"),g)
-test['run_calibration']=g['run_calibration']
 rows=[]
 for name in ['run_calibration','run_sdr']:
     rows.append(test[name]());print('PASS',rows[-1]['test'],flush=True)
@@ -47,13 +43,16 @@ for name,colors,trc in [('pq',pq,'smpte2084'),('hlg',hlg,'arib-std-b67')]:
     for backend in ['d3d11','vulkan']:
         cfg=config('sdr-'+name,exclude_scripts=['uosc','stats.lua','startup-format-logos.lua','quality_status.lua','window-size-position.lua'])
         api=vk if backend=='vulkan' else runpy.run_path(str(root/'tools/gpu-readback.py'))
-        p,probe=api['create_player'](['--config-dir='+str(cfg),'--gpu-api='+backend,'--hwdec=no','--ao=null','--pause=yes','--sid=no','--geometry=256x256','--autofit=256x256','--autofit-smaller=256x256','--loop-file=inf',str(media)],'followup-'+name+'-'+backend)
+        p,probe=api['create_player'](['--config-dir='+str(cfg),'--gpu-api='+backend,'--hwdec=no','--ao=null','--pause=yes','--sid=no','--geometry=256x256','--autofit=256x256','--autofit-smaller=256x256','--loop-file=inf','--script-opts-append=color-target-pipeline=hq'],
+            'followup-'+name+'-'+backend,executable=os.environ.get('MPV_COLOR_TEST_EXE'),idle=True)
         try:
+            p.command('loadfile',str(media))
             p.wait_video();test['wait'](p,lambda s:s['mode']=='sdr-acm')
             f=probe.read(p)
             values.append([f.pixel(i%4*64+32,i//4*64+32)[:3] for i in range(16)])
             assert f.meta['format']==10
             if backend=='vulkan':floating(f)
+            else:assert f.meta['color_space']==1,f.meta
         finally:probe.close();p.close()
     errors=[abs(a-b) for before,after in zip(values[0],values[1]) for a,b in zip(before,after)]
     assert all(e<=.00125+.002*abs(v) for before,after in zip(values[0],values[1]) for v,e in zip(before,[abs(a-b) for a,b in zip(before,after)])),(name,values,errors)

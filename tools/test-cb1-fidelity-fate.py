@@ -15,7 +15,7 @@ PLAYER = runpy.run_path(str(ROOT / 'tools/validate-modernization.py'))['Player']
 FFMPEG = ROOT / 'runtimes/ffmpeg/ffmpeg.exe'
 
 
-def capture(exe, mode, media, folder, start, count, hwdec, width, height):
+def capture(exe, mode, media, folder, start, count, hwdec, width, height, *, extra=()):
     args = ['--no-config', '--load-scripts=no', '--no-audio', '--no-sub', '--no-osc',
             '--osd-level=0', '--framedrop=no', '--hwdec=' + hwdec, '--vo=gpu-next',
             '--gpu-api=d3d11', '--gpu-context=d3d11', '--focus-on=never',
@@ -30,9 +30,7 @@ def capture(exe, mode, media, folder, start, count, hwdec, width, height):
     else:
         args += ['--target-prim=bt.709', '--target-trc=gamma2.4', '--target-peak=100',
                  '--hdr-reference-white=100']
-    if os.environ.get('CB1_OFF'):
-        args.append('--cb1-stability=no')
-    player = PLAYER([*args, str(media)], str(folder / mode), executable=exe)
+    player = PLAYER([*args, *extra, str(media)], str(folder / mode), executable=exe, cwd=folder)
     pts = []
     try:
         player.wait_video()
@@ -45,6 +43,7 @@ def capture(exe, mode, media, folder, start, count, hwdec, width, height):
             assert any(win32process.GetWindowThreadProcessId(w)[1] == player.process.pid
                        for w in desk.EnumDesktopWindows()), '播放器未在指定桌面'
         for i in range(count):
+            presented = player.get('video-presented-frame-count') if i and media.name == 'cb1-trim.mkv' else None
             if i:
                 step = player.command('frame-step')
                 assert step['error'] == 'success'
@@ -53,6 +52,7 @@ def capture(exe, mode, media, folder, start, count, hwdec, width, height):
                 t = player.get('time-pos')
                 if (t is not None and (not i or t > pts[-1]) and player.get('pause')
                         and not player.get('seeking') and player.get('vo-configured')
+                        and (presented is None or player.get('video-presented-frame-count') > presented)
                         and player.get('video-target-params/cb1-mapping') == mode):
                     break
                 if time.monotonic() > deadline:
@@ -66,6 +66,11 @@ def capture(exe, mode, media, folder, start, count, hwdec, width, height):
             png = folder / f'{i:03}.png'
             shot = player.command('screenshot-to-file', str(png), 'window')
             assert shot['error'] == 'success'
+            # time-pos 可以先于 VO 提交更新，等同步窗口截图结束后再核对这一帧的实际分支。
+            if media.name == 'cb1-trim.mkv' and mode == 'sdr':
+                expected = i in (1, 2, 3, 4, 6)
+                applied = player.get('video-target-params/cb1-sdr-l2-applied')
+                assert applied is expected, (i, t, 'L2', applied, expected)
             with png.open('rb') as f:
                 assert f.read(25)[24] == 16
     finally:
@@ -94,24 +99,29 @@ def main():
     inputs.add_argument('--cm4', action='store_true')
     inputs.add_argument('--stability-sample', action='store_true')
     parser.add_argument('--off', action='store_true')
+    parser.add_argument('--reference-sdr', action='store_true',
+                        help='仅用 2.0.2 独立参考核生成 SDR 黑位与查表精度基准，需同时指定 --off')
     args = parser.parse_args()
+    if args.reference_sdr and (not args.off or args.mode != 'sdr' or args.sunrise):
+        parser.error('--reference-sdr 仅适用 --mode sdr --off 的固定样本')
+    extra = ['--target-contrast=inf'] if args.reference_sdr else []
     if args.off:
-        os.environ['CB1_OFF']='1'
+        extra.append('--cb1-stability=no')
     out = ROOT / 'tmp/modernization/cb1-fidelity'
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         if args.stability_sample:
             media = FATE / 'samples/cb1-stability.mkv'
             pts, frames = capture(args.mpv.resolve(strict=True), args.mode, media,
-                                  Path(tmp), 0, 24, args.hwdec, 320, 192)
+                                  Path(tmp), 0, 24, args.hwdec, 320, 192, extra=extra)
         elif args.sunrise:
             media = Path(os.environ['CB1_SUNRISE']).resolve(strict=True)
             pts, frames = capture(args.mpv.resolve(strict=True), args.mode, media,
-                                  Path(tmp), 6309.303, 80, args.hwdec, 480, 200)
+                                  Path(tmp), 6309.303, 80, args.hwdec, 480, 200, extra=extra)
         else:
             media = FATE / 'samples' / ('cb1-cm4.mkv' if args.cm4 else 'cb1-fidelity.mkv')
             pts, frames = capture(args.mpv.resolve(strict=True), args.mode, media,
-                                  Path(tmp), 0, 64, args.hwdec, 320, 192)
+                                  Path(tmp), 0, 64, args.hwdec, 320, 192, extra=extra)
         for i, (t, rgb) in enumerate(zip(pts, frames)):
             expected = (6309.303 + i * 1001 / 24000 if args.sunrise else i / 24)
             assert abs(t - expected) <= .0011, (i, t)

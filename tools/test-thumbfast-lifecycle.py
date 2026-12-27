@@ -90,3 +90,88 @@ for direct_io, name, delay in [(direct, name, delay) for direct in [False, True]
     assert not remaining, rows[-1]
 (OUT / 'result.json').write_text(json.dumps(rows, indent=2) + '\n', encoding='utf-8')
 print('PASS 普通管道／原生写入 × 正常退出／刚生成缩略图退出／停止重开：六组均无子进程残留')
+
+
+def wait_for_preview(player, target, position, previous=None):
+    # 真实 BGRA 文件写入后才算启动，重开时还必须交付新位置的画面。
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        reply = player.command('script-message-to', 'thumbfast', 'thumb', str(position), '10', '10')
+        assert reply['error'] == 'success', reply
+        try:
+            frame = target.read_bytes()
+        except (FileNotFoundError, PermissionError) as error:
+            # Windows 的短暂共享冲突可随本次读句柄释放而消失。
+            if isinstance(error, PermissionError) and error.winerror not in (5, 32):
+                raise
+            frame = None
+        if frame and frame != previous and len(children(player.process.pid)) == 1:
+            return frame
+        time.sleep(.05)
+    raise AssertionError(('未收到新缩略图', position, target.exists(), len(children(player.process.pid))))
+
+
+def toggle_track():
+    sample = json.loads((ROOT / 'tools/fate/samples/thumbfast-track.json').read_text(encoding='utf-8'))
+    # 音轨始终保留，撤销视频轨不会结束当前文件，不会借用 end-file 清理。
+    media = OUT / 'with-audio.mkv'
+    subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-nostdin', '-v', 'error', '-y',
+                    '-f', 'lavfi', '-i', sample['video'], '-f', 'lavfi', '-i', sample['audio'],
+                    '-t', str(sample['seconds']), '-c:v', 'libx264', '-preset', 'ultrafast',
+                    '-c:a', 'pcm_s16le', str(media)], cwd=OUT, timeout=30, check=True)
+    lines = []
+    for mode in ('pipe', 'native'):
+        prefix = OUT / ('preview-' + mode)
+        bound = sample['max_width'][mode]
+        opts = 'thumbfast-direct_io=' + ('yes' if mode == 'native' else 'no')
+        player = Player(['--no-config', '--script=' + str(ROOT / 'portable_config/scripts/thumbfast.lua'),
+                         '--script-opts=' + opts, '--script-opts-append=thumbfast-thumbnail=' + str(prefix),
+                         f'--script-opts-append=thumbfast-max_width={bound}',
+                         '--vo=gpu-next', '--gpu-api=d3d11', '--ao=null', '--pause=yes', '--geometry=320x180',
+                         '--window-minimized=yes', str(media)], 'thumbfast-track-' + mode, cwd=OUT)
+        pid = player.process.pid
+        target = Path(f'{prefix}{pid}.bgra')
+        files = [target.with_suffix(suffix) for suffix in ('', '.tmp', '.next', '.bgra')]
+
+        def cached_files():
+            return sum(path.exists() for path in files)
+
+        try:
+            player.wait_video()
+            track = player.get('vid')
+            before = wait_for_preview(player, target, sample['preview'][0])
+            # 320×180 方形像素样本按宽度缩放，逐行 BGRA 不附加对齐字节。
+            width = int(bound * (player.get('display-hidpi-scale') or 1) + .5)
+            height = (width * 9 + 8) // 16
+            assert len(before) == width * height * 4, (mode, width, height, len(before))
+            child = children(pid)
+            for mark in sample['preview'][1:]:
+                previous = before
+                before = wait_for_preview(player, target, mark, previous)
+                assert len(previous) == len(before) and children(pid) == child
+            assert player.command('set_property', 'vid', 'no')['error'] == 'success'
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and (player.get('video-params') or children(pid) or cached_files()):
+                time.sleep(.02)
+            assert not player.get('video-params') and player.get('aid') and not player.get('idle-active')
+            workers, cached = len(children(pid)), cached_files()
+            assert player.command('set_property', 'vid', track)['error'] == 'success'
+            player.wait_video()
+            after = wait_for_preview(player, target, sample['resume'], before)
+            assert len(before) == len(after) and before != after
+        finally:
+            player.close()
+        deadline = time.monotonic() + 3
+        while children(pid) and time.monotonic() < deadline:
+            time.sleep(.02)
+        assert not children(pid) and not cached_files()
+        log = player.log.read_text(encoding='utf-8', errors='replace')
+        assert 'Lua error:' not in log and 'Script evaluation failed' not in log, player.log
+        lines.append(f"{mode} preview={len(sample['preview'])} size=exact worker={len(child)} "
+                     f"audio-only workers={workers} cached={cached} resume=new exit=0")
+        print(lines[-1], flush=True)
+    (OUT / 'track.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    assert lines == (ROOT / 'tools/fate/ref/thumbfast-track').read_text(encoding='utf-8').splitlines(), lines
+
+
+toggle_track()

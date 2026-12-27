@@ -197,6 +197,10 @@ local function sample_rendering()
     end
     last_focus, last_sample, sampling = focused, played, nil
     local gpu = gpu_output and gpu_3d()
+    -- 只共享同卡、同区间的结果。呈现策略由播放性能模块独立决定。
+    mp.set_property_native('user-data/render-load', gpu and {
+        total = gpu.total, process = gpu.process, played = played,
+    } or {})
     local passes = mp.get_property_native('vo-passes') or {}
     local target = mp.get_property_native('video-target-params') or {}
     local context = mp.get_property('current-gpu-context', '-')
@@ -517,6 +521,7 @@ mp.register_event('seek', function()
 end)
 
 mp.register_event('end-file', function()
+    mp.set_property_native('user-data/render-load', {})
     if metrics then metrics.close() end
     if health_timer then
         health_timer:kill()

@@ -189,7 +189,10 @@ local function show_color_status()
     input = input or {}
     local color = mp.get_property_native('user-data/color-target', {}) or {}
     local p7 = tonumber(video['dolby-vision-profile']) == 7
-    local hq_hdr = color.pipeline == 'hq' and (input.gamma == 'pq' or input.gamma == 'hlg')
+    local hq_hdr = color.pipeline == 'hq' and not color.cb1_target
+        and (input.gamma == 'pq' or input.gamma == 'hlg')
+    -- 静态滤镜会移除杜比矩阵。这里按交给渲染器的帧区分重建和静态映射。
+    local hq_dovi = hq_hdr and filtered and filtered.colormatrix == 'dolbyvision'
     -- 仅打开详情时读取最近一帧。开关表示准入，实际路径以映射和上传报告为准。
     local passes = mp.get_property_native('vo-passes') or {}
     local first = passes.fresh and passes.fresh[1]
@@ -221,25 +224,30 @@ local function show_color_status()
     local icc = mp.get_property('icc-profile', '')
     table.insert(lines, 'ICC：' .. (icc ~= '' and icc or mp.get_property_bool('icc-profile-auto', false) and '使用系统描述文件' or '未启用'))
     table.insert(lines, '色彩模式：' .. tostring(color.pipeline_name or '配置目标') .. ' / ' .. tostring(color.mode or '未知') .. ' / ' .. tostring(color.status or '未知'))
-    if color.pipeline=='cb1' then
+    if color.signal=='dv' then
+        local guard=({cb1='CB1',hq='HQ 转 SDR'})[target['dovi-stability']]
+        table.insert(lines, '杜比视界防跳变　'..(guard or (color.cb1_stability and '待机' or '关闭')))
+    end
+    if color.pipeline=='cb1' or color.cb1_target then
         local output={hdr10='HDR10',sdr='SDR'}
         local rendered=target
         local cb1=output[rendered['cb1-mapping']]
         local layer=({base='基础层', enhancement='配对增强层'})[rendered['cb1-rpu-source']]
         local target=output[color.cb1_target]
-        local reasons={mix='帧混合', ['no-dovi']='本帧无杜比映射', ['blend-subs']='字幕已混入视频', lut='LUT 已接管', icc='ICC 已接管', metadata='元数据不适用于当前目标', ['no-rpu']='本帧缺少 RPU'}
+        local reasons={mix='帧混合', ['no-dovi']='本帧无杜比映射', ['blend-subs']='字幕已混入视频', lut='LUT 已接管', icc='ICC 已接管', metadata='元数据不适用于当前目标', ['no-rpu']='本帧缺少 RPU', ['fp32-lut']='不支持 FP32 查表'}
         local why=reasons[rendered['cb1-fallback']]
-        local stability=mp.get_property_native('cb1-stability')
-        if stability~=nil then table.insert(lines, 'CB1 防跳变：'..(stability and '开' or '关')) end
         table.insert(lines, 'CB1 映射：' .. (cb1 and cb1 .. ' 已应用' or why and '标准映射（' .. why .. '）' or target and '等待输出帧' or '待机'))
         if cb1 and layer then table.insert(lines, '杜比动态元数据来自' .. layer) end
-        if rendered['cb1-mapping']=='hdr10' and rendered['cb1-l8-present'] then
+        if rendered['cb1-sdr-l2-applied']~=nil then
+            table.insert(lines, rendered['cb1-sdr-l2-applied'] and 'SDR L2 调色已应用' or 'SDR L2 调色未应用')
+        end
+        if rendered['cb1-l8-present'] then
             table.insert(lines, rendered['cb1-l8-applied'] and 'L8 创作微调：本帧已应用' or 'L8 创作微调：片源含有，本帧未应用')
         end
     end
     table.insert(lines, '输出选择：' .. tostring(color.requested or '未知') .. (color.manual and '（本次会话手动覆盖）' or '（自动匹配）'))
     local content_peak = mp.get_property_native('user-data/hdr-content-peak', {}) or {}
-    if hq_hdr then
+    if hq_hdr and not hq_dovi then
         -- 管理器只能说明请求了哪条路线，实际转换以最近一次新帧的渲染报告为准。
         local mapping = '等待渲染报告'
         for _, pass in ipairs(passes.fresh or {}) do
@@ -256,8 +264,6 @@ local function show_color_status()
         table.insert(lines, '最近新帧：' .. mapping)
         table.insert(lines, ('输入 MaxCLL / 母版峰值：%s / %s nit'):format(
             input['max-cll'] or '未知', input['max-luma'] or '未知'))
-        local peak = mp.get_property_number('hq-3fp-sdr-peak', 0)
-        if peak > 0 then table.insert(lines, '3FP SDR 映射目标设置：' .. peak .. ' nit') end
     end
     if color.pipeline=='hq' and target['hq-source-peak'] then
         local origins={maxcll='MaxCLL',mastering='母版峰值',default='默认值',vivid='HDR Vivid 场景',hdr10plus='HDR10+ 场景'}
@@ -283,17 +289,31 @@ local function show_color_status()
     if color.reported_bits then table.insert(lines, '显示链路位深：' .. tostring(color.reported_bits) .. ' bit') end
     table.insert(lines, '显示器峰值：' .. tostring(color.peak or '未知') .. ' nits / ' .. tostring(color.peak_source or '未知'))
     local control=color.reference_control or {}
-    if system_color.mode=='wcg' and color.pipeline=='hq' then
+    if color.mode=='sdr-acm' then
         table.insert(lines, 'SDR ACM 输出归一化：1.0（线性），物理亮度由系统与显示器决定')
     end
-    if control.property=='hq-3fp-sdr-peak' then
-        table.insert(lines, tostring(control.label or 'HDR→SDR 映射白') .. '：' .. tostring(control.value or '未知') .. ' nits（' .. tostring(control.override or 'auto') .. '）')
+    if control.cb1=='sdr' then
+        table.insert(lines, 'CB1 SDR 参考白：' .. tostring(control.value or '未知') .. ' nit')
+        if target['cb1-mapping']=='sdr' and control.property=='cb1-sdr-white' then
+            local encoding=({scrgb='线性 scRGB',srgb='sRGB'})[target.gamma]
+            if encoding then
+                local gamma=control.value==200 and '2.2' or '2.4'
+                table.insert(lines,'CB1 参考曲线 Gamma '..gamma..'，窗口交接 '..encoding)
+            end
+        end
+    elseif control.property=='hq-3fp-sdr-peak' then
+        local label = hq_dovi and '杜比视界→SDR 映射白' or control.label or 'HDR→SDR 映射白'
+        table.insert(lines, label .. '：' .. tostring(control.value or '未知') .. ' nits（' .. tostring(control.override or 'auto') .. '）')
     else
         table.insert(lines, 'HDR 参考白：' .. tostring(color.reference_white or 'auto'))
     end
     local peak_mode = mp.get_property('hdr-compute-peak', '')
     local peak_label = ({yes='开启', no='关闭', auto='自动'})[peak_mode] or '未知'
-    table.insert(lines, '场景峰值分析：' .. peak_label)
+    if target['cb1-mapping']=='sdr' or target['cb1-mapping']=='hdr10' then
+        table.insert(lines, '场景亮度：CB1 使用当帧杜比元数据')
+    else
+        table.insert(lines, '场景峰值分析：' .. peak_label)
+    end
     table.insert(lines, '输出色彩空间标记：' .. tostring(mp.get_property_native('target-colorspace-hint')))
     local quality = mp.get_property_native('user-data/quality', {}) or {}
     table.insert(lines, '滤镜状态：' .. tostring(quality.state or '未启用'))

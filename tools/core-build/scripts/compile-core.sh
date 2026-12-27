@@ -11,7 +11,10 @@ root=${root%/}
 [[ "$epoch" =~ ^[0-9]+$ ]]
 root_win=$(cygpath -m "$root")
 ucrt=/ucrt64
-ucrt_win=$(cygpath -m "$ucrt")
+ucrt_physical=$(cygpath -m "$ucrt")
+ucrt_win=${VANTA_UCRT_ROOT:-$ucrt_physical}
+# 编译、资源编译和静态库搜索使用同一套 UCRT64 前缀。
+export WINDRES="$ucrt_win/bin/windres.exe"
 src="$root/sources"
 bld="$root/build"
 deps="$root/deps"
@@ -190,7 +193,8 @@ log_step "构建 libsixel 1.8.7-r2"
 mkdir -p "$bld/libsixel"
 (
     cd "$bld/libsixel"
-    CFLAGS="$cflags" CXXFLAGS="$cflags" \
+    # libtool 会按空格拆分 GCC 回报的物理路径，显式传入同一前缀下的链接器。
+    LD="$ucrt/bin/ld.exe" CFLAGS="$cflags" CXXFLAGS="$cflags" \
     run_logged libsixel-configure "$src/libsixel/configure" \
         "--prefix=$deps/libsixel" \
         --disable-shared \
@@ -331,7 +335,7 @@ pkg-config = 'pkg-config'
 
 [built-in options]
 c_args = ['-O3', '-pipe', '-march=x86-64-v3', '-mtune=generic', '-ffile-prefix-map=$root_win=/vanta/buildroot', '-ffile-prefix-map=$root=/vanta/buildroot', '-ffile-prefix-map=$ucrt_win=/vanta/toolchain', '-ffile-prefix-map=/ucrt64=/vanta/toolchain']
-cpp_args = ['-O3', '-pipe', '-march=x86-64-v3', '-mtune=generic', '-ffile-prefix-map=$root_win=/vanta/buildroot', '-ffile-prefix-map=$root=/vanta/buildroot', '-ffile-prefix-map=$ucrt_win=/vanta/toolchain', '-ffile-prefix-map=/ucrt64=/vanta/toolchain']
+cpp_args = ['-O3', '-pipe', '-march=x86-64-v3', '-mtune=generic', '-ffile-prefix-map=$root_win=/vanta/buildroot', '-ffile-prefix-map=$root=/vanta/buildroot', '-ffile-prefix-map=$ucrt_win=/vanta/toolchain', '-ffile-prefix-map=$ucrt_physical=/vanta/toolchain', '-ffile-prefix-map=/ucrt64=/vanta/toolchain']
 c_link_args = ['-static', '-fopenmp', '-Wl,--allow-multiple-definition', '-L$root_win/toolchain/static-libs', '-L$ucrt_win/lib', '$root_win/toolchain/static-libs/libhwy.dll.a', '$root_win/toolchain/static-libs/libz.dll.a']
 cpp_link_args = ['-static', '-fopenmp', '-Wl,--allow-multiple-definition', '-L$root_win/toolchain/static-libs', '-L$ucrt_win/lib', '$root_win/toolchain/static-libs/libhwy.dll.a', '$root_win/toolchain/static-libs/libz.dll.a']
 EOF
@@ -375,6 +379,8 @@ while IFS= read -r line; do
         [[ $line == *"$pl_libs"* ]]
         line=${line/"$pl_libs"/"$pl_exact"}
         for lib in shlwapi version; do
+            # Meson 的系统库查询可能返回已展开的物理目录。
+            line=${line//"$ucrt_physical/lib/lib$lib.a"/-l$lib}
             line=${line//"$ucrt_win/lib/lib$lib.a"/-l$lib}
         done
     fi

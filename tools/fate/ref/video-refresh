@@ -1,0 +1,13 @@
+thumbfast frames=240 updates=0
+full-dv disabled=true
+limited enabled=true rotation=90
+resize=true
+duration=8 timer=false async seek 1 absolute+exact|async seek 6 absolute+exact
+duration=30 timer=false async seek 1 absolute+keyframes|async seek 6 absolute+keyframes|async seek 6 absolute+exact
+duration=120 timer=false async seek 1 absolute+keyframes|async seek 6 absolute+keyframes|async seek 6 absolute+exact
+idle=120 moves=0 locked=false retry=false delivered=true intact=true truncated=false kept=true latest=true
+queued=true held=true recovered=true oversized=false preserved=true
+one-row-short=false one-row-extra=false intact=true
+mvc_3d frames=240 updates=0
+stereo=true updates=1
+detached=true

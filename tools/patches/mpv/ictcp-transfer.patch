@@ -1,0 +1,41 @@
+diff --git a/video/mp_image.c b/video/mp_image.c
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -990,4 +990,18 @@
+ }
+
++// H.273 矩阵 14 由传递特性区分两套 ICtCp 系数。AVFrame 和容器可能各带一半标记，
++// 因此既要处理滤镜返回的帧，也要在解码器合并容器信息后重新判断。
++static void resolve_ictcp(struct mp_image_params *params)
++{
++    if (params->repr.sys != PL_COLOR_SYSTEM_BT_2100_PQ &&
++        params->repr.sys != PL_COLOR_SYSTEM_BT_2100_HLG)
++        return;
++
++    if (params->color.transfer == PL_COLOR_TRC_HLG)
++        params->repr.sys = PL_COLOR_SYSTEM_BT_2100_HLG;
++    else if (params->color.transfer == PL_COLOR_TRC_PQ)
++        params->repr.sys = PL_COLOR_SYSTEM_BT_2100_PQ;
++}
++
+ // If details like params->colorspace/colorlevels are missing, guess them from
+ // the other settings. Also, even if they are set, make them consistent with
+@@ -1022,8 +1036,11 @@
+             }
+         }
++        resolve_ictcp(params);
+         if (params->color.primaries == PL_COLOR_PRIM_UNKNOWN) {
+             // Guess based on the colormatrix as a first priority
+             if (params->repr.sys == PL_COLOR_SYSTEM_BT_2020_NC ||
+-                params->repr.sys == PL_COLOR_SYSTEM_BT_2020_C) {
++                params->repr.sys == PL_COLOR_SYSTEM_BT_2020_C ||
++                params->repr.sys == PL_COLOR_SYSTEM_BT_2100_PQ ||
++                params->repr.sys == PL_COLOR_SYSTEM_BT_2100_HLG) {
+                 params->color.primaries = PL_COLOR_PRIM_BT_2020;
+             } else if (params->repr.sys == PL_COLOR_SYSTEM_BT_709) {
+@@ -1162,4 +1179,5 @@
+         .transfer = pl_transfer_from_av(src->color_trc),
+     };
++    resolve_ictcp(&dst->params);
+
+     dst->params.chroma_location = pl_chroma_from_av(src->chroma_location);

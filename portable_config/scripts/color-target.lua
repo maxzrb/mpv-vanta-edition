@@ -11,7 +11,7 @@ options.read_options(o,'color-target')
 local keys={'icc-profile','icc-profile-auto','icc-intent','target-prim','target-trc','target-gamut',
     'target-peak','target-contrast','target-colorspace-hint','target-colorspace-hint-mode',
     'target-colorspace-hint-strict','d3d11-output-format','d3d11-output-csp',
-    'hdr-reference-white','hdr-compute-peak','inverse-tone-mapping','hdr-contrast-recovery','treat-srgb-as-power22','dither-depth','libplacebo-opts'}
+    'hdr-reference-white','hdr-compute-peak','inverse-tone-mapping','hdr-contrast-recovery','treat-srgb-as-power22','libplacebo-opts'}
 local can_preserve_sdr=mp.get_property_native('sdr-adjust-gamma')~=nil
 if can_preserve_sdr then keys[#keys+1]='sdr-adjust-gamma' end
 local has_3fp_sdr=mp.get_property_native('hq-3fp-sdr-peak')~=nil
@@ -22,6 +22,8 @@ local has_tunnel=mp.get_property_native('dovi-tunnel')~=nil
 if has_tunnel then keys[#keys+1]='dovi-tunnel';keys[#keys+1]='dovi-tunnel-gui-peak' end
 local has_cb1=mp.get_property_native('cb1-hdr10')~=nil and mp.get_property_native('cb1-sdr')~=nil
 if has_cb1 then keys[#keys+1]='cb1-hdr10';keys[#keys+1]='cb1-sdr' end
+local has_cb1_white=has_cb1 and mp.get_property_native('cb1-sdr-white')~=nil
+if has_cb1_white then keys[#keys+1]='cb1-sdr-white' end
 local presets=dofile(mp.find_config_file('script-modules/vision-monitor-presets.lua') or
     utils.join_path(utils.split_path(debug.getinfo(1,'S').source:gsub('^@','')),'../script-modules/vision-monitor-presets.lua'))
 local custom, source_kind, tuning_mode = {}, 'sdr', 'sdr'
@@ -89,7 +91,7 @@ end
 if pipeline=='cb1' and not has_cb1 then pipeline='standard' end
 if has_stability and not stability_override and saved_stability~=initial_stability then
     local ok,err=mp.set_property_native('cb1-stability',saved_stability)
-    if not ok then msg.error('设置 CB1 防跳变失败：'..tostring(err)) end
+    if not ok then msg.error('设置杜比视界防跳变失败，'..tostring(err)) end
 end
 local function SavePipeline()
     if not has_store then return false,tostring(safe_file) end
@@ -173,6 +175,7 @@ local function ReferenceKind(values)
     local target=mp.get_property_native('video-target-params',{}) or {}
     local trc=v['target-trc'] or actual['target-trc'] or mp.get_property('target-trc')
     if trc=='auto' or trc==nil then trc=target.gamma end
+    if v['cb1-sdr'] or (v['cb1-sdr']==nil and actual['cb1-sdr']) then return 'sdr' end
     if trc=='pq' then return 'hdr' end
     if trc=='scrgb' then
         if mode=='sdr-acm' or state.mode=='sdr-acm' then return 'sdr' end
@@ -188,6 +191,7 @@ local function ReferenceKind(values)
 end
 local function ReferenceProperty(kind,settings)
     if kind=='hdr' then return 'target-peak' end
+    if settings['cb1-sdr'] and tonumber(settings['cb1-sdr-white']) then return 'cb1-sdr-white' end
     -- 3FP 的非零 SDR 目标只驱动 HDR→SDR 映射曲线。写进 hdr-reference-white
     -- 会在 scRGB 输出端再乘一次手动白位 / 80，造成整幅画面过曝。
     if (tonumber(settings['hq-3fp-sdr-peak']) or 0)>0 then
@@ -197,6 +201,7 @@ local function ReferenceProperty(kind,settings)
 end
 local function ReferenceLabel(kind,property)
     if kind=='hdr' then return 'HDR 输出峰值' end
+    if property=='cb1-sdr-white' then return 'CB1 SDR 参考白' end
     if property=='hq-3fp-sdr-peak' then return 'HDR→SDR 映射白' end
     return 'SDR 参考白'
 end
@@ -221,6 +226,9 @@ local function ReferenceValue(kind,actual,target)
     local property=kind=='hdr' and 'target-peak' or 'hdr-reference-white'
     local current=tonumber(actual and actual[property]) or tonumber(mp.get_property_native(property))
     if kind=='hdr' then return current or tonumber(target and target['max-luma']) end
+    if actual and actual['cb1-sdr'] and tonumber(actual['cb1-sdr-white']) then
+        return tonumber(actual['cb1-sdr-white'])
+    end
     local sdr_peak=tonumber(actual and actual['hq-3fp-sdr-peak'])
         or tonumber(mp.get_property_native('hq-3fp-sdr-peak'))
     if sdr_peak and sdr_peak>0 then return sdr_peak end
@@ -361,12 +369,12 @@ local function Customize(v)
         if custom.desktop~='no' then v['target-contrast']=profile.contrast end
     end
     for _,key in ipairs(global_keys) do if custom[key]~=nil then v[key]=custom[key] end end
-    -- 3FP 直接读取片源峰值。已保存的自动档应继承这条路线的设置，避免逐帧重复统计亮度。
+    -- HQ 直接读取源峰值或 RPU 亮度。自动档继承当前路线，避免再用直方图覆盖场景元数据。
     local peak_mode=custom['hdr-compute-peak']
     -- ACM 在首帧到来前就确定输出，片源类型这时仍可能显示为 SDR。
-    local mapped_3fp=pipeline=='hq' and source_kind~='dv' and (tonumber(v['hq-3fp-sdr-peak']) or 0)>0
+    local mapped_sdr=pipeline=='hq' and (tonumber(v['hq-3fp-sdr-peak']) or 0)>0
         and (v['image-lut'] or '')=='' and (v['target-lut'] or '')==''
-    if peak_mode and not (mapped_3fp and peak_mode=='auto') then
+    if peak_mode and not (mapped_sdr and peak_mode=='auto') then
         v['hdr-compute-peak']=peak_mode
     end
     if custom['target-colorspace-hint-mode'] then v['target-colorspace-hint-mode']=custom['target-colorspace-hint-mode'] end
@@ -380,7 +388,11 @@ local function Customize(v)
     local reference_property=ReferenceProperty(reference_kind,v)
     local reference_min,reference_max=ReferenceRange(reference_kind,reference_property)
     local override=custom[reference_kind=='hdr' and 'hdr_peak' or 'sdr_white']
-    if ValidReferenceValue(override,reference_min,reference_max) then
+    -- CB1 的两档白位分别配对固定的伽马。通用映射白与 HDR 峰值留给原路线。
+    if v['cb1-sdr'] then
+        -- 有系统色彩管理时，CB1 参考档与窗口白位分别设置，不能覆盖 80 nit 交接基准。
+        if not v['cb1-sdr-white'] then v['hdr-reference-white']=cb1.white end
+    elseif not v['cb1-hdr10'] and ValidReferenceValue(override,reference_min,reference_max) then
         for _,target in ipairs(ReferenceTargets(reference_kind,v,override)) do
             v[target.property]=target.value
         end
@@ -417,11 +429,13 @@ local function Update(values)
         end
     end
     local rebuild=changes['d3d11-output-format']~=nil or changes['d3d11-output-csp']~=nil
-    local vid=mp.get_property_native('vid');local paused=mp.get_property_native('pause')
-    local position=mp.get_property_native('time-pos')
-    local suspend=rebuild and vid and vid~='no' and mp.get_property_native('video-params')
+    local vid=rebuild and mp.get_property_native('vid')
+    local suspend=vid and vid~='no' and mp.get_property_native('video-params')
+    local paused,position
     if suspend and mp.get_property_native('seekable')==false then return false,'不可定位流无法安全重建输出；保留当前有效目标' end
     if suspend then
+        paused=mp.get_property_native('pause')
+        position=mp.get_property_native('time-pos')
         OutputRebuilding(true)
         local ok,err=Write('pause',true)
         if not ok then OutputRebuilding(false);return false,'保留暂停状态失败：'..tostring(err) end
@@ -562,6 +576,13 @@ Publish=function(status)
     local reference_value=ReferenceValue(reference_kind,actual,target) or tonumber(peak) or 0
     local reference_min,reference_max=ReferenceRange(reference_kind,reference_property)
     local reference_override=custom[reference_kind=='hdr' and 'hdr_peak' or 'sdr_white'] or 'auto'
+    if cb1_target=='sdr' then
+        reference_override=cb1.white
+        reference_min,reference_max=100,200
+    elseif cb1_target=='hdr10' then
+        reference_override=cb1.peak>0 and cb1.peak or 'auto'
+        reference_min=100
+    end
     if not ValidReferenceValue(reference_override,reference_min,reference_max) then reference_override='auto' end
     local payload={tunnel=tunnel,custom=custom,preset=profile.preset,monitor_key=key,signal=source_kind,tuning_mode=tuning_mode,
         tune=presets.values(entry,tuning_mode),icc=Preference().icc,
@@ -577,7 +598,7 @@ Publish=function(status)
         display_color_owner=mode=='standard' and '继承的自动输出' or SystemColor().mode=='wcg' and 'Windows ACM' or '播放器目标／显式 ICC',
         actual_settings=actual,external_overrides=drift,restore_pending=pending,
         actual_target=target,
-        reference_control={kind=reference_kind,property=reference_property,
+        reference_control={kind=reference_kind,property=reference_property,cb1=cb1_target,
             value=reference_value,override=reference_override,
             minimum=reference_min,maximum=reference_max,
             label=ReferenceLabel(reference_kind,reference_property)},
@@ -589,13 +610,14 @@ Publish=function(status)
     local ok,err=mp.set_property_native('user-data/color-target',payload)
     if ok then last_published=payload else msg.error('发布色彩状态失败：'..tostring(err)) end
 end
-local function GamutOptions()
+local function GamutOptions(dense)
     -- 保留用户的其他 libplacebo 选项；仅切换本模式负责的三个采样维度。
     local values={}
     for key,value in pairs(mp.get_property_native('libplacebo-opts',{}) or {}) do values[key]=value end
-    values.lut3d_size_I=pipeline=='hq' and (hq_sizes.lut3d_size_I or '96') or '48'
-    values.lut3d_size_C=pipeline=='hq' and (hq_sizes.lut3d_size_C or '64') or '32'
-    values.lut3d_size_h=pipeline=='hq' and (hq_sizes.lut3d_size_h or '256') or '256'
+    dense=dense or pipeline=='hq'
+    values.lut3d_size_I=dense and (hq_sizes.lut3d_size_I or '96') or '48'
+    values.lut3d_size_C=dense and (hq_sizes.lut3d_size_C or '64') or '32'
+    values.lut3d_size_h=dense and (hq_sizes.lut3d_size_h or '256') or '256'
     return values
 end
 local function BackendValues(v)
@@ -614,10 +636,9 @@ end
 local function VideoColor()
     return mp.get_property_native('video-params',{}) or {}
 end
+local dolby_profile_key='current-tracks/video/dolby-vision-profile'
 local function DolbyProfile()
-    for _,track in ipairs(mp.get_property_native('track-list',{}) or {}) do
-        if track.selected and track.type=='video' then return tonumber(track['dolby-vision-profile']) end
-    end
+    return mp.get_property_number(dolby_profile_key)
 end
 local function WideGamut(source)
     return source.primaries=='bt.2020' or source.primaries=='display-p3' or source.primaries=='dci-p3'
@@ -639,7 +660,7 @@ local function StandardValues()
         ['inverse-tone-mapping']=false,['hdr-contrast-recovery']=.30,['treat-srgb-as-power22']='auto',
         ['dither-depth']='auto',['libplacebo-opts']=GamutOptions()})
 end
-local function SdrValues(icc)
+local function SdrValues(icc,dense)
     local v=BackendValues({['icc-profile']='',['icc-profile-auto']=icc==true,['icc-intent']=1,
         ['target-prim']='bt.709',['target-trc']='srgb',['target-gamut']='auto',['target-peak']='auto',['target-contrast']='auto',
         ['target-colorspace-hint']=false,['target-colorspace-hint-mode']='target',['target-colorspace-hint-strict']=true,
@@ -647,13 +668,13 @@ local function SdrValues(icc)
         -- HQ 使用片源元数据，不从逐帧统计额外推导全图曝光。
         ['hdr-compute-peak']='no',
         ['inverse-tone-mapping']=false,['hdr-contrast-recovery']=0,['treat-srgb-as-power22']='no',
-        ['dither-depth']='auto',['libplacebo-opts']=GamutOptions()})
+        ['dither-depth']='auto',['libplacebo-opts']=GamutOptions(dense)})
     -- 0 明确标记真实 HDR 目标；SDR ACM 路线会再写入非零参考白。
     if has_3fp_sdr then v['hq-3fp-sdr-peak']=0 end
     return v
 end
-local function HdrValues(backend,peak,contrast)
-    local v=SdrValues(false)
+local function HdrValues(backend,peak,contrast,dense)
+    local v=SdrValues(false,dense)
     v.__reference_kind='hdr'
     v['target-prim']=backend=='scrgb' and 'bt.709' or 'bt.2020'
     v['target-trc']=backend=='scrgb' and 'scrgb' or 'pq'
@@ -687,7 +708,7 @@ local function HasDynamicHdr(source)
     return source['scene-max-r']~=nil or source['scene-max-g']~=nil or source['scene-max-b']~=nil
         or source['scene-avg']~=nil or source['max-pq-y']~=nil or source['avg-pq-y']~=nil
 end
-local function Static3fpSource(icc)
+local function UseSdrMappingWhite(icc)
     local native=Native3fpColor()
     if not has_3fp_sdr or not o.native_3fp_sdr or icc or (not native and SystemColor().mode=='hdr')
         or mp.get_property('vo')~='gpu-next' then return false end
@@ -696,10 +717,11 @@ local function Static3fpSource(icc)
     if not native and (source.primaries~='bt.2020' or source.colormatrix=='dolbyvision'
         or HasDynamicHdr(source) or dynamic_hdr_tracks[mp.get_property_number('vid',0)]) then return false end
     local profile=DolbyProfile()
-    if profile and (not native or profile==5) then return false end
+    -- P5 不能当普通 HDR 基层走 3FP。仅已带有重建矩阵的帧可把映射白交给杜比渲染。
+    if profile and (not native or (profile==5 and source.colormatrix~='dolbyvision')) then return false end
     return true
 end
-local function Sdr(failure,icc,static_3fp)
+local function Sdr(failure,icc,use_mapping_white)
     local v=SdrValues(icc==true)
     v.__reference_kind='sdr'
     local preserve=PreserveSdrCodes(icc)
@@ -721,10 +743,20 @@ local function Sdr(failure,icc,static_3fp)
         v['hdr-reference-white']=SdrWhiteForOutput()
         v['dither-depth']='no'
         v['target-colorspace-hint']=true
+        -- 首帧及滤镜重建时容器可能只报告尺寸。预置映射白，让核心从真实帧决定是否使用，
+        -- 避免同一条 PQ／HLG 轨道先走普通映射，再切到 3FP。普通 SDR 不使用这个峰值。
+        local gamma=VideoColor().gamma
+        if pipeline=='hq' and has_3fp_sdr and (not gamma or gamma=='unknown' or gamma=='auto')
+            and SystemColor().mode~='hdr' and not select(2,Display()) then
+            v['hq-3fp-sdr-peak']=default_sdr_mapping
+        end
     end
-    if static_3fp then
+    if use_mapping_white then
         v['hq-3fp-sdr-peak']=default_sdr_mapping
         v['hdr-reference-white']=SdrWhiteForOutput()
+        if source_kind=='dv' and VideoColor().colormatrix=='dolbyvision' then
+            v['target-contrast']=sdr_contrast=='auto' and 'inf' or sdr_contrast
+        end
         v['target-colorspace-hint']=true
         -- 3FP 在 SDR 链尾按交换链精度直接量化。
         v['dither-depth']='no'
@@ -736,23 +768,62 @@ local function Sdr(failure,icc,static_3fp)
         -- HDR 桌面可能已在 Customize 中改用 sRGB 校正，提示跟随最终设置。
         reason=v['sdr-adjust-gamma']=='yes' and 'HDR 桌面，按 sRGB 校正 SDR 暗部' or '普通 Rec.709 SDR，保留视频码值'
     end
-    if static_3fp and reason=='' then
-        reason=native and '3FP HDR→SDR，按片源曲线与峰值映射' or '3FP 静态 HDR→SDR，按 SDR 峰值映射'
+    if use_mapping_white and reason=='' then
+        if VideoColor().colormatrix=='dolbyvision' then
+            reason='杜比视界转 SDR，保留 RPU 重建并按映射白输出'
+        else
+            reason=native and '3FP HDR→SDR，按片源曲线与峰值映射' or '3FP 静态 HDR→SDR，按 SDR 峰值映射'
+        end
     end
     if ok then mode=icc and 'icc' or 'sdr';Publish('可用')
     else reason=(reason~='' and reason..'\n' or '')..err;Publish('失败');msg.error(reason) end
     return ok
 end
+local function VerifySdrAcm(fallback)
+    mode='准备 SDR ACM 输出';Publish('准备中')
+    local token,started=generation,mp.get_time()
+    local refreshed=false
+    local function Check()
+        if token~=generation then return end
+        if SystemColor().mode~='wcg' then timer=nil;fallback('SDR ACM 状态已改变，恢复 SDR 基线');return end
+        -- 网络续播定位、缓存期间仍可能读到启动页或上一帧的交换链，等新帧可用再验证。
+        if mp.get_property_bool('seeking',false) or mp.get_property_bool('paused-for-cache',false) then
+            started=nil
+            timer=mp.add_timeout(.2,Check)
+            return
+        end
+        started=started or mp.get_time()
+        local p=mp.get_property_native('video-target-params',{}) or {}
+        if p.gamma=='scrgb' and p.pixelformat=='rgba16hf' and p.primaries=='bt.709' then
+            timer=nil;mode='sdr-acm';Publish('可用')
+        elseif not refreshed and mp.get_property_native('pause') and mp.get_property_native('seekable') then
+            -- 暂停换片可能只呈现过旧目标的首帧；按当前 PTS 重画一次再判断协商结果。
+            refreshed=true
+            local pos=mp.get_property_number('time-pos')
+            if pos then mp.command_native({'seek',pos,'absolute+exact'}) end
+            timer=mp.add_timeout(.2,Check)
+        elseif mp.get_time()-started>=math.max(1,tonumber(o.verify_timeout) or 3) then
+            timer=nil;fallback('SDR ACM 浮点输出未协商成功，使用 SDR sRGB 兼容输出')
+        else timer=mp.add_timeout(.2,Check) end
+    end
+    timer=mp.add_timeout(.2,Check)
+    return true
+end
 local function SdrManaged(failure,icc)
     local api=mp.get_property('gpu-api')
-    local static_3fp=Static3fpSource(icc)
+    -- ACM 始终由系统执行显示校色。保留用户选择，不能让未使用的 ICC 禁用 HQ 映射，
+    -- 即使浮点协商失败退回 sRGB 窗口，也不能叠加播放器的显示配置文件。
+    local managed=SystemColor().mode=='wcg'
+    local system_icc=managed and icc
+    if managed then icc=nil end
+    local use_mapping_white=UseSdrMappingWhite(icc)
     local native=not icc and Native3fpColor()
     local preserve=PreserveSdrCodes(icc)
     local source=VideoColor()
-    local use_acm=SystemColor().mode=='wcg' and (api=='d3d11' or api=='vulkan')
+    local use_acm=managed and (api=='d3d11' or api=='vulkan')
         and (not preserve or (native and (source['component-depth'] or 0)>8))
-    if not use_acm or (static_3fp and not native) then
-        return Sdr(failure,icc,static_3fp)
+    if not use_acm or (use_mapping_white and not native) then
+        return Sdr(failure,icc,use_mapping_white)
     end
     -- SDR ACM 的线性 1.0 是显示参考白；亮度元数据交由核心与系统协商。
     -- 不能将驱动报告的面板标称峰值直接填入 scRGB，否则会改变白色的编码幅度。
@@ -763,8 +834,8 @@ local function SdrManaged(failure,icc)
     -- 固定按 scRGB 的 80 基准交接，不能把接口回报直接变成整幅画面的放大倍数。
     local reference_white=SdrWhiteForOutput()
     v['target-peak'],v['hdr-reference-white']=reference_white,reference_white
-    if native and DolbyProfile()~=5 then
-        v['hq-3fp-color']=true
+    if native and (DolbyProfile()~=5 or source.colormatrix=='dolbyvision') then
+        v['hq-3fp-color']=DolbyProfile()~=5
         v['target-peak']=scrgb_white
         v['hdr-reference-white']=scrgb_white
         -- 映射目标采用上游 3FP 默认值；输出仍归一化到显示最大白 1.0。
@@ -788,61 +859,52 @@ local function SdrManaged(failure,icc)
     end
     local ok,err=Update(v)
     reason=failure or ''
-    if icc then reason='Windows ACM 已启用，显示 ICC 由系统管理' end
+    if system_icc then reason='Windows ACM 已启用，显示 ICC 由系统管理' end
     if not ok then reason=err;Publish('失败');msg.error(err);return false end
-    mode='准备 SDR ACM 输出';Publish('准备中')
-    local token,started=generation,mp.get_time()
-    local refreshed=false
-    local function Check()
-        if token~=generation then return end
-        if SystemColor().mode~='wcg' then timer=nil;Sdr('SDR ACM 状态已改变，恢复 SDR 基线',icc,static_3fp);return end
-        -- 网络续播定位、缓存期间仍可能读到启动页或上一帧的交换链，等新帧可用再验证。
-        if mp.get_property_bool('seeking',false) or mp.get_property_bool('paused-for-cache',false) then
-            started=nil
-            timer=mp.add_timeout(.2,Check)
-            return
-        end
-        started=started or mp.get_time()
-        local p=mp.get_property_native('video-target-params',{}) or {}
-        if p.gamma=='scrgb' and p.pixelformat=='rgba16hf' and p.primaries=='bt.709' then
-            timer=nil;mode='sdr-acm';Publish('可用')
-        elseif not refreshed and mp.get_property_native('pause') and mp.get_property_native('seekable') then
-            -- 暂停换片可能只呈现过旧目标的首帧；按当前 PTS 重画一次再判断协商结果。
-            refreshed=true
-            local pos=mp.get_property_number('time-pos')
-            if pos then mp.command_native({'seek',pos,'absolute+exact'}) end
-            timer=mp.add_timeout(.2,Check)
-        elseif mp.get_time()-started>=math.max(1,tonumber(o.verify_timeout) or 3) then
-            timer=nil;Sdr('SDR ACM 浮点输出未协商成功，使用 SDR sRGB 兼容输出',icc,static_3fp)
-        else timer=mp.add_timeout(.2,Check) end
-    end
-    timer=mp.add_timeout(.2,Check)
-    return true
+    return VerifySdrAcm(function(why) Sdr(why,icc,use_mapping_white) end)
 end
 local function TrustedICC()
     local p=Preference()
-    if p.icc_context and IccContext() and p.icc_context~=IccContext() then
+    if p.icc_context and p.icc_context~=IccContext() then
         return nil,'显示模式或配置文件已更改，请重新选择 ICC'
     end
     return p.icc
 end
-local function Cb1Sdr(failure)
-    local v=SdrValues(false)
+local function Cb1Sdr(failure,force_srgb)
+    local v=SdrValues(false,true)
+    local desktop=SystemColor().mode
+    local tunnel=has_tunnel and custom.dv=='tv-led' and requested=='auto'
+    local managed=has_cb1_white and not tunnel and (desktop=='wcg' or desktop=='hdr')
+    local acm=managed and desktop=='wcg' and not force_srgb
     v.__reference_kind='sdr'
-    v['target-trc'],v['target-peak'],v['target-contrast']=cb1.white == 200 and 'gamma2.2' or 'gamma2.4',cb1.white,cb1_contrast(cb1.white,sdr_contrast)
     v['cb1-hdr10'],v['cb1-sdr']=false,true
-    if SystemColor().mode~='hdr' then v['d3d11-output-csp']='auto' end
+    v['target-contrast']=cb1_contrast(cb1.white,sdr_contrast)
+    if managed then
+        -- 参考档决定曲线和 L2 伽马。系统按交换链标签解释像素，不能直接把 Gamma 2.4 当作 sRGB。
+        v['cb1-sdr-white']=tostring(cb1.white)
+        v['hdr-reference-white']=acm and scrgb_white or SdrWhiteForOutput()
+        if acm then
+            v['target-trc'],v['target-peak']='scrgb',scrgb_white
+            v['target-colorspace-hint'],v['d3d11-output-csp']=true,'auto'
+            v['dither-depth']='no'
+        end
+    else
+        v['target-trc'],v['target-peak']=cb1.white==200 and 'gamma2.2' or 'gamma2.4',cb1.white
+        if desktop~='hdr' then v['d3d11-output-csp']='auto' end
+    end
     local ok,err=Update(v)
     reason=failure or ''
-    if ok then cb1_target='sdr';mode='sdr';Publish('可用')
-    else reason=err;Publish('失败');msg.error(err) end
-    return ok
+    if not ok then reason=err;Publish('失败');msg.error(err);return false end
+    cb1_target='sdr'
+    if acm then return VerifySdrAcm(function(why) Cb1Sdr(why,true) end) end
+    mode='sdr';Publish('可用')
+    return true
 end
 local function Verify(backend,peak,contrast)
     local token,started=generation,mp.get_time()
     local function FallBack(why)
         timer=nil
-        if pipeline=='cb1' and cb1_target=='hdr10' then Cb1Sdr(why) else SdrManaged(why) end
+        if cb1_target=='hdr10' then Cb1Sdr(why) else SdrManaged(why) end
     end
     local function Check()
         if token~=generation then return end
@@ -891,7 +953,7 @@ local function SelectCb1(choice)
     local ratio=minimum and minimum>0 and peak/minimum
     if contrast=='auto' then contrast=tostring(ratio and ratio>=10 and ratio<=1000000 and ratio or peak/.005) end
     contrast=cb1_contrast(peak,contrast)
-    local v=HdrValues('pq',peak,contrast)
+    local v=HdrValues('pq',peak,contrast,true)
     v['cb1-hdr10'],v['cb1-sdr']=true,false
     local ok,err=Update(v)
     if not ok then reason=err;Publish('失败');msg.error(err);return false end
@@ -918,7 +980,13 @@ Select=function(choice,origin)
     if tunnel then route='sdr' end
     if route~='auto' then choice=route=='source' and 'hdr' or route end
     local engine=source_kind=='dv' and custom.dvmap or 'auto'
-    local use_cb1=engine=='cb1' or (engine=='auto' and pipeline=='cb1')
+    local use_cb1=choice~='icc' and (engine=='cb1' or (engine=='auto' and pipeline=='cb1'))
+    -- HQ 独立指定 CB1 时，当前后端若不能用 CB1，仍应保留 HQ 的映射白和输出精度。
+    if use_cb1 and pipeline=='hq' and (not has_cb1 or mp.get_property('vo')~='gpu-next'
+        or mp.get_property('gpu-api')~='d3d11') then
+        use_cb1=false
+        reason='当前后端无法使用 CB1，保留 HQ 映射'
+    end
     if tunnel then
         if use_cb1 then return Cb1Sdr('') end
         cb1_target=nil
@@ -975,12 +1043,10 @@ Select=function(choice,origin)
         return true
     else
         local icc
-        if choice=='icc' then
-            icc=Preference().icc or true
-            local ok,err=SavePreference('icc',icc)
-            if not ok then reason=err end
-        elseif requested=='auto' then
-            local why;icc,why=TrustedICC();reason=why or reason
+        if choice=='icc' or requested=='auto' then
+            local why
+            icc,why=TrustedICC()
+            reason=why or (choice=='icc' and not icc and '当前显示器未选择 ICC，使用 SDR 输出' or reason)
         end
         return SdrManaged(reason,icc)
     end
@@ -1024,16 +1090,32 @@ local function SetPipeline(value,explicit)
     end
     return true
 end
-mp.register_script_message('cb1-option',function(key,raw)
+local function SetCb1Option(key,raw)
     local value = key == 'output' and raw or tonumber(raw)
     if not has_cb1 or not valid_cb1(key, value) then return end
     local previous = cb1[key]
     cb1[key] = value
-    if not SetPipeline('cb1',true) then cb1[key] = previous; Publish() end
-end)
+    if not cb1_target then
+        if not SetPipeline('cb1',true) then cb1[key] = previous; Publish();return false end
+        return true
+    end
+    -- 单独指定 CB1 引擎时保留主模式。黑位对应的对比度必须和新峰值一起重算。
+    local choice=key=='output' and 'auto' or requested
+    local saved_choice=requested
+    if Select(choice) then
+        local ok,err=SavePipeline()
+        if ok then return true end
+        msg.error(tostring(err))
+        mp.osd_message('保存 CB1 设置失败',3)
+    end
+    cb1[key]=previous
+    Select(saved_choice)
+    return false
+end
+mp.register_script_message('cb1-option',SetCb1Option)
 local function SetStability(value)
     if not has_stability then
-        mp.osd_message('此核心不支持 CB1 防跳变开关',3)
+        mp.osd_message('此核心不支持杜比视界防跳变开关',3)
         return false
     end
     local current=mp.get_property_native('cb1-stability')
@@ -1043,8 +1125,8 @@ local function SetStability(value)
     else return false end
     local ok,err=mp.set_property_native('cb1-stability',value)
     if not ok then
-        msg.error('设置 CB1 防跳变失败：'..tostring(err))
-        mp.osd_message('设置 CB1 防跳变失败',3)
+        msg.error('设置杜比视界防跳变失败，'..tostring(err))
+        mp.osd_message('设置杜比视界防跳变失败',3)
         return false
     end
     local previous=saved_stability
@@ -1053,15 +1135,14 @@ local function SetStability(value)
     if not ok then
         saved_stability=previous
         local restored,why=mp.set_property_native('cb1-stability',current)
-        if not restored then msg.error('恢复 CB1 防跳变失败：'..tostring(why)) end
+        if not restored then msg.error('恢复杜比视界防跳变失败，'..tostring(why)) end
         Publish()
         msg.error(tostring(err))
-        mp.osd_message('CB1 防跳变保存失败',3)
+        mp.osd_message('杜比视界防跳变保存失败',3)
         return false
     end
     Publish()
-    local standby=value and not mp.get_property_native('user-data/color-target/cb1_mapping')
-    mp.osd_message('CB1 防跳变：'..(value and '开' or '关')..(standby and '（等待 CB1 映射）' or ''),3)
+    mp.osd_message('杜比视界防跳变'..(value and '已开启' or '已关闭'),3)
     return true
 end
 mp.register_script_message('toggle-cb1',function()
@@ -1079,10 +1160,18 @@ mp.register_script_message('cycle-color-pipeline',function()
 end)
 mp.register_script_message('color-select',function(choice,origin)
     -- 显式选择显示目标属于 HQ 管线；旧脚本通知不改变用户的主模式。
-    if origin~='internal' and origin~='legacy' and origin~='display'
-        and ((pipeline~='hq' and choice=='icc')
+    local explicit=origin~='internal' and origin~='legacy' and origin~='display'
+    if explicit and ((pipeline~='hq' and choice=='icc')
             or (pipeline=='standard' and (choice=='sdr' or choice=='hdr'))) then
         if not SetPipeline('hq') then return end
+    end
+    -- 只有用户明确选择才建立信任。重选视频轨、换片和显示状态回调都只读取偏好。
+    if explicit and choice=='icc' then
+        local ok,err=SavePreference('icc',TrustedICC() or true)
+        if not ok then
+            msg.error(tostring(err))
+            mp.osd_message('保存 ICC 设置失败：'..tostring(err),4)
+        end
     end
     Select(choice,origin)
 end)
@@ -1144,12 +1233,18 @@ mp.register_script_message('color-custom',function(key,value,feedback)
         if not ({auto=true,no=true,['8']=true,['10']=true,['12']=true})[value] then return end
     elseif key~='tone-mapping' and key~='gamut-mapping-mode' and key~='hdr-compute-peak' and key~='target-colorspace-hint-mode' then return end
     -- 已发布的状态保留旧表，否则只改变引擎偏好时会漏掉菜单刷新。
-    local previous=custom
+    local previous,previous_choice=custom,requested
     custom=CopyCustom()
     custom[key]=value
-    if not Select('auto') then custom=previous;Select('auto');return end
-    local ok,err=SavePipeline()
-    if not ok then msg.error(err);mp.osd_message(err,3) end
+    if Select('auto') then
+        local ok,err=SavePipeline()
+        if ok then return end
+        msg.error(tostring(err))
+        mp.osd_message('保存色彩设置失败：'..tostring(err),3)
+    end
+    -- 引擎、曲线、LUT 等设置共用同一份偏好。写入失败不能让下次无关保存带上本次选择。
+    custom=previous
+    if not Select(previous_choice) then msg.error('恢复色彩设置失败：'..tostring(reason)) end
 end)
 local function ReferenceState()
     local kind=ReferenceKind()
@@ -1163,6 +1258,20 @@ local function ReferenceState()
     return kind,actual,key,math.max(low,math.min(high,math.floor(value+.5))),low,high,property
 end
 local function SetReferenceOverride(value)
+    if cb1_target then
+        local sdr=cb1_target=='sdr'
+        local key=sdr and 'white' or 'peak'
+        local n=value=='auto' and (sdr and 100 or 0) or tonumber(value)
+        if not valid_cb1(key,n) then
+            mp.osd_message(sdr and 'CB1 SDR 仅支持 100 nit 或 200 nit，请在 CB1 设置中选择'
+                or 'CB1 HDR 峰值必须是 auto 或 100～10000 nit',4)
+            return false
+        end
+        if not SetCb1Option(key,n) then return false end
+        mp.osd_message('CB1 '..(sdr and 'SDR 参考白' or 'HDR 输出峰值')..' '..(n==0 and '自动' or n..' nit'),3)
+        mp.commandv('script-message-to','uosc','reference-white-refresh')
+        return true
+    end
     local kind,actual,key,_,low,high,property=ReferenceState()
     if not ValidReferenceValue(value,low,high) then
         mp.osd_message(ReferenceLabel(kind,property)..'必须是 auto 或 '..low..'～'..high..' nit',4)
@@ -1239,7 +1348,12 @@ end
 mp.register_script_message('reference-white-step',function(delta)
     delta=tonumber(delta)
     if not delta or delta==0 or delta~=math.floor(delta) or math.abs(delta)>1000 then return end
+    if cb1_target=='sdr' then
+        mp.commandv('script-message-to','uosc','cb1-settings')
+        return
+    end
     local _,_,_,current,low,high=ReferenceState()
+    if cb1_target=='hdr10' then low=100 end
     SetReferenceOverride(math.max(low,math.min(high,current+delta)))
 end)
 mp.register_script_message('reference-white-set',function(value)
@@ -1319,22 +1433,18 @@ local function DisplayChanged()
     if pipeline=='standard' then
         if not manual and requested=='auto' then Select('auto','internal') else Publish() end
     elseif not manual and requested=='auto' then Select('auto','internal')
-    elseif requested=='hdr' and not next(drift) then Select('hdr','display')
-    elseif requested=='sdr' and not next(drift) then
-        -- 手动 SDR 选择保持；桌面 ACM 状态改变时仍需切换相应的输出编码。
-        if pipeline=='cb1' then Select('sdr','display') else Cancel();SdrManaged('',false) end
-    elseif requested=='icc' and not next(drift) then
-        -- 手动信任只属于保存时的显示身份／桌面模式，不自动信任另一个屏幕。
-        Cancel()
-        local icc,why=TrustedICC()
-        SdrManaged(why or (icc and '' or '当前显示器未选择 ICC，使用 SDR 输出'),icc)
+    elseif (requested=='hdr' or requested=='sdr' or requested=='icc') and not next(drift) then
+        -- 显示状态和换片复用相同的选择逻辑，手动 ICC 也要重新检查当前屏幕和系统关联。
+        Select(requested,'display')
     else Publish() end
 end
 mp.observe_property('user-data/display-info','native',DisplayChanged)
 mp.observe_property('user-data/display-color','native',DisplayChanged)
 for _,key in ipairs({'vo','gpu-api'}) do
     mp.observe_property(key,'string',function()
-        if pipeline=='cb1' and requested~='restore' and not next(drift) then Select(requested,'display') end
+        if (pipeline=='cb1' or custom.dvmap=='cb1') and requested~='restore' and not next(drift) then
+            Select(requested,'display')
+        end
     end)
 end
 mp.observe_property('geometry','string',function()
@@ -1345,30 +1455,65 @@ mp.add_hook('on_preloaded',90,function()
     -- 此时初始化脚本已全部运行，且核心尚未创建第一条视频输出。
     if mp.get_property_number('window-id',0)==0 and not manual and requested=='auto' then Select('auto','internal') end
 end)
-local last_source_color
-mp.observe_property('video-params','native',function(_,value)
+local last_source_color,source_vid,source_profile
+local function SourceChanged(_,value)
     if not value then return end
-    local vid=mp.get_property_number('vid',0)
+    if not source_vid then source_vid=mp.get_property_number('vid',0);source_profile=DolbyProfile() end
     -- 发现动态元数据后，本轨道缺少个别帧的元数据也不重新启用静态路线。
-    if HasDynamicHdr(value) then dynamic_hdr_tracks[vid]=true end
-    local source={value.primaries,value.gamma,value.colormatrix,dynamic_hdr_tracks[vid],value['component-depth'],vid,DolbyProfile()}
+    if HasDynamicHdr(value) then dynamic_hdr_tracks[source_vid]=true end
+    local source={value.primaries,value.gamma,value.colormatrix,dynamic_hdr_tracks[source_vid],value['component-depth'],source_vid,source_profile}
     if SameNative(source,last_source_color) then return end
     last_source_color=source
     -- 同原色换片也可能改变传递函数；撤轨重建时不把暂缺的视频参数当成新片源。
     if not next(drift) and requested~='restore' then
         Select(requested,requested=='auto' and 'internal' or 'display')
     end
-end)
+end
+mp.observe_property('video-params','native',SourceChanged)
+-- 轨道标记可能在首帧之后到达。只在换轨或标记改变时重查，不按逐帧亮度读取整张轨道表。
+local function TrackChanged()
+    if writing or stopping then return end
+    source_vid=mp.get_property_number('vid',0)
+    source_profile=DolbyProfile()
+    if source_vid>0 then SourceChanged(nil,mp.get_property_native('video-params')) end
+end
+mp.observe_property('vid','native',TrackChanged)
+mp.observe_property(dolby_profile_key,'native',TrackChanged)
 local last_target_params
+-- 这些是渲染器的逐帧报告，不参与目标协商、白位、回退或用户设置。
+-- 单独更新实际输出子节点，保留每帧诊断的同时避免重读全部选项和显示资料。
+local frame_fields={
+    ['hq-source-peak']=true,['hq-peak-origin']=true,['dovi-stability']=true,
+    ['cb1-l8-present']=true,['cb1-l8-applied']=true,['cb1-sdr-l2-applied']=true,
+    ['cb1-rpu-source']=true,
+}
+local function UpdateFrameReport(value)
+    local previous=last_published and last_published.actual_target
+    if type(value)~='table' or type(previous)~='table' then return false end
+    for k,v in pairs(value) do
+        if not frame_fields[k] and not SameNative(v,previous[k]) then return false end
+    end
+    for k in pairs(previous) do
+        if not frame_fields[k] and value[k]==nil then return false end
+    end
+    if SameNative(previous,value) then return true end
+    local ok,err=mp.set_property_native('user-data/color-target/actual_target',value)
+    if not ok then
+        msg.error('更新逐帧色彩报告失败：'..tostring(err))
+        return false
+    end
+    last_published.actual_target=value
+    return true
+end
 mp.observe_property('video-target-params','native',function(_,value)
     -- 核心可能每帧通知同一目标；只在实际内容变化时重读选项并发布状态。
     if SameNative(value,last_target_params) then return end
     last_target_params=value
-    Publish()
+    if not UpdateFrameReport(value) then Publish() end
 end)
 mp.register_event('playback-restart',function() OutputRebuilding(false) end)
 mp.register_event('start-file',function()
-    OutputRebuilding(false);Cancel();playback_retry=nil;last_source_color=nil;dynamic_hdr_tracks={};cb1_target=nil
+    OutputRebuilding(false);Cancel();playback_retry=nil;last_source_color=nil;source_vid=nil;dynamic_hdr_tracks={};cb1_target=nil
 end)
 mp.register_event('file-loaded',function()
     if not manual and requested=='auto' then Select('auto','internal')

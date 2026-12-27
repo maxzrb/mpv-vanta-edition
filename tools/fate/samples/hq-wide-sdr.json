@@ -1,0 +1,10 @@
+{
+  "transfer": "iec61966-2-1",
+  "matrix": 9,
+  "source_sha256": "5033fbfc64965b7321d8f9392fcf589c8463e2bc4936a030b287ca1da79ab68c",
+  "samples": 1646,
+  "extended_margin": 0.001,
+  "rgb10_arithmetic_error": 0.00002,
+  "linear_arithmetic_error": 0.000002,
+  "desktops": ["sdr", "wcg"]
+}

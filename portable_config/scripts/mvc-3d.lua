@@ -696,7 +696,9 @@ mp.register_script_message('mvc-3d-refresh', function()
     schedule_update(true)
 end)
 
+local last_video
 mp.register_event('start-file', function()
+    last_video = nil
     manual_input = 'auto'
     cleanup_runtime()
     last_state_json = nil
@@ -731,7 +733,18 @@ mp.register_event('end-file', function()
 end)
 
 mp.register_event('shutdown', cleanup_runtime)
-mp.observe_property('video-params', 'native', function() schedule_update(false) end)
+mp.observe_property('video-params', 'native', function(_, vp)
+    -- 动态亮度不改变左右眼包装和 HDR 分支。保留尺寸、比例、立体标记和撤轨通知。
+    local prev = last_video
+    if vp and prev and vp.w == prev.w and vp.h == prev.h
+        and (vp.par == prev.par or (vp.par ~= vp.par and prev.par ~= prev.par))
+        and vp['stereo-in'] == prev['stereo-in'] and vp.stereo3d == prev.stereo3d
+        and vp.gamma == prev.gamma and vp['dolby-vision-profile'] == prev['dolby-vision-profile'] then
+        return
+    end
+    last_video = vp
+    schedule_update(false)
+end)
 mp.observe_property('current-tracks/video', 'native', function(_, track)
     if source_cache_key and type(track) == 'table' then
         local key = track_key(track)
@@ -749,7 +762,10 @@ mp.observe_property('current-tracks/video', 'native', function(_, track)
 end)
 mp.observe_property('video-crop', 'string', function() schedule_update(false) end)
 mp.observe_property('options/mvc-3d', 'string', function() schedule_update(false) end)
-mp.observe_property('osd-dimensions', 'native', function() schedule_update(false) end)
+mp.observe_property('osd-dimensions', 'native', function()
+    -- 仅行交错输出需要按窗口上边距计算左右眼的奇偶行。
+    if o.mode:lower() == 'row_interleaved' then schedule_update(false) end
+end)
 
 publish({
     available = mvc_available,

@@ -1,0 +1,516 @@
+diff --git a/player/command.c b/player/command.c
+--- a/player/command.c
++++ b/player/command.c
+@@ -2765,6 +2765,9 @@
+                             .unavailable = !component_depth},
+         {"cb1-l8-present", SUB_PROP_BOOL(p->cb1_l8_present), .unavailable = !p->cb1_mapping},
+         {"cb1-l8-applied", SUB_PROP_BOOL(p->cb1_l8_applied), .unavailable = !p->cb1_mapping},
++        {"cb1-sdr-l2-applied", SUB_PROP_BOOL(p->cb1_sdr_l2_applied),
++                            .unavailable = !p->cb1_mapping || strcmp(p->cb1_mapping, "sdr")},
++        {"dovi-stability", SUB_PROP_STR(p->dovi_stability), .unavailable = !p->dovi_stability},
+         {"hq-source-peak", SUB_PROP_FLOAT(p->hq_source_peak), .unavailable = !p->hq_peak_origin},
+         {"hq-peak-origin", SUB_PROP_STR(p->hq_peak_origin), .unavailable = !p->hq_peak_origin},
+         {"cb1-fallback", SUB_PROP_STR(p->cb1_fallback), .unavailable = !p->cb1_fallback},
+diff --git a/video/mp_image.h b/video/mp_image.h
+--- a/video/mp_image.h
++++ b/video/mp_image.h
+@@ -46,6 +46,8 @@
+     const char *imgfmt_name;    // pixel format name
+     bool rpu_from_el;  // 当前基础帧继承配对增强层的 RPU。
+     bool cb1_l8_present, cb1_l8_applied;
++    bool cb1_sdr_l2_applied;
++    const char *dovi_stability; // 本帧参与亮度保护的实际路线，不代表已经触发限速。
+     bool inferred_mastering_peak;
+     float hq_source_peak;
+     const char *hq_peak_origin;
+diff --git a/video/out/gpu_next/cb1/runtime_metadata.h b/video/out/gpu_next/cb1/runtime_metadata.h
+--- a/video/out/gpu_next/cb1/runtime_metadata.h
++++ b/video/out/gpu_next/cb1/runtime_metadata.h
+@@ -5,6 +5,53 @@
+ #include <libdovi/rpu_parser.h>
+ #include "dvbridge_metadata_bounds.h"
+ #include "mpv_dvbridge_cm4.h"
++#include "cb1_trim_math.h"
++
++// 使用 FFmpeg 已解析的同帧 L2。仅有高亮 HDR 锚点时保留原有 SDR 曲线，
++// 不外推最暗的 HDR 调色。无独立空间细节算法时不把 ms_weight 当成颜色增益。
++static bool cb1_sdr_l2(const AVDOVIMetadata *m, float target_pq, double out[5])
++{
++    double lo[5], hi[5] = {2048, 2048, 2048, 2048, 2048};
++    int lower = 0, upper = 0;
++    const int match = lrintf(target_pq);
++    for (int i = 0; i < m->num_ext_blocks; i++) {
++        const AVDOVIDmData *b = av_dovi_get_ext(m, i);
++        if (b->level != 2)
++            continue;
++        const int pq = b->l2.target_max_pq;
++        if (pq <= 0 || pq > 4095 || b->l2.ms_weight < -1 || b->l2.ms_weight > 4095)
++            return false;
++        for (int j = 0; j < i; j++) {
++            const AVDOVIDmData *prior = av_dovi_get_ext(m, j);
++            if (prior->level == 2 && prior->l2.target_max_pq == pq)
++                return false;
++        }
++        double values[5] = {b->l2.trim_slope, b->l2.trim_offset, b->l2.trim_power,
++                            b->l2.trim_chroma_weight, b->l2.trim_saturation_gain};
++        for (int j = 0; j < 5; j++)
++            if (values[j] < 0 || values[j] > 4095)
++                return false;
++        if (pq <= match && pq > lower) {
++            memcpy(lo, values, sizeof(lo));
++            lower = pq;
++        }
++        if (pq >= match && (!upper || pq < upper)) {
++            memcpy(hi, values, sizeof(hi));
++            upper = pq;
++        }
++    }
++    if (!lower)
++        return false;
++    // 在 PQ 码域内插值。高侧缺失时以母版峰值的中性参数收束。
++    if (!upper)
++        upper = av_dovi_get_color(m)->source_max_pq;
++    if (upper < lower)
++        return false;
++    double codes[5];
++    cb1_trim_blend(codes, lo, hi, 5, cb1_trim_weight(target_pq, lower, upper));
++    cb1_trim_decode(out, codes);
++    return out[0] != 1 || out[1] != 0 || out[2] != 1 || out[4] != 0;
++}
+ 
+ // 只在本次 HDR10 映射中使用，原帧的 AVBufferRef 始终由解码器持有。
+ struct cb1_metadata {
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -137,7 +137,9 @@
+     uint8_t samples[2][CB1_N][4];
+     bool cached[2];
+     int slot, planes;
+-    bool protect, valid, grid_valid, hdr, cm4, warned;
++    bool protect, valid, grid_valid, hdr, cm4, hq, warned;
++    struct mp_rect area;
++    int width, height;
+     double pts, since;
+     float white, black;
+     struct cb1_curve applied, request;
+@@ -272,6 +274,8 @@
+     struct pl_frame_interp_params frame_interp_params;
+ #endif
+     bool cb1_stability;
++    bool cb1_sdr_trims;
++    int cb1_sdr_white;
+     bool dovi_tunnel;
+     bool dovi_interactive_osd;
+     float dovi_gui_peak;
+@@ -354,6 +358,8 @@
+             OPT_FLOAT(frame_interp_params.motion.quality_radius), M_RANGE(0, 1)},
+ #endif
+         {"cb1-stability", OPT_BOOL(cb1_stability)},
++        {"cb1-sdr-trims", OPT_BOOL(cb1_sdr_trims)},
++        {"cb1-sdr-white", OPT_CHOICE(cb1_sdr_white, {"auto", 0}, {"100", 100}, {"200", 200})},
+         {"dovi-tunnel", OPT_BOOL(dovi_tunnel)},
+         {"dovi-tunnel-interactive-osd", OPT_BOOL(dovi_interactive_osd)},
+         {"dovi-tunnel-gui-peak", OPT_FLOAT(dovi_gui_peak), M_RANGE(10, 10000)},
+@@ -378,6 +384,7 @@
+         .frame_interp_params = { PL_FRAME_INTERP_DEFAULTS },
+ #endif
+         .cb1_stability = true,
++        .cb1_sdr_trims = true,
+         .dovi_tunnel = false,
+         .dovi_interactive_osd = false,
+         .dovi_gui_peak = 200.0f,
+@@ -1068,11 +1075,6 @@
+     struct mp_image *mpi = frame->user_data;
+     struct frame_priv *fp = mpi->priv;
+     struct mppl_video *p = fp->p;
+-    // CB1 稳定性分析直接读取完整纹理。让分析和呈现共用同一次复制，
+-    // 避免同一帧从复制路径切回直采，也不改变分析网格的采样坐标。
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
+-    if (frame->repr.dovi && p->next_opts->cb1_stability && (opts->cb1_sdr || opts->cb1_hdr10))
+-        frame->vanta_allow_padded = false;
+     return slot_reconfig(p, &p->hwdec, fp->hwdec, &mpi->params) &&
+            slot_acquire(p, &p->hwdec, mpi, mpi, frame);
+ }
+@@ -2137,15 +2139,54 @@
+     struct pl_frame image;
+     struct cb1_hdr10_expert_plan hdr10;
+     struct dvbridge_color sdr_source;
++    const AVDOVIMetadata *metadata;
++    struct pl_color_map_params sdr_map;
++    struct pl_cb1_sdr_trim sdr_trim;
++    struct pl_color_space sdr_target;
+     bool refresh;
+     float sdr_peak, sdr_black;
+     const char *rpu_source;
+     const char *fallback;
+ };
+ 
++// 双轨片的 RPU 可能位于增强层。仅当主帧继承了同一份重建数据时才接受配对层。
++static const AVBufferRef *dovi_frame_metadata(const struct pl_frame *image,
++                                              const struct mp_image **source)
++{
++    const struct mp_image *mpi = image->user_data;
++    const struct mp_image *el = image->enhancement_layer ? mpi->enhancement_layer : NULL;
++    const AVBufferRef *metadata = cb1_side_data(mpi, AV_FRAME_DATA_DOVI_METADATA);
++    *source = mpi;
++    if (!metadata && el && mpi->dovi && el->dovi && mpi->dovi->data == el->dovi->data) {
++        *source = el;
++        metadata = cb1_side_data(el, AV_FRAME_DATA_DOVI_METADATA);
++    }
++    return metadata;
++}
++
++// 只在本帧元数据已通过布局校验后解析 L5。它约束分析区域，不裁掉画幅外的字幕。
++static bool cb1_active_area(const AVDOVIMetadata *metadata, int w, int h,
++                            struct mp_rect *area)
++{
++    *area = (struct mp_rect){0, 0, w, h};
++    bool found = false;
++    for (int i = 0; i < metadata->num_ext_blocks; i++) {
++        const AVDOVIDmData *dm = av_dovi_get_ext(metadata, i);
++        if (dm->level != 5)
++            continue;
++        if (found)
++            return false;
++        found = true;
++        *area = (struct mp_rect){dm->l5.left_offset, dm->l5.top_offset,
++                                 w - dm->l5.right_offset, h - dm->l5.bottom_offset};
++    }
++    return area->x1 > area->x0 && area->y1 > area->y0;
++}
++
+ // 比较重塑前的空间样本。软解通常为三个平面，P010 硬解为 Y 和交错 UV。
+ // 每帧仅更新小纹理，正常渐变和稳定帧不做同步读回。
+-static bool cb1_grid(struct mppl_video *p, const struct pl_frame *src, int slot)
++static bool cb1_grid(struct mppl_video *p, const struct pl_frame *src, int slot,
++                     const struct pl_render_params *params, struct mp_rect area)
+ {
+     struct cb1_history *h = &p->cb1_history;
+     if (!h->dp)
+@@ -2166,6 +2207,7 @@
+             return false;
+     }
+     struct pl_frame frame = *src;
++    frame.vanta_allow_padded = pl_vanta_can_sample_padded(src, params);
+     bool ok = !frame.acquire || frame.acquire(p->gpu, &frame);
+     struct pl_shader_desc desc[3] = {0};
+     const char *names[] = {"cb1_y", "cb1_u", "cb1_v"};
+@@ -2182,19 +2224,27 @@
+     if (ok) {
+         // 一次采样合并所有分量，避免硬解路径为每个平面分别等待 GPU。
+         float scale = pl_color_repr_normalize(&frame.repr);
+-        float step[2] = {1.f / CB1_W, 1.f / CB1_H};
++        // L5 以可见帧为坐标系。直采纹理可能更大，归一化时必须除以实际纹理尺寸。
++        // P010 的 UV 与 Y 共用归一化位置，最后一个色度样本中心距边缘一个亮度像素。
++        const struct mp_image *mpi = src->user_data;
++        float tw = frame.planes[0].texture->params.w;
++        float th = frame.planes[0].texture->params.h;
++        float region[4] = {area.x0 / tw, area.y0 / th,
++                           mp_rect_w(area) / tw / CB1_W, mp_rect_h(area) / th / CB1_H};
++        float limit[2] = {(mpi->w - 1) / tw, (mpi->h - 1) / th};
+         struct pl_shader_var vars[] = {
+             {.var = pl_var_float("cb1_scale"), .data = &scale},
+-            {.var = pl_var_vec2("cb1_step"), .data = step},
++            {.var = pl_var_vec4("cb1_area"), .data = region, .dynamic = true},
++            {.var = pl_var_vec2("cb1_limit"), .data = limit},
+         };
+         const struct pl_custom_shader sample = {
+             .input = PL_SHADER_SIG_NONE, .output = PL_SHADER_SIG_COLOR,
+             .descriptors = desc, .num_descriptors = frame.num_planes,
+             .variables = vars, .num_variables = MP_ARRAY_SIZE(vars),
+             .body = frame.num_planes == 2 ?
+-                "{vec2 p=gl_FragCoord.xy*cb1_step;"
++                "{vec2 p=min(cb1_area.xy+gl_FragCoord.xy*cb1_area.zw,cb1_limit);"
+                 "color=vec4(vec3(texture(cb1_y,p).r,texture(cb1_u,p).rg)*cb1_scale,1.0);}" :
+-                "{vec2 p=gl_FragCoord.xy*cb1_step;"
++                "{vec2 p=cb1_area.xy+gl_FragCoord.xy*cb1_area.zw;"
+                 "color=vec4(vec3(texture(cb1_y,p).r,texture(cb1_u,p).r,"
+                 "texture(cb1_v,p).r)*cb1_scale,1.0);}",
+         };
+@@ -2332,8 +2382,8 @@
+     return total / CB1_N;
+ }
+ 
+-static void cb1_stabilize(struct mppl_video *p, struct cb1_frame_plan *plan,
+-                          struct pl_render_params *params, bool screenshot)
++static void stabilize_dovi(struct mppl_video *p, struct cb1_frame_plan *plan,
++                           struct pl_render_params *params, bool screenshot, bool hq)
+ {
+     struct cb1_history *h = &p->cb1_history;
+     struct pl_hdr_metadata *l1 = &plan->image.color.hdr;
+@@ -2357,20 +2407,26 @@
+     }
+ 
+     // 缺少分析数据时保留原有回退。截图和重绘只读同一时间戳的结果。
++    struct mp_rect area;
+     if (!isfinite(pts) || pts == MP_NOPTS_VALUE || !(raw.peak > 0) ||
++        !cb1_active_area(plan->metadata, mpi->w, mpi->h, &area) ||
+         (hdr && !expert->creative.analysis_valid)) {
+         if (!screenshot)
+             h->valid = false;
+         return;
+     }
+     double dt = pts - h->pts;
+-    bool same = h->valid && h->hdr == hdr && h->cm4 == cm4 &&
+-                h->white == white && h->black == black;
++    // 画幅变化是新分析区的首帧，即使画面内容近似也不能沿用原区域的限速结果。
++    bool same = h->valid && h->hdr == hdr && h->cm4 == cm4 && h->hq == hq &&
++                h->white == white && h->black == black &&
++                h->width == mpi->w && h->height == mpi->h &&
++                mp_rect_equals(&h->area, &area) &&
++                (dt != 0 || cb1_distance(&raw, &h->request) == 0);
+     if (screenshot && (!same || dt != 0))
+         return;
+     if (!same || dt != 0) {
+         int slot = 1 - h->slot;
+-        bool sampled = cb1_grid(p, &plan->image, slot);
++        bool sampled = cb1_grid(p, &plan->image, slot, params, area);
+         // 独立比较相邻的原始请求。受保护的输出不反过来决定下一帧是否突变。
+         double step = cb1_distance(&raw, &h->request);
+         bool continuous = same && dt > 0 && dt <= 0.25;
+@@ -2381,6 +2437,15 @@
+                         h->planes == plan->image.num_planes && cb1_compare(p, &change);
+         h->grid_valid = sampled;
+         h->planes = plan->image.num_planes;
++        // HQ 只处理有相邻画面证据的 L1 跃迁，不能仅凭 RPU 不同拦截创作意图。
++        if (hq && (!sampled || (inspect && !measured))) {
++            h->valid = false;
++            if (!h->warned) {
++                MP_WARN(p, "HQ Dolby Vision: scene probe unavailable, keeping source metadata\n");
++                h->warned = true;
++            }
++            return;
++        }
+         if (inspect && !measured && !h->warned) {
+             MP_WARN(p, "CB1: scene probe unavailable, using temporal fallback\n");
+             h->warned = true;
+@@ -2422,16 +2487,20 @@
+                 raw.clip = prev->clip + k * (raw.clip - prev->clip);
+             }
+         }
+-        MP_TRACE(p, "CB1 stability pts=%.6f guard=%d measured=%d y=%.6f uv=%.6f "
+-                 "impact=%.6f curve=%s/%d/%d/%d\n", pts, h->protect, measured,
++        MP_TRACE(p, "%s stability pts=%.6f guard=%d measured=%d y=%.6f uv=%.6f "
++                 "impact=%.6f curve=%s/%d/%d/%d\n", hq ? "HQ Dolby" : "CB1", pts, h->protect, measured,
+                  change.luma, change.chroma, impact, hdr ? "hdr10" : "sdr",
+                  (int)lrintf(raw.peak * 4095), (int)lrintf(raw.avg * 4095),
+                  (int)lrintf(raw.shape[0] * 2048));
+         h->valid = true;
++        h->hq = hq;
+         h->hdr = hdr;
+         h->cm4 = cm4;
+         h->white = white;
+         h->black = black;
++        h->area = area;
++        h->width = mpi->w;
++        h->height = mpi->h;
+         h->pts = pts;
+         h->slot = slot;
+         h->applied = raw;
+@@ -2440,7 +2509,11 @@
+     if (!h->protect)
+         return;
+     const struct cb1_curve *v = &h->applied;
+-    if (!hdr) {
++    if (hq) {
++        // 继续使用单帧缓存及其原有精度。只覆盖映射阶段的亮度统计，队列帧保持不变。
++        params->vanta_dovi_peak = v->peak;
++        params->vanta_dovi_avg = v->avg;
++    } else if (!hdr) {
+         l1->max_pq_y = v->peak;
+         l1->avg_pq_y = v->avg;
+     } else {
+@@ -2457,6 +2530,39 @@
+     }
+ }
+ 
++// HQ 保留原生杜比重建。仅在默认 SDR 映射路径上借用时域判定，不套用 CB1 的色彩参数。
++static bool prepare_hq_dovi_probe(struct mppl_video *p, const struct pl_frame *image,
++                                  const struct pl_frame *target, const struct pl_render_params *params,
++                                  struct cb1_frame_plan *plan)
++{
++    const struct pl_color_map_params *map = params->color_map_params;
++    const struct gl_video_opts *opts = p->opts_cache->opts;
++    if (!image || !image->repr.dovi || image->repr.sys != PL_COLOR_SYSTEM_DOLBYVISION ||
++        !map || !(map->vanta_3fp_sdr_peak > 0) || !(image->color.hdr.max_pq_y > 0) ||
++        opts->cb1_sdr || opts->cb1_hdr10 || params->peak_detect_params ||
++        (map->tone_mapping_function != &pl_tone_map_auto && map->tone_mapping_function != &pl_tone_map_spline) ||
++        map->inverse_tone_mapping || image->num_overlays || params->lut || image->lut || target->lut ||
++        image->profile.len || image->icc || target->icc || target->profile.len ||
++        target->color.primaries != PL_COLOR_PRIM_BT_709 ||
++        (target->color.transfer != PL_COLOR_TRC_SRGB && target->color.transfer != PL_COLOR_TRC_SCRGB))
++        return false;
++
++    const struct mp_image *source;
++    const AVBufferRef *metadata = dovi_frame_metadata(image, &source);
++    if (!metadata || !dvbridge_metadata_bounds(metadata->data, metadata->size))
++        return false;
++    plan->metadata = (const AVDOVIMetadata *)metadata->data;
++    if (!av_dovi_find_level(plan->metadata, 1))
++        return false;
++    plan->image = *image;
++    plan->refresh = av_dovi_get_color(plan->metadata)->scene_refresh_flag;
++    const float peak = map->vanta_3fp_sdr_peak;
++    plan->sdr_peak = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, peak);
++    plan->sdr_black = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ,
++        opts->target_contrast > 0 ? peak / opts->target_contrast : 0);
++    return true;
++}
++
+ static bool apply_cb1_linear_trim(pl_shader sh, const void *creative,
+                                   enum pl_color_primaries primaries)
+ {
+@@ -2470,9 +2576,15 @@
+     const struct gl_video_opts *opts = p->opts_cache->opts;
+     const bool hdr10 = opts->cb1_hdr10 && target->color.transfer == PL_COLOR_TRC_PQ &&
+                        target->color.primaries == PL_COLOR_PRIM_BT_2020;
+-    const bool bright = target->color.transfer == PL_COLOR_TRC_GAMMA22;
++    // 有色彩管理的桌面按实际交换链解读像素。只有管理器明确给出参考档时，才在
++    // sRGB／scRGB 上执行 CB1 转 SDR，避免把真正的 HDR 浮点输出误认成 SDR。
++    const int white = p->next_opts->cb1_sdr_white;
++    const bool managed = (white == 100 || white == 200) &&
++                         (target->color.transfer == PL_COLOR_TRC_SRGB ||
++                          target->color.transfer == PL_COLOR_TRC_SCRGB);
++    const bool bright = managed ? white == 200 : target->color.transfer == PL_COLOR_TRC_GAMMA22;
+     const bool sdr = opts->cb1_sdr && target->color.primaries == PL_COLOR_PRIM_BT_709 &&
+-                     (bright || target->color.transfer == PL_COLOR_TRC_GAMMA24);
++                     (managed || bright || target->color.transfer == PL_COLOR_TRC_GAMMA24);
+     frame_plan->fallback = NULL;
+     if (!hdr10 && !sdr) return false;
+     if (!image) frame_plan->fallback = "mix";
+@@ -2480,25 +2592,25 @@
+     else if (image->num_overlays) frame_plan->fallback = "blend-subs";
+     else if (params->lut || image->lut || target->lut) frame_plan->fallback = "lut";
+     else if (image->profile.len || image->icc || target->icc || target->profile.len) frame_plan->fallback = "icc";
++    // 显式曲线需要支持线性过滤的单通道 FP32 纹理。不可用时保留普通渲染和回退原因。
++    else if (!pl_find_fmt(p->gpu, PL_FMT_FLOAT, 1, 32, 32,
++                          PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_LINEAR))
++        frame_plan->fallback = "fp32-lut";
+     if (frame_plan->fallback) return false;
+     frame_plan->fallback = "metadata";
+ 
+     const struct mp_image *mpi = image->user_data;
+     const struct mp_image *el = image->enhancement_layer ? mpi->enhancement_layer : NULL;
+-    const struct mp_image *source = mpi;
+-    const AVBufferRef *metadata = cb1_side_data(source, AV_FRAME_DATA_DOVI_METADATA);
+-    // 双轨原盘的 RPU 可以跟随增强层。仅在 BL 已继承同一个映射时读取。
+-    frame_plan->rpu_source = metadata && !mpi->params.rpu_from_el ? "base" : "enhancement";
+-    if (!metadata && el && mpi->dovi && el->dovi && mpi->dovi->data == el->dovi->data) {
+-        source = el;
+-        metadata = cb1_side_data(source, AV_FRAME_DATA_DOVI_METADATA);
+-    }
++    const struct mp_image *source;
++    const AVBufferRef *metadata = dovi_frame_metadata(image, &source);
++    frame_plan->rpu_source = source == mpi && !mpi->params.rpu_from_el ? "base" : "enhancement";
+     if (!metadata) {
+         frame_plan->fallback = "no-rpu";
+         return false;
+     }
+ 
+     frame_plan->image = *image;
++    frame_plan->metadata = (const AVDOVIMetadata *)metadata->data;
+     if (sdr) {
+         struct dvbridge_color *mapped = &frame_plan->sdr_source;
+         struct dvbridge_sdr_profile profile = {
+@@ -2512,14 +2624,50 @@
+         // 沿用输入帧的位深和范围，保留已配对的 FEL，只更新映射数据。
+         frame_plan->image.color = mapped->color;
+         frame_plan->image.repr.dovi = &mapped->dovi;
+-        // 沿用普通 SDR 的有效黑位，自动黑位由同一渲染路径推导。
+-        target->color.hdr.max_luma = peak;
++        // 自动档采用 CB1 参考黑位。0 会让 libplacebo 推断普通 SDR 的 1000:1。
++        // 手动对比度按本帧的 CB1 白位计算，不受其他路线保存的参考白影响。
++        struct pl_color_space *ref = &target->color;
++        if (managed) {
++            // 映射和 L2 使用参考显示器的伽马与黑白位。字幕及窗口仍使用协商的目标。
++            ref = &frame_plan->sdr_target;
++            *ref = (struct pl_color_space) {
++                .primaries = PL_COLOR_PRIM_BT_709,
++                .transfer = bright ? PL_COLOR_TRC_GAMMA22 : PL_COLOR_TRC_GAMMA24,
++            };
++            params->cb1_sdr_target = ref;
++        }
++        ref->hdr.max_luma = peak;
++        ref->hdr.min_luma = opts->target_contrast > 0 ?
++            peak / opts->target_contrast : fmax(black, PL_COLOR_HDR_BLACK);
+         frame_plan->sdr_peak = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, peak);
+-        frame_plan->sdr_black = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, fmaxf(target->color.hdr.min_luma, 0));
+-        params->color_map_params = &pl_color_map_default_params;
++        frame_plan->sdr_black = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ,
++            opts->target_contrast > 0 ? ref->hdr.min_luma : 0);
++        // 12 位 PQ 域按 4096 项采样。曲线与中间纹理保持浮点，不提前取整到输出位深。
++        frame_plan->sdr_map = pl_color_map_default_params;
++        const struct pl_color_map_params *map = params->color_map_params;
++        // 只继承查表精度，不把其他模式的 3FP、反向映射或额外曝光带入 CB1。
++        if (map)
++            memcpy(frame_plan->sdr_map.lut3d_size, map->lut3d_size, sizeof(map->lut3d_size));
++        frame_plan->sdr_map.lut_size = map ? MPMAX(4096, map->lut_size) : 4096;
++        frame_plan->sdr_map.cb1_fp32_tone_lut = true;
++        frame_plan->sdr_map.vanta_sdr_black = opts->target_contrast > 0;
++        // 只传本帧的有效调色指令。防跳变只调节 L1 曲线，不得沿用上一帧的 L2 或 L5。
++        struct mp_rect area;
++        double controls[5];
++        if (p->next_opts->cb1_sdr_trims &&
++            cb1_sdr_l2(frame_plan->metadata, frame_plan->sdr_peak * 4095, controls) &&
++            cb1_active_area(frame_plan->metadata, mpi->w, mpi->h, &area)) {
++            frame_plan->sdr_trim = (struct pl_cb1_sdr_trim) {
++                .sop = {controls[0], controls[1], controls[2]},
++                .chroma = {controls[3], controls[4]},
++                .area = {area.x0, area.y0, area.x1, area.y1},
++            };
++            params->cb1_sdr_trim = &frame_plan->sdr_trim;
++        }
++        params->color_map_params = &frame_plan->sdr_map;
+         params->min_fbo_precision = 32;
+         params->peak_detect_params = NULL;
+-        frame_plan->refresh = av_dovi_get_color((const AVDOVIMetadata *)metadata->data)->scene_refresh_flag;
++        frame_plan->refresh = av_dovi_get_color(frame_plan->metadata)->scene_refresh_flag;
+         MP_TRACE(p, "CB1 SDR mapping: %.0f nit, gamma %.1f, L1=%d FEL=%d\n",
+                  peak, gamma, mapped->color.hdr.max_pq_y > 0, el != NULL);
+         return true;
+@@ -2540,7 +2688,7 @@
+         return false;
+     }
+ 
+-    frame_plan->refresh = av_dovi_get_color((const AVDOVIMetadata *)metadata->data)->scene_refresh_flag;
++    frame_plan->refresh = av_dovi_get_color(frame_plan->metadata)->scene_refresh_flag;
+     params->cb1_linear_trim = apply_cb1_linear_trim;
+     params->cb1_trim_plan = plan;
+     if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4) {
+@@ -2894,8 +3042,10 @@
+         cb1_image = pl_frame_mix_nearest(&mix);
+     struct cb1_frame_plan cb1_plan;
+     bool cb1 = prepare_cb1_frame(p, cb1_image, &target, &params, &cb1_plan);
+-    if (cb1 && p->next_opts->cb1_stability)
+-        cb1_stabilize(p, &cb1_plan, &params, false);
++    bool watch = p->next_opts->cb1_stability &&
++                 (cb1 || prepare_hq_dovi_probe(p, cb1_image, &target, &params, &cb1_plan));
++    if (watch)
++        stabilize_dovi(p, &cb1_plan, &params, false, !cb1);
+     else
+         p->cb1_history.valid = false;
+     bool render_ok = cb1 ? pl_render_image(p->rr, &cb1_plan.image, &target, &params)
+@@ -2923,7 +3073,9 @@
+         .color = target.color,
+         .repr = target.repr,
+         .rotate = target.rotation,
+-        .cb1_l8_present = cb1 && params.cb1_tone_map && cb1_plan.hdr10.has_l8,
++        .cb1_sdr_l2_applied = cb1 && params.cb1_sdr_trim != NULL,
++        .dovi_stability = p->cb1_history.valid ? (cb1 ? "cb1" : "hq") : NULL,
++        .cb1_l8_present = cb1 && av_dovi_find_level(cb1_plan.metadata, 8) != NULL,
+         .cb1_l8_applied = cb1 && params.cb1_tone_map && cb1_plan.hdr10.creative.backend == DVBRIDGE_CREATIVE_CM4,
+         .cb1_rpu_source = cb1 ? cb1_plan.rpu_source : NULL,
+         .cb1_mapping = cb1 ? (params.cb1_tone_map ? "hdr10" : "sdr") : NULL,
+@@ -3183,8 +3335,9 @@
+ 
+     struct cb1_frame_plan cb1_plan;
+     bool cb1 = args->scaled && prepare_cb1_frame(p, &image, &target, &params, &cb1_plan);
+-    if (cb1 && p->next_opts->cb1_stability)
+-        cb1_stabilize(p, &cb1_plan, &params, true);
++    if (args->scaled && p->next_opts->cb1_stability &&
++        (cb1 || prepare_hq_dovi_probe(p, &image, &target, &params, &cb1_plan)))
++        stabilize_dovi(p, &cb1_plan, &params, true, !cb1);
+     if (!pl_render_image(p->rr, cb1 ? &cb1_plan.image : &image, &target, &params)) {
+         MP_ERR(p, "Failed rendering frame!\n");
+         goto done;

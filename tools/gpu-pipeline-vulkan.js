@@ -91,7 +91,7 @@ function watch(name,address){
             relaxed_float_decorations:relaxed.filter(v=>v.type==='float').length,relaxed_unknown_decorations:relaxed.filter(v=>v.type==='unknown'||v.type==='other').length,relaxed_targets:relaxed});}});
     if(name==='vkCreateImage')Interceptor.attach(address,{onEnter(a){
         this.device=a[0];this.output=a[3];const d=a[1],format=d.add(24).readU32();
-        const mapping={9:[61,1],16:[49,2],64:[24,4],70:[56,2],76:[54,2],77:[35,4],83:[34,4],91:[11,8],97:[10,8],100:[41,4],109:[2,16]};
+        const mapping={9:[61,1],16:[49,2],64:[24,4],70:[56,2],76:[54,2],77:[35,4],83:[34,4],91:[11,8],97:[10,8],100:[41,4],103:[16,8],109:[2,16]};
         const fmt=mapping[format]||[null,null],usage=d.add(56).readU32();
         let supported=!!(usage&1);
         if(!supported&&fmt[1]&&d.add(36).readU32()===1){

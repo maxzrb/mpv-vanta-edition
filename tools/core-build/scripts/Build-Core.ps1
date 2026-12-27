@@ -293,19 +293,33 @@ New-Item -ItemType Directory -Path $spatialDist -Force | Out-Null
 Get-ChildItem -LiteralPath $spatial -Force | Copy-Item -Destination $spatialDist -Recurse -Force
 & $checkSpatial -RuntimeRoot $spatialDist
 
-# 两个桥使用同一套已锁定的 UCRT64。中间文件留在构建目录，运行时只复制 DLL。
+# 三个组件使用同一套已锁定的 UCRT64。中间文件留在构建目录，运行时只复制 DLL。
 $overlays = Join-Path $repoRoot 'tools/core-build/overlays'
 $hostBuild = Join-Path $buildRootFull 'build/vst3'
 $av3Build = Join-Path $buildRootFull 'build/av3a'
 $tvBuild = Join-Path $buildRootFull 'build/tvled'
 $ucrt = Join-Path $msysRootResolved 'ucrt64'
 $oldPath = $env:PATH
+$oldEpoch = $env:SOURCE_DATE_EPOCH
+$oldRustFlags = $env:CARGO_ENCODED_RUSTFLAGS
 try {
+    # 固定 AV3A 的链接时间，避免 Rust 的诊断字符串收录个人目录。分隔符保留路径里的空格。
+    $env:SOURCE_DATE_EPOCH = [string]$manifest.source_date_epoch
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $env:CARGO_ENCODED_RUSTFLAGS = @(
+        "--remap-path-prefix=$repoRoot=/vanta/source"
+        "--remap-path-prefix=$cargoHome=/vanta/cargo"
+        "--remap-path-prefix=$buildRootFull=/vanta/buildroot"
+        # GNU 链接器生成的 COFF 私有符号次序不稳定。发布库保留 PE 导出表和展开信息。
+        '-Cstrip=symbols'
+    ) -join [char]31
     & (Join-Path $overlays 'av3a/build-runtime.ps1') -GccBin (Join-Path $ucrt 'bin') -OutputDir $av3Build -TargetDir (Join-Path $av3Build 'target')
     & (Join-Path $overlays 'vst3/build-host.ps1') -ToolchainRoot $ucrt -SdkRoot (Join-Path $repoRoot 'tools/core-build/vendor/vst3-pluginterfaces') -OutputDir $hostBuild
     & (Join-Path $overlays 'tvled/build.ps1') -Compiler (Join-Path $ucrt 'bin/g++.exe') -BuildDir $tvBuild
 } finally {
     $env:PATH = $oldPath
+    $env:SOURCE_DATE_EPOCH = $oldEpoch
+    $env:CARGO_ENCODED_RUSTFLAGS = $oldRustFlags
 }
 foreach ($module in 'vst3','tvled','av3a') {
     New-Item -ItemType Directory -Path (Join-Path $buildRootFull "dist/runtimes/$module") -Force | Out-Null
@@ -322,12 +336,15 @@ if ($LASTEXITCODE -ne 0) {
 $canonicalMapped = $true
 $oldMSystem = $env:MSYSTEM
 $oldChere = $env:CHERE_INVOKING
+$oldUcrt = $env:VANTA_UCRT_ROOT
 try {
     $canonicalRootPosix = (& $bash -lc "cygpath -u 'V:/'").Trim()
     if (-not $canonicalRootPosix) {
         throw '固定构建盘符 V: 的 cygpath 转换失败'
     }
     $env:VANTA_BUILD_ROOT = $canonicalRootPosix
+    # 保留调用方传入的无空格盘符。MSYS2 从 /ucrt64 反查时会展开 subst 的物理路径。
+    $env:VANTA_UCRT_ROOT = $ucrt.Replace('\', '/')
     $env:MSYSTEM = $manifest.msystem
     $env:CHERE_INVOKING = '1'
     & $bash -lc "cd `"`$VANTA_BUILD_ROOT`" && bash `"`$VANTA_BUILD_REPO/tools/core-build/scripts/compile-core.sh`" `"`$VANTA_BUILD_REPO`" `"`$VANTA_BUILD_ROOT`" $Jobs $($manifest.source_date_epoch)"
@@ -335,6 +352,7 @@ try {
         throw '核心编译失败'
     }
 } finally {
+    $env:VANTA_UCRT_ROOT = $oldUcrt
     $env:MSYSTEM = $oldMSystem
     $env:CHERE_INVOKING = $oldChere
     if ($canonicalMapped) {

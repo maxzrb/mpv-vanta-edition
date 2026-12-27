@@ -1,0 +1,8 @@
+d3d11-sdr white=100>200>100 response=True endpoints=True linear=True restored=True
+d3d11-sdr changes=3 fixed=3 ramp=True cuts=2 outside=True
+d3d11-acm white=100>200>100 response=True endpoints=True linear=True restored=True
+d3d11-acm changes=3 fixed=3 ramp=True cuts=2 outside=True
+vulkan-sdr white=100>200>100 response=True endpoints=True linear=True restored=True
+vulkan-sdr changes=3 fixed=3 ramp=True cuts=2 outside=True
+vulkan-acm white=100>200>100 response=True endpoints=True linear=True restored=True
+vulkan-acm changes=3 fixed=3 ramp=True cuts=2 outside=True

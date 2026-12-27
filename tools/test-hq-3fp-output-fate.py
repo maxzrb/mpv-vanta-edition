@@ -199,20 +199,39 @@ def measure(backend, path, executable, display):
             assert reply['error'] == 'success', reply
             result['desktop_sdr'] = [auto, read_desktop_sdr(p, probe, path, backend)]
         if path.stem == 'hdr10plus-sequence':
-            assert backend == 'd3d11' and display['hdr']
-            signals, calls = [], []
-            for i in range(len(SAMPLE['scene_signal_maxscl'])):
+            signals, calls, peaks = [], [], []
+            for i, maxscl in enumerate(SAMPLE['scene_signal_maxscl']):
                 deadline = time.monotonic() + 8
                 p.command('set_property', 'pause', False)
                 while (p.get('time-pos') or 0) < i + .45:
                     assert time.monotonic() < deadline, (path, i)
                     time.sleep(.02)
                 p.command('set_property', 'pause', True)
+                if not display['hdr']:
+                    # HDR10+ 的 MaxSCL 单位为 0.1 nit。状态页应该跟随原始场景变化，
+                    # 即使 HDR 交换链对小幅信令变化做了抑制，也不能丢掉这次 SDR 更新。
+                    while True:
+                        target = p.get('video-target-params') or {}
+                        current = p.get('user-data/color-target') or {}
+                        reported = current.get('actual_target') or {}
+                        if all(node.get('hq-peak-origin') == 'hdr10plus' and
+                               abs(node.get('hq-source-peak', 0) - maxscl / 10) < .001
+                               for node in (target, reported)):
+                            break
+                        assert time.monotonic() < deadline, (i, target, reported)
+                        time.sleep(.01)
+                    assert current['actual_settings'] == state['actual_settings']
+                    assert current['reference_control'] == state['reference_control']
+                    peaks.append(round(reported['hq-source-peak'], 3))
+                    continue
                 meta = probe.read(p).meta
                 signals.append(meta['hdr_metadata'])
                 calls.append(meta['hdr_metadata_calls'])
-            result['scene_signals'] = signals
-            result['scene_call_offsets'] = [count - calls[0] for count in calls]
+            if display['hdr']:
+                result['scene_signals'] = signals
+                result['scene_call_offsets'] = [count - calls[0] for count in calls]
+            else:
+                result['reported_scene_peaks'] = peaks
         if acm and path.stem == 'rec709-12':
             result['gray_steps'] = [frame.pixel(i * 64 + 32, 8)[:3] for i in range(4)]
     finally:
@@ -343,6 +362,14 @@ def main():
             failures = [(x, y, limit) for (x, y), limit in zip(pairs, limits, strict=True)
                         if abs(x - y) > limit]
             results[label] = dict(max_error=max(abs(x - y) for x, y in pairs), failures=failures, **actual)
+    if not names or 'hdr10plus-sequence' in names:
+        for backend in backends:
+            for route in ('sdr', 'acm'):
+                if route not in routes:
+                    continue
+                report = measure(backend, dynamic['hdr10plus-sequence'], args.mpv, SAMPLE[f'{route}_display'])
+                assert report['reported_scene_peaks'] == [v / 10 for v in SAMPLE['scene_signal_maxscl']]
+                results[f'{backend} {route} scene-report'] = dict(failures=[], **report)
     if 'hdr' in routes and 'd3d11' in backends:
         sequence = measure('d3d11', dynamic['hdr10plus-sequence'], args.mpv, SAMPLE['hdr_display'])
         expected_cll = reference['scene_signal_cll']

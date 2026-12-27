@@ -8,19 +8,23 @@ const videoTextures = new Map();
 const videoViews = {direct: 0, copy: 0, last: null};
 let chains = 0, factories = 0, presents = 0, submitted = 0;
 const colorSpaces = new Map();
+const dxgiPaths = new Map();
 const hdrMetadata = new Map();
 const masteringXY = new Map();
 const hdrMetadataCalls = new Map();
 function method(object, index) { return object.readPointer().add(index * Process.pointerSize).readPointer(); }
 function call(object, index, result, args) { return new NativeFunction(method(object, index), result, ['pointer', ...args]); }
 function release(object) { if (object && !object.isNull()) call(object, 2, 'uint', [])(object); }
-function capture(chain, id) {
+function capture(chain, id, texture = null) {
     let source = null, device = null, context = null, staging = null, mapped = false;
     try {
         const iid = Memory.alloc(16);
         iid.writeByteArray([0xf2,0xaa,0x15,0x6f,0x08,0xd2,0x89,0x4e,0x9a,0xb4,0x48,0x95,0x35,0xd3,0x4f,0x9c]);
         const output = Memory.alloc(Process.pointerSize);
-        if (call(chain, 9, 'int', ['uint','pointer','pointer'])(chain, 0, iid, output) !== 0)
+        if (texture) {
+            if (call(texture, 0, 'int', ['pointer','pointer'])(texture, iid, output) !== 0)
+                throw new Error('呈现纹理 QueryInterface 失败');
+        } else if (call(chain, 9, 'int', ['uint','pointer','pointer'])(chain, 0, iid, output) !== 0)
             throw new Error('交换链 GetBuffer 失败');
         source = output.readPointer();
         const desc = Memory.alloc(44);
@@ -44,18 +48,21 @@ function capture(chain, id) {
         const stride = map.add(8).readU32();
         if (stride * height > 67108864) throw new Error('诊断数据大小超限');
         const bytes = map.readPointer().readByteArray(stride * height);
-        send({capture: id, submitted, width, height, format, stride, color_space:colorSpaces.get(chain.toString()),
+        send({capture: id, submitted, width, height, format, stride, color_space: texture ? presentation.color : colorSpaces.get(chain.toString()),
+            presentation: texture ? 'displayable' : dxgiPaths.get(chain.toString()),
             hdr_metadata: hdrMetadata.get(chain.toString()),
             mastering_xy: masteringXY.get(chain.toString()),
             hdr_metadata_calls: hdrMetadataCalls.get(chain.toString()),
-            video_views: videoViews, textures: textures.slice(-120), scope: '实际交换链呈现前原始存储值；非DWM或面板输出'}, bytes);
+            video_views: videoViews, textures: textures.slice(-120), scope: '实际呈现前原始存储值；非DWM或面板输出'}, bytes);
     } catch (e) { send({capture: id, error: String(e)}); }
     finally {
         if (mapped) call(context, 15, 'void', ['pointer','uint'])(context, staging, 0);
         release(staging); release(context); release(device); release(source);
     }
 }
-function watchChain(object) {
+function watchChain(object, factoryIndex) {
+    const path = factoryIndex === 24 ? 'dcomp' : 'dxgi';
+    dxgiPaths.set(object.toString(), path);
     chains++;
     colorSpaces.set(object.toString(),0);
     hdrMetadata.delete(object.toString());
@@ -65,6 +72,7 @@ function watchChain(object) {
     guid.writeByteArray([0xdb,0x9b,0xd9,0x94,0xf8,0xf1,0xb0,0x4a,0xb2,0x36,0x7d,0xa0,0x17,0x0e,0xda,0xb1]);
     if (call(object,0,'int',['pointer','pointer'])(object,guid,output)===0) {
         const chain3=output.readPointer(), address=method(chain3,38), key='color:'+address;
+        dxgiPaths.set(chain3.toString(), path);
         if (!seen.has(key)) {
             seen.add(key);
             Interceptor.attach(address,{onEnter(args) {this.object=args[0].toString();this.color=args[1].toUInt32();},
@@ -156,11 +164,82 @@ function watchFactory(object) {
         const address = method(index === 10 ? object : modern, index), key = 'factory:' + address;
         if (seen.has(key)) continue; seen.add(key);
         Interceptor.attach(address, {onEnter(args) { this.output = args[outputIndex]; },
-            onLeave(result) { if (result.toInt32() === 0 && !this.output.isNull()) watchChain(this.output.readPointer()); }});
+            onLeave(result) { if (result.toInt32() === 0 && !this.output.isNull()) watchChain(this.output.readPointer(), index); }});
     }
     release(modern);
 }
+// 播放器一次只使用一个呈现管理器和一个表面。按注册关系读取当前帧，
+// 重建时丢弃旧指针，不能把后备交换链误记为独立翻转的输出。
+let presentation = null;
+function watchPresentation(factory) {
+    function watch(object, index, name, callbacks) {
+        const address = method(object, index), key = 'ipm:' + name + ':' + address;
+        if (seen.has(key)) return;
+        seen.add(key);
+        Interceptor.attach(address, callbacks);
+    }
+    watch(factory, 5, 'manager', {
+        onEnter(args) { this.output = args[1]; },
+        onLeave(hr) {
+            if (hr.toInt32() !== 0) return;
+            const manager = this.output.readPointer();
+            presentation = {manager, buffers: new Map(), surface: null, color: null, texture: null};
+            watch(manager, 3, 'add', {
+                onEnter(args) {
+                    this.owner = args[0];
+                    this.texture = args[1];
+                    this.output = args[2];
+                },
+                onLeave(hr) {
+                    if (hr.toInt32() === 0 && this.owner.equals(presentation.manager))
+                        presentation.buffers.set(this.output.readPointer().toString(), this.texture);
+                },
+            });
+            watch(manager, 4, 'surface', {
+                onEnter(args) { this.owner = args[0]; this.output = args[2]; },
+                onLeave(hr) {
+                    if (hr.toInt32() !== 0 || !this.owner.equals(presentation.manager)) return;
+                    const surface = this.output.readPointer();
+                    presentation.surface = surface;
+                    presentation.texture = presentation.color = null;
+                    watch(surface, 4, 'buffer', {
+                        onEnter(args) { this.owner = args[0]; this.buffer = args[1].toString(); },
+                        onLeave(hr) {
+                            if (hr.toInt32() === 0 && presentation.surface && this.owner.equals(presentation.surface))
+                                presentation.texture = presentation.buffers.get(this.buffer);
+                        },
+                    });
+                    watch(surface, 5, 'space', {
+                        onEnter(args) { this.owner = args[0]; this.space = args[1].toUInt32(); },
+                        onLeave(hr) {
+                            if (hr.toInt32() === 0 && presentation.surface && this.owner.equals(presentation.surface))
+                                presentation.color = this.space;
+                        },
+                    });
+                },
+            });
+            watch(manager, 9, 'present', {onEnter(args) {
+                if (!args[0].equals(presentation.manager) || !presentation.texture) return;
+                presents++;
+                submitted++;
+                presentedChain = null;
+                if (requested !== null) {
+                    const id = requested;
+                    requested = null;
+                    capture(args[0], id, presentation.texture);
+                }
+            }});
+        },
+    });
+}
 Process.attachModuleObserver({onAdded(module) {
+    if (module.name.toLowerCase() === 'dcomp.dll') {
+        const address = module.findExportByName('CreatePresentationFactory');
+        if (address) Interceptor.attach(address, {
+            onEnter(args) { this.output = args[2]; },
+            onLeave(hr) { if (hr.toInt32() === 0) watchPresentation(this.output.readPointer()); },
+        });
+    }
     if (module.name.toLowerCase() === 'dxgi.dll') {
         for (const name of ['CreateDXGIFactory','CreateDXGIFactory1','CreateDXGIFactory2']) {
             const address = module.findExportByName(name); if (!address) continue;

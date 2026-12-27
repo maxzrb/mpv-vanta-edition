@@ -1,0 +1,14 @@
+default compat
+title compat 视频 > 播放性能 > 呈现方式 > 兼容播放
+title auto 视频 > 播放性能 > 呈现方式 > 自动
+title ipm 视频 > 播放性能 > 呈现方式 > IPresentationManager [WIN11+]
+title dcomp 视频 > 播放性能 > 呈现方式 > DirectComposition
+menu ipm
+menu dcomp
+menu compat
+menu auto
+restart auto
+local dcomp
+restore auto
+commandline ipm
+saved auto

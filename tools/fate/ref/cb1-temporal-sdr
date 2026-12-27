@@ -1,0 +1,4 @@
+sdr-100 input-changes=3 identical=3 ramp=True cuts=2 outside=True
+sdr-200 input-changes=3 identical=3 ramp=True cuts=2 outside=True
+cb1-fidelity unchanged=64/64
+cb1-cm4 unchanged=64/64

@@ -1,0 +1,91 @@
+diff --git a/src/shaders.h b/src/shaders.h
+--- a/src/shaders.h
++++ b/src/shaders.h
+@@ -26,6 +26,11 @@
+ #include "gpu.h"
+
+ #include <libplacebo/shaders.h>
++
++// 只由渲染器为 HQ 主图请求输入居中，不改变公开解码接口、字幕或叠加层。
++struct pl_color_decode_args;
++void sh_decode_color(pl_shader sh, const struct pl_color_decode_args *args,
++                     bool center_yuv);
+
+ // This represents an identifier (e.g. name of function, uniform etc.) for
+ // a shader resource. Not human-readable.
+diff --git a/src/renderer.c b/src/renderer.c
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -2194,12 +2194,13 @@
+             }
+         }
+ #endif
+-        pl_shader_decode_color_ex(sh, pl_color_decode_args(
++        const struct pl_color_map_params *map = params->color_map_params;
++        sh_decode_color(sh, pl_color_decode_args(
+             .repr              = &pass->img.repr,
+             .primaries         = pass->img.color.primaries,
+             .color_adjustment  = params->color_adjustment,
+             .enhancement_layer = el_sh,
+-        ));
++        ), map && map->vanta_3fp_color && !params->cb1_tone_map);
+         pl_dispatch_abort(rr->dp, &el_sh);
+     }
+
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -422,6 +422,12 @@
+ void pl_shader_decode_color_ex(pl_shader sh,
+                                const struct pl_color_decode_args *args)
+ {
++    sh_decode_color(sh, args, false);
++}
++
++void sh_decode_color(pl_shader sh, const struct pl_color_decode_args *args,
++                     bool center_yuv)
++{
+     struct pl_color_repr *repr = args->repr;
+     const struct pl_color_adjustment *params = args->color_adjustment;
+
+@@ -456,6 +462,23 @@
+     }
+
+     enum pl_color_system orig_sys = repr->sys;
++    // M * YCbCr + c 中各行偏置的舍入不同，会使中性灰在 FP16 边界分成两色。
++    // 限幅 YCbCr 先减去相当于 8 位 16、128、128 的偏置。全范围、亮度调节和特殊矩阵保留原式。
++    center_yuv = center_yuv && pl_color_levels_guess(repr) == PL_COLOR_LEVELS_LIMITED &&
++                 (!params || params->brightness == 0) &&
++                 (orig_sys == PL_COLOR_SYSTEM_BT_601 ||
++                  orig_sys == PL_COLOR_SYSTEM_BT_709 ||
++                  orig_sys == PL_COLOR_SYSTEM_SMPTE_240M ||
++                  orig_sys == PL_COLOR_SYSTEM_BT_2020_NC);
++    float origin[3];
++    if (center_yuv) {
++        struct pl_color_repr copy = *repr;
++        int depth;
++        float scale = pl_color_repr_code_scale(&copy, &depth);
++        float mid = ldexpf(1.0f, depth - 1) / scale;
++        origin[0] = mid / 8;
++        origin[1] = origin[2] = mid;
++    }
+     pl_transform3x3 tr = pl_color_repr_decode_ex(repr, pl_color_repr_decode_params(
+         .adjustment = params,
+         .primaries  = args->primaries,
+@@ -469,10 +492,14 @@
+
+         ident_t cmat_c = sh_var(sh, (struct pl_shader_var) {
+             .var  = pl_var_vec3("cmat_c"),
+-            .data = tr.c,
++            .data = center_yuv ? origin : tr.c,
+         });
+
+-        GLSL("color.rgb = "$" * color.rgb + "$"; \n", cmat, cmat_c);
++        if (center_yuv) {
++            GLSL("color.rgb = "$" * (color.rgb - "$"); \n", cmat, cmat_c);
++        } else {
++            GLSL("color.rgb = "$" * color.rgb + "$"; \n", cmat, cmat_c);
++        }
+     }
+
+     switch (orig_sys) {

@@ -41,25 +41,16 @@ local function format_rate(bits_per_second)
 end
 
 -- 实时码率：视频 + 音频（mpv 实时属性）
-local function read_live_bitrate()
-	local video = mp.get_property_number('video-bitrate', 0)
-	local audio = mp.get_property_number('audio-bitrate', 0)
-	local bitrate = (video or 0) + (audio or 0)
+local function read_live_bitrate(rates)
+	local bitrate = (rates['video-bitrate'] or 0) + (rates['audio-bitrate'] or 0)
 	if bitrate > 0 then return bitrate end
 	-- 兜底：当前视频/音频轨道 demux 码率求和
-	local vtrack = mp.get_property_native('current-tracks/video', {})
-	local atrack = mp.get_property_native('current-tracks/audio', {})
-	local vbr = type(vtrack) == 'table' and tonumber(vtrack['demux-bitrate']) or 0
-	local abr = type(atrack) == 'table' and tonumber(atrack['demux-bitrate']) or 0
-	bitrate = (vbr or 0) + (abr or 0)
-	if bitrate > 0 then return bitrate end
-	return 0
+	return (rates['current-tracks/video'] or 0) + (rates['current-tracks/audio'] or 0)
 end
 
 -- 平均码率：文件总大小 / 时长（含音频及全部封装数据）
-local function read_average_bitrate()
-	local size = mp.get_property_number('file-size', 0)
-	local duration = mp.get_property_number('duration', 0)
+local function read_average_bitrate(rates)
+	local size, duration = rates['file-size'] or 0, rates.duration or 0
 	if size > 0 and duration > 0 then return size * 8 / duration end
 	return 0
 end
@@ -110,9 +101,9 @@ local function smooth_bitrate(filter, target)
 	return filter.display
 end
 
-local function read_bitrate(mode, filter)
+local function read_bitrate(mode, filter, rates)
 	-- 返回格式化字符串与是否为平均值，标签随实际数据源显示
-	local live, avg = read_live_bitrate(), read_average_bitrate()
+	local live, avg = read_live_bitrate(rates), read_average_bitrate(rates)
 	local bitrate, is_avg
 	if mode == 'avg' and avg > 0 then
 		bitrate, is_avg = avg, true
@@ -131,10 +122,10 @@ local function read_bitrate(mode, filter)
 	return '', false
 end
 
-local function read_network_speed()
+local function read_network_speed(rates)
 	-- 使用 mpv 的解复用状态，而非从路径文本推断网络媒体。
-	if mp.get_property_native('demuxer-via-network', false) ~= true then return '' end
-	local bytes = mp.get_property_number('cache-speed', 0)
+	if not rates['demuxer-via-network'] then return '' end
+	local bytes = rates['cache-speed'] or 0
 	if bytes <= 0 then return '' end
 	if bytes >= 1024 * 1024 then return string.format('↓ %.1f MB/s', bytes / 1024 / 1024) end
 	return string.format('↓ %d KB/s', math.floor(bytes / 1024 + 0.5))
@@ -151,8 +142,7 @@ local function append(parts, text, tone, group, compact_before)
 	end
 end
 
-local function build_segments(mode, filter, info)
-	if not info.video_present then return {} end
+local function media_segments(info, passthrough)
 	local parts = {}
 	-- 硬解/软解放在最前，一眼确认当前解码状态
 	if info.hwdec == 'HW' then
@@ -172,11 +162,14 @@ local function build_segments(mode, filter, info)
 		append(parts, info.audio_codec, 'primary', 'audio')
 		append(parts, info.audio_layout, 'muted', 'audio')
 	end
-	local output_format = mp.get_property('audio-out-params/format', ''):lower()
-	if output_format:find('spdif-', 1, true) == 1 then
+	if passthrough then
 		append(parts, '源码直通', 'hero', 'audio', true)
 	end
-	local bitrate, is_avg = read_bitrate(mode, filter)
+	return parts
+end
+
+local function rate_segments(bitrate, is_avg, network)
+	local parts = {}
 	if bitrate ~= '' then
 		append(parts, is_avg and '平均码率' or '实时码率', 'muted', 'throughput')
 		append(parts, bitrate, 'primary', 'throughput', true)
@@ -184,7 +177,6 @@ local function build_segments(mode, filter, info)
 		parts[#parts - 1].click_target = 'bitrate'
 		parts[#parts].click_target = 'bitrate'
 	end
-	local network = read_network_speed()
 	if network ~= '' then
 		append(parts, '网络', 'muted', 'throughput')
 		append(parts, network, 'primary', 'throughput', true)
@@ -192,110 +184,94 @@ local function build_segments(mode, filter, info)
 	return parts
 end
 
--- 参考版胶囊渲染：按视觉分组（硬解+画面归 picture），hero/primary/muted 三档配色
-local function render_segments(ass, x, y, segments, visibility, max_width, scale)
-	local size = round(MEDIA_INFO_FONT_SIZE * scale)
-	local item_gap = round(12 * scale)
-	local compact_gap = round(5 * scale)
-	local capsule_gap = round(7 * scale)
-	local capsule_padding = round(9 * scale)
-	local capsule_height = round(MEDIA_INFO_CAPSULE_HEIGHT * scale)
-	local capsule_radius = round(5 * scale)
-	local cursor_x = x
-	local max_x = max_width and (x + max_width) or display.width
+-- 只沿用上一轮同位置、同文字和字重的测量。数字持续变化时也不会积累历史记录。
+local function prepare_item(segment, scale, base_opts, previous)
+	if previous and previous.text == segment.text and previous.tone == segment.tone then return previous end
+	local opts, opacity = table_assign({}, base_opts), 0.98
+	if segment.tone == 'hero' then
+		opts.color = config.color.match or config.color.accent or fg
+		opts.bold, opacity = true, 0.92
+	elseif segment.tone == 'primary' then
+		opts.bold, opacity = true, 1
+	elseif segment.tone == 'muted' then
+		opts.color = config.color.time_current or bgt
+		opacity = 0.90
+	end
+	if segment.text:match('^[%w%s%./%-]+$') then
+		opts.spacing = MEDIA_INFO_LETTER_SPACING * scale
+	end
+	local width = text_width(segment.text, opts)
+	if opts.spacing then width = width + math.max(0, #segment.text - 1) * opts.spacing end
+	return {text = segment.text, tone = segment.tone, opts = opts, width = width, opacity = opacity}
+end
+
+-- 胶囊分组、字号和文字宽度只依赖内容与样式，移动和渐隐仅需重画。
+local function prepare_groups(segments, scale, previous)
+	local item_gap, compact_gap = round(12 * scale), round(5 * scale)
 	local base_opts = {
-		size = size,
+		size = round(MEDIA_INFO_FONT_SIZE * scale),
 		color = config.color.menu_text or config.color.time_current or bgt,
-		opacity = visibility * 0.98,
 		-- 描边保持与底栏按钮相同的 DPI 线宽，不叠加窄窗口压缩。
 		border = math.max(1, options.text_border * state.scale),
 		border_color = bg,
 		shadow = 0,
 		bold = false,
 	}
-	local hero_accent = config.color.match or config.color.accent or fg
-	-- 记录可点击文本（如码率）的命中区域，供 render 注册鼠标事件
-	local click_hits = {}
-	local function visual_group(segment)
-		local group = segment.group or segment.tone or 'base'
-		if group == 'decode' or group == 'picture' then return 'picture' end
-		return group
-	end
-
 	local groups = {}
 	for _, segment in ipairs(segments) do
-		local text = segment.text or ''
-		if text ~= '' then
-			local key = visual_group(segment)
-			local group = groups[#groups]
-			if not group or group.key ~= key then
-				group = {key = key, segments = {}}
-				groups[#groups + 1] = group
-			end
-			group.segments[#group.segments + 1] = segment
+		local key = segment.group == 'decode' and 'picture' or segment.group
+		local group = groups[#groups]
+		if not group or group.key ~= key then
+			group = {key = key, width = 0, items = {}}
+			groups[#groups + 1] = group
 		end
+		if segment.tone == 'hero' then group.hero = true end
+		local prior = previous and previous[#groups]
+		local index = #group.items + 1
+		local item = prepare_item(segment, scale, base_opts, prior and prior.items[index])
+		item.gap = index == 1 and 0 or (segment.compact_before and compact_gap or item_gap)
+		item.click_target = segment.click_target
+		group.items[index] = item
+		group.width = group.width + item.gap + item.width
 	end
+	return groups
+end
 
+local function render_groups(ass, x, y, groups, visibility, max_x, scale, start_x)
+	local capsule_gap = round(7 * scale)
+	local capsule_padding = round(9 * scale)
+	local capsule_height = round(MEDIA_INFO_CAPSULE_HEIGHT * scale)
+	local capsule_radius = round(5 * scale)
+	local cursor_x, click_hits = start_x or x, {}
+	local hero_accent = config.color.match or config.color.accent or fg
 	for _, group in ipairs(groups) do
-		local content_width = 0
-		local prepared = {}
-		local hero_group = false
-		for index, segment in ipairs(group.segments) do
-			local text_opts = table_assign({}, base_opts)
-			if segment.tone == 'hero' then
-				hero_group = true
-				text_opts.color = config.color.match or hero_accent
-				text_opts.opacity = visibility * 0.92
-				text_opts.bold = true
-			elseif segment.tone == 'primary' then
-				text_opts.opacity = visibility
-				text_opts.bold = true
-			elseif segment.tone == 'muted' then
-				text_opts.color = config.color.time_current or bgt
-				text_opts.opacity = visibility * 0.90
-			end
-			if segment.text:match('^[%w%s%./%-]+$') then
-				text_opts.spacing = MEDIA_INFO_LETTER_SPACING * scale
-			end
-			local width = text_width(segment.text, text_opts)
-			if text_opts.spacing then width = width + math.max(0, #segment.text - 1) * text_opts.spacing end
-			local gap_before = segment.compact_before and compact_gap or item_gap
-			prepared[#prepared + 1] = {
-				segment = segment,
-				opts = text_opts,
-				width = width,
-				gap_before = gap_before,
-			}
-			if index > 1 then content_width = content_width + gap_before end
-			content_width = content_width + width
-		end
-
-		local capsule_width = content_width + capsule_padding * 2
+		local capsule_width = group.width + capsule_padding * 2
 		local leading_gap = cursor_x > x and capsule_gap or 0
-		if cursor_x + leading_gap + capsule_width > max_x then break end
+		if cursor_x + leading_gap + capsule_width > max_x then return cursor_x, click_hits, false end
 		cursor_x = cursor_x + leading_gap
 
 		ass:rect(cursor_x, y - capsule_height / 2, cursor_x + capsule_width, y + capsule_height / 2, {
 			color = config.color.menu_background or bg,
 			border = math.max(0.75, 0.85 * scale),
-			border_color = hero_group and hero_accent
+			border_color = group.hero and hero_accent
 				or config.color.menu_foreground or config.color.timeline_track or fg,
 			opacity = {
 				main = visibility * 0.38,
-				border = visibility * (hero_group and 0.54 or 0.44),
+				border = visibility * (group.hero and 0.54 or 0.44),
 			},
 			radius = capsule_radius,
 		})
 
 		local text_x = cursor_x + capsule_padding
-		for index, item in ipairs(prepared) do
-			if index > 1 then text_x = text_x + item.gap_before end
+		for _, item in ipairs(group.items) do
+			text_x = text_x + item.gap
+			item.opts.opacity = visibility * item.opacity
 			local item_x0 = text_x
-			ass:txt(text_x, y, 4, item.segment.text, item.opts)
+			ass:txt(text_x, y, 4, item.text, item.opts)
 			text_x = text_x + item.width
 			-- 同一 click_target 的连续文本合并为一个命中区（码率标签 + 数值）
-			if item.segment.click_target then
-				local target = item.segment.click_target
+			if item.click_target then
+				local target = item.click_target
 				local hit = click_hits[target]
 				if not hit then
 					hit = {
@@ -313,7 +289,7 @@ local function render_segments(ass, x, y, segments, visibility, max_width, scale
 
 		cursor_x = cursor_x + capsule_width
 	end
-	return click_hits, math.max(0, cursor_x - x)
+	return cursor_x, click_hits, true
 end
 
 function MediaInfo:new() return Class.new(self) --[[@as MediaInfo]] end
@@ -325,6 +301,10 @@ function MediaInfo:init()
 	})
 	-- 码率显示模式：'live' 实时码率 / 'avg' 平均码率，点击胶囊文本循环切换
 	self.bitrate_mode = 'live'
+	self.toggle_bitrate = function()
+		self.bitrate_mode = self.bitrate_mode == 'avg' and 'live' or 'avg'
+		request_render()
+	end
 	-- 记录本帧实际绘制的胶囊范围，供速度滑块做碰撞检测
 	self.layout_x, self.layout_y, self.layout_width = 0, 0, 0
 	-- 实时码率平滑滤波器状态：value=内部跟踪值，display=实际显示值，mean=短期平均
@@ -350,15 +330,54 @@ function MediaInfo:init()
 	end)
 	for _, property in ipairs({
 		'hwdec-current', 'video-frame-info/interlaced', 'video-codec',
-		'estimated-vf-fps', 'container-fps',
-		'audio-codec', 'audio-params', 'audio-channels', 'audio-out-params/format',
-		'current-tracks/video', 'current-tracks/audio', 'track-list', 'vid', 'aid',
+		'audio-codec', 'audio-params', 'audio-channels', 'track-list', 'vid', 'aid',
 	}) do
 		self:observe_mp_property(property, 'native', refresh)
 	end
-	-- 实时码率与下载速度独立刷新，保留原有平滑和点击切换方式。
-	for _, property in ipairs({'video-bitrate', 'audio-bitrate', 'cache-speed', 'demuxer-via-network'}) do
-		self:observe_mp_property(property, 'native', refresh_visible)
+	-- 观察器提供初值和后续变化。动画逐帧做平滑，不必反复跨脚本读取相同数值。
+	local rates = {network = ''}
+	self.rates = rates
+	-- 帧率单独刷新。可变帧率的微小波动不影响格式、色域或音频轨道。
+	local function update_fps(name, value)
+		rates[name] = value
+		local info = self.media_info
+		if self.media_info_dirty or not info then return end
+		local fps, label = MediaFormatInfo.frame_rate(rates['estimated-vf-fps'], rates['container-fps'])
+		info.fps = fps
+		if label ~= info.fps_label then
+			info.fps_label = label
+			self.render_cache = nil
+			refresh_visible()
+		end
+	end
+	self:observe_mp_property('estimated-vf-fps', 'native', update_fps)
+	self:observe_mp_property('container-fps', 'native', update_fps)
+	for _, property in ipairs({'current-tracks/video', 'current-tracks/audio'}) do
+		self:observe_mp_property(property, 'native', function(name, track)
+			rates[name] = type(track) == 'table' and tonumber(track['demux-bitrate']) or nil
+			refresh()
+		end)
+	end
+	self:observe_mp_property('audio-out-params/format', 'string', function(_, format)
+		rates.passthrough = (format or ''):lower():find('spdif-', 1, true) == 1
+		refresh_visible()
+	end)
+	for _, property in ipairs({'video-bitrate', 'audio-bitrate', 'cache-speed', 'demuxer-via-network',
+		'file-size', 'duration'}) do
+		self:observe_mp_property(property, 'native', function(name, value)
+			rates[name] = value
+			-- 始终保存最新值。只在可能影响当前显示内容时才唤醒渲染器。
+			if name == 'cache-speed' or name == 'demuxer-via-network' then
+				local network = read_network_speed(rates)
+				if network == rates.network then return end
+				rates.network = network
+			elseif name == 'file-size' or name == 'duration' then
+				if self.bitrate_mode == 'live' and read_live_bitrate(rates) > 0 then return end
+			elseif self.bitrate_mode == 'avg' and read_average_bitrate(rates) > 0 then
+				return
+			end
+			refresh_visible()
+		end)
 	end
 	self:register_mp_event('file-loaded', function()
 		last_params = nil
@@ -372,8 +391,15 @@ function MediaInfo:init()
 	self:register_mp_event('video-reconfig', refresh)
 end
 
-function MediaInfo:on_display() request_render() end
-function MediaInfo:on_options() request_render() end
+function MediaInfo:on_display()
+	self.render_cache = nil
+	request_render()
+end
+
+function MediaInfo:on_options()
+	self.render_cache = nil
+	request_render()
+end
 
 -- 鼠标 Y 轴靠近进度条时与速度滑块同步渐隐（避免遮挡悬停信息），
 -- 鼠标位于胶囊或双行后的速度滑块区域内保持可见，不影响交互
@@ -448,37 +474,56 @@ function MediaInfo:render()
 		self.media_info = MediaFormatInfo.collect()
 		self.media_info_dirty = false
 	end
-	local segments = build_segments(self.bitrate_mode, self.bitrate_filter, self.media_info)
-	if #segments == 0 then
+	local mi_y = self:get_center_y()
+	if not self.media_info.video_present or not mi_y then
 		self.layout_width = 0
 		return
 	end
 
+	-- 仍按时间更新平滑值。可见文字或样式变化时才重新排版，渐隐和移动仍逐帧更新。
+	local bitrate, is_avg = read_bitrate(self.bitrate_mode, self.bitrate_filter, self.rates)
+	local network = self.rates.network
 	local scale = get_controls_scale()
-	local ass = assdraw.ass_new()
-
-	local mi_y = self:get_center_y()
-	if not mi_y then
-		self.layout_width = 0
-		return ass
-	end
 	local timeline = Elements.timeline
-	local mi_x = timeline.ax
-
-	local click_hits, layout_width = render_segments(
-		ass, mi_x, mi_y, segments, visibility, timeline.bx - mi_x, scale
-	)
-	self.layout_x, self.layout_y, self.layout_width = mi_x, mi_y, layout_width
-
-	-- 码率胶囊点击：实时码率 / 平均码率 循环切换
-	local bitrate_hit = click_hits and click_hits.bitrate
-	if bitrate_hit then
-		cursor:zone('primary_click', bitrate_hit, function()
-			self.bitrate_mode = self.bitrate_mode == 'avg' and 'live' or 'avg'
-			request_render()
-		end)
+	local cache = self.render_cache
+	if not cache or cache.info ~= self.media_info or cache.passthrough ~= self.rates.passthrough
+		or cache.scale ~= scale or cache.dpi ~= state.scale or cache.colors ~= config.color then
+		cache = {
+			info = self.media_info, passthrough = self.rates.passthrough, colors = config.color,
+			scale = scale, dpi = state.scale,
+			groups = prepare_groups(media_segments(self.media_info, self.rates.passthrough), scale),
+		}
+		self.render_cache = cache
 	end
-	return ass
+	-- 码率和网络速度总在最后一组。数字变化只重排这一组，沿用前面胶囊的绘制结果。
+	if not cache.prefix or cache.x ~= timeline.ax or cache.right ~= timeline.bx or cache.y ~= mi_y
+		or cache.visibility ~= visibility then
+		cache.x, cache.right, cache.y, cache.visibility = timeline.ax, timeline.bx, mi_y, visibility
+		cache.prefix = assdraw.ass_new()
+		local edge, _, complete = render_groups(cache.prefix, cache.x, mi_y, cache.groups, visibility, cache.right, scale)
+		cache.edge, cache.complete, cache.ass = edge, complete, nil
+	end
+	if cache.bitrate ~= bitrate or cache.is_avg ~= is_avg or cache.network ~= network then
+		cache.bitrate, cache.is_avg, cache.network = bitrate, is_avg, network
+		cache.rates = prepare_groups(rate_segments(bitrate, is_avg, network), scale, cache.rates)
+		cache.ass = nil
+	end
+	if not cache.ass then
+		cache.ass, cache.width, cache.bitrate_hit = cache.prefix, cache.edge - cache.x, nil
+		-- 窄窗口一旦省略了媒体信息，其后的组也必须隐藏，不能留下上次的点击区。
+		if cache.complete and #cache.rates > 0 then
+			local tail = assdraw.ass_new()
+			local edge, hits = render_groups(tail, cache.x, mi_y, cache.rates, visibility, cache.right, scale, cache.edge)
+			if tail.text ~= '' then
+				tail.text = cache.prefix.text .. '\n' .. tail.text
+				cache.ass, cache.width, cache.bitrate_hit = tail, edge - cache.x, hits.bitrate
+			end
+		end
+	end
+	self.layout_x, self.layout_y, self.layout_width = cache.x, cache.y, cache.width
+	-- 鼠标命中区由 uosc 每帧重建，即使复用 ASS 也得注册。
+	if cache.bitrate_hit then cursor:zone('primary_click', cache.bitrate_hit, self.toggle_bitrate) end
+	return cache.ass
 end
 
 return MediaInfo

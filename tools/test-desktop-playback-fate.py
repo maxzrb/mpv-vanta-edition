@@ -2079,6 +2079,24 @@ def check(player, name, work, desktop, rounds, peers):
         elif name == 'cb1-controls':
             path = '画面 > 色彩'
             prefs = Path(player.get('config-dir')) / 'files/color-pipeline-preferences.json'
+            def verify_details(route, white):
+                cmd('set_property', 'user-data/quality-status', None)
+                cmd('script-message', 'show-color-status')
+                details = wait(player, 'user-data/quality-status', lambda d: d and d['view'] == 'quality-details')
+                titles = [item['title'] for item in details['items']]
+                assert '杜比视界防跳变　' + route in titles, titles
+                assert any(t.startswith(white) for t in titles), titles
+                assert not any('未报告 3FP' in t or '3FP SDR 映射目标' in t for t in titles), titles
+                if route == 'CB1':
+                    desktop_mode = player.get('user-data/display-color/mode')
+                    assert any(t.startswith('SDR ACM 输出归一化') for t in titles) == (desktop_mode == 'wcg'), titles
+                    if desktop_mode in ('wcg', 'hdr'):
+                        encoding = '线性 scRGB' if desktop_mode == 'wcg' else 'sRGB'
+                        assert 'CB1 参考曲线 Gamma 2.2，窗口交接 ' + encoding in titles, titles
+                    assert '场景亮度：CB1 使用当帧杜比元数据' in titles, titles
+                wait(player, MENU + 'type', 'quality-details')
+                close_menu()
+
             # 样片由 cb1-stability.mkv 原码流重复三次封装，P8.1 标记使静态滤镜实际参与切换。
             def verify_guard(enabled):
                 seek(1.125)
@@ -2109,7 +2127,7 @@ def check(player, name, work, desktop, rounds, peers):
             wait(player, 'video-target-params/cb1-mapping', 'sdr')
             wait(player, 'user-data/color-target/cb1_mapping', 'sdr')
             wait(player, 'cb1-stability', True)
-            select(path, 'CB1 防跳变')
+            select(path, '杜比视界防跳变')
             wait(player, 'cb1-stability', False)
             wait(player, 'user-data/color-target/cb1_stability', False)
             assert json.loads(prefs.read_text(encoding='utf-8'))['stability'] is False
@@ -2139,7 +2157,64 @@ def check(player, name, work, desktop, rounds, peers):
             wait(player, 'user-data/color-target/custom/dvmap', 'auto')
             wait(player, 'cb1-sdr', False)
             assert json.loads(prefs.read_text(encoding='utf-8'))['custom']['dvmap'] == 'auto'
-            stats.append('pipeline=hq>standard>cb1>hq>standard guard=off>on dvmap=auto curve=' + curve)
+            # 独立选择杜比引擎时，主模式、静态偏好与两套白位分别保留。
+            spec = CASES[name]
+            cmd('script-message', 'color-select', 'sdr')
+            cmd('script-message', 'reference-white-set', str(spec['hq_white']))
+            wait(player, 'hq-3fp-sdr-peak', spec['hq_white'])
+            cmd('script-message', 'color-custom', 'dvmap', 'cb1')
+            wait(player, 'video-target-params/cb1-mapping', 'sdr')
+            wait(player, 'user-data/dv-map/mode', 'dynamic')
+            cmd('script-message', 'cb1-option', 'black', str(spec['black']))
+            cmd('script-message', 'reference-white-set', str(spec['cb1_white']))
+            wait(player, 'user-data/color-target/reference_control/cb1', 'sdr')
+            wait(player, 'user-data/color-target/reference_control/value', spec['cb1_white'])
+            # 参考档决定调色曲线。交给 Windows 的编码取决于实际桌面状态。
+            desktop_mode = player.get('user-data/display-color/mode')
+            if desktop_mode in ('wcg', 'hdr'):
+                wait(player, 'cb1-sdr-white', spec['cb1_white'])
+                wait(player, 'user-data/color-target/reference_control/property', 'cb1-sdr-white')
+                if desktop_mode == 'wcg':
+                    wait(player, 'user-data/color-target/mode', 'sdr-acm')
+                    wait(player, 'target-peak', 80)
+                    wait(player, 'hdr-reference-white', 80)
+                    wait(player, 'video-target-params/gamma', 'scrgb')
+                    wait(player, 'video-target-params/pixelformat', 'rgba16hf')
+                else:
+                    wait(player, 'video-target-params/gamma', 'srgb')
+            else:
+                wait(player, 'hdr-reference-white', spec['cb1_white'])
+                wait(player, 'target-peak', spec['cb1_white'])
+                wait(player, 'target-trc', 'gamma2.2')
+            wait(player, 'target-contrast', 40000)
+            wait(player, 'video-target-params/dovi-stability', 'cb1')
+            verify_details('CB1', f"CB1 SDR 参考白：{spec['cb1_white']} nit")
+            cmd('script-message-to', 'uosc', 'reference-white-menu')
+            wait(player, MENU + 'type', 'cb1-settings')
+            close_menu()
+            saved = json.loads(prefs.read_text(encoding='utf-8'))
+            assert saved['pipeline'] == 'hq' and saved['custom']['sdr_white'] == spec['hq_white']
+            assert saved['cb1']['white'] == spec['cb1_white'] and saved['cb1']['black'] == spec['black']
+            cmd('script-message', 'color-custom', 'dvmap', 'auto')
+            wait(player, 'user-data/dv-map/mode', 'static')
+            wait(player, 'video-out-params/colormatrix', 'bt.2020-ncl')
+            wait(player, 'hq-3fp-sdr-peak', spec['hq_white'])
+            wait(player, 'video-target-params/dovi-stability', None)
+            cmd('script-message-to', 'dv_map', 'dynamic')
+            wait(player, 'video-out-params/colormatrix', 'dolbyvision')
+            wait(player, 'video-target-params/dovi-stability', 'hq')
+            wait(player, 'video-target-params/cb1-mapping', None)
+            verify_details('HQ 转 SDR', f"杜比视界→SDR 映射白：{spec['hq_white']} nits")
+            select(path, '杜比视界防跳变')
+            wait(player, 'cb1-stability', False)
+            wait(player, 'video-target-params/dovi-stability', None)
+            cmd('keypress', 'ENTER')
+            wait(player, 'video-target-params/dovi-stability', 'hq')
+            close_menu()
+            cmd('script-message-to', 'dv_map', 'static')
+            wait(player, 'user-data/dv-map/mode', 'static')
+            stats.append('pipeline=hq>standard>cb1>hq>standard>hq guard=off>on dvmap=auto curve=' + curve
+                         + ' white=175>200>175 contrast=40000 guard-route=cb1>none>hq>none>hq details=cb1+hq')
         elif name == 'cb1-preferences':
             wait(player, 'cb1-stability', False)
             wait(player, 'user-data/color-target/cb1_stability', False)
@@ -2332,6 +2407,11 @@ def check(player, name, work, desktop, rounds, peers):
             import win32file
             prefs = Path(player.get('config-dir')) / 'files/color-pipeline-preferences.json'
             assert prefs.resolve().is_relative_to((ROOT / 'tmp').resolve())
+            cmd('script-message', 'color-custom', 'dvmap', 'mpv')
+            wait(player, 'user-data/color-target/custom/dvmap', 'mpv')
+            cmd('script-message', 'color-select', 'sdr')
+            wait(player, 'user-data/color-target/requested', 'sdr')
+            wait(player, 'video-target-params/dovi-stability', 'hq')
             cmd('keypress', '2')
             wait(player, 'user-data/color-target/custom/contrast', 1)
             baseline = prefs.read_bytes()
@@ -2343,15 +2423,20 @@ def check(player, name, work, desktop, rounds, peers):
                 offset = player.log.stat().st_size
                 cmd('keypress', '2')
                 cmd('script-message', 'cb1-stability', 'toggle')
+                cmd('script-message', 'color-custom', 'dvmap', CASES[name]['locked_engine'])
                 deadline = time.monotonic() + 8
                 with player.log.open('rb') as log:
                     while True:
                         log.seek(offset)
-                        if log.read().count('[e][color_target] 替换原文件失败'.encode('utf-8')) == 2:
+                        if log.read().count('[e][color_target] 替换原文件失败'.encode('utf-8')) == 3:
                             break
                         if time.monotonic() > deadline:
-                            raise TimeoutError('未收到本轮调色和防跳变偏好提交失败')
+                            raise TimeoutError('未收到本轮调色、防跳变和引擎偏好提交失败')
                         time.sleep(.025)
+                wait(player, 'user-data/color-target/custom/dvmap', 'mpv')
+                wait(player, 'user-data/color-target/requested', 'sdr')
+                wait(player, 'video-target-params/dovi-stability', 'hq')
+                assert player.get('cb1-sdr') is False
                 assert player.get('cb1-stability') is True
                 assert player.get('user-data/color-target/cb1_stability') is True
                 assert player.get('contrast') == 1 and prefs.read_bytes() == baseline
@@ -2362,10 +2447,40 @@ def check(player, name, work, desktop, rounds, peers):
             cmd('keypress', '2')
             wait(player, 'user-data/color-target/custom/contrast', 2)
             assert player.get('contrast') == 2 and json.loads(prefs.read_bytes())['custom']['contrast'] == 2
+            assert json.loads(prefs.read_bytes())['custom']['dvmap'] == 'mpv'
             cmd('keypress', 'CTRL+BS')
             wait(player, 'user-data/color-target/custom/contrast', 0)
             assert player.get('contrast') == 0 and json.loads(prefs.read_bytes())['custom']['contrast'] == 0
-            stats.append('contrast=1 locked=rollback stability=rollback disk=kept retry=2 reset=0')
+            # 映射方式和增强层偏好也共用原子提交。故意锁住旧文件后两次修改都必须无效。
+            dv = prefs.with_name('dv-map-preferences.json')
+            cmd('script-message-to', 'dv_map', 'static')
+            wait(player, 'user-data/dv-map/preference', 'static')
+            original = dv.read_bytes()
+            assert json.loads(original) == {'mode': 'static', 'fel': True}
+            handle = win32file.CreateFile(str(dv), win32con.GENERIC_READ,
+                win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE, None,
+                win32con.OPEN_EXISTING, 0, None)
+            try:
+                offset = player.log.stat().st_size
+                cmd('script-message-to', 'dv_map', 'dynamic')
+                cmd('script-message-to', 'dv_map', 'compose-fel', 'no')
+                deadline = time.monotonic() + 8
+                with player.log.open('rb') as log:
+                    while True:
+                        log.seek(offset)
+                        if log.read().count('[e][dv_map] 保存杜比视界映射偏好失败'.encode('utf-8')) == 2:
+                            break
+                        assert time.monotonic() < deadline, '未收到杜比偏好提交失败'
+                        time.sleep(.025)
+                assert player.get('user-data/dv-map/preference') == 'static'
+                assert player.get('user-data/dv-map/fel') is True
+                assert dv.read_bytes() == original and not list(dv.parent.glob(dv.name + '.tmp-*'))
+            finally:
+                handle.Close()
+            cmd('script-message-to', 'dv_map', 'dynamic')
+            wait(player, 'user-data/dv-map/preference', 'dynamic')
+            assert json.loads(dv.read_bytes()) == {'mode': 'dynamic', 'fel': True}
+            stats.append('contrast=1 locked=rollback stability=rollback engine=mpv+sdr disk=kept retry=2 reset=0 dv+fel=rollback retry=dynamic')
         elif name in ('pipeline-contrast-carry', 'pipeline-contrast-carry-d3d11'):
             wait(player, 'video-params/gamma', 'pq')
             cmd('vf', 'add', '@pipe-keep:lavfi=[hflip]')
@@ -2515,9 +2630,10 @@ def worker(work, name, desktop, rounds, peers):
     assert f"[vo/gpu-next/{case['api']}] Initializing GPU context '{case['context']}'" in log
     errors = [line for line in log.splitlines() if '[e]' in line or '[f]' in line or 'Lua error:' in line]
     if name == 'color-save-conflict':
-        assert len(errors) == 2 * rounds and all(
-            '[e][color_target] 替换原文件失败（Windows 错误 ' in line and line.endswith(('5）', '32）', '33）'))
-            for line in errors), errors
+        assert len(errors) == 5 * rounds, errors
+        for prefix, count in (('[e][color_target] ', 3), ('[e][dv_map] 保存杜比视界映射偏好失败：', 2)):
+            assert sum(prefix + '替换原文件失败（Windows 错误 ' in line and line.endswith(('5）', '32）', '33）'))
+                       for line in errors) == count * rounds, errors
     elif name == 'missing-entry':
         missing = work / 'missing-episode.mkv'
         expected = [f"[e][file] Cannot open file '{missing}': No such file or directory",

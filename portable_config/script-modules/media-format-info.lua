@@ -553,13 +553,15 @@ local function resolution_labels(width, height, interlaced)
     return '', ''
 end
 
-local function format_fps(value)
-    local fps = tonumber(value) or 0
-    if fps <= 0 then return '' end
+-- 估计帧率更新频繁，单独提供与完整快照相同的回退和显示精度。
+function M.frame_rate(estimated, container)
+    local fps = tonumber(estimated)
+    if not positive(fps) then fps = tonumber(container) end
+    if not positive(fps) then return 0, '' end
     local rounded = math.floor(fps + 0.5)
-    if math.abs(fps - rounded) < 0.015 then return tostring(rounded) .. 'FPS' end
+    if math.abs(fps - rounded) < 0.015 then return fps, tostring(rounded) .. 'FPS' end
     local precision = math.abs(fps * 1001 / 1000 - rounded) < 0.02 and 3 or 2
-    return string.format('%.' .. tostring(precision) .. 'fFPS', fps)
+    return fps, string.format('%.' .. tostring(precision) .. 'fFPS', fps)
 end
 
 -- 胶囊只展示格式名称。场景峰值、静态亮度的具体数值由色彩管线独立处理。
@@ -587,8 +589,7 @@ function M.from_snapshot(snapshot)
     local audio_raw, audio_context = build_codec_context(snapshot.audio_codec, snapshot.audio_track)
     local interlaced = frame_info.interlaced == true or snapshot.interlaced == true
     local resolution, resolution_long = resolution_labels(width, height, interlaced)
-    local fps = tonumber(snapshot.fps) or 0
-    if fps <= 0 then fps = tonumber(snapshot.container_fps) or 0 end
+    local fps, fps_label = M.frame_rate(snapshot.fps, snapshot.container_fps)
 
     local video_track = type(snapshot.video_track) == 'table' and snapshot.video_track or {}
     local audio_track = type(snapshot.audio_track) == 'table' and snapshot.audio_track or {}
@@ -617,7 +618,7 @@ function M.from_snapshot(snapshot)
         video_codec = detect_video_codec(snapshot),
         dynamic_range = detect_dynamic_range(snapshot, video_context),
         fps = fps,
-        fps_label = format_fps(fps),
+        fps_label = fps_label,
         audio_present = audio_present,
         audio_codec = audio_present
             and detect_audio_codec(snapshot, audio_raw, audio_context) or '',

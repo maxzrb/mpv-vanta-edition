@@ -117,7 +117,8 @@ function subprocess(args, async, callback)
 end
 
 local winapi = {}
-if options.direct_io then
+-- 普通管道也要安全替换仍可能由前端持有的预览文件。
+if is_windows or options.direct_io then
     local ffi_loaded, ffi = pcall(require, "ffi")
     if ffi_loaded then
         winapi = {
@@ -143,6 +144,7 @@ if options.direct_io then
         winapi._createfile_pipe_flags = winapi.bit.bor(winapi.FILE_FLAG_WRITE_THROUGH, winapi.FILE_FLAG_NO_BUFFERING)
 
         ffi.cdef[[
+            int __stdcall MoveFileExW(const wchar_t *source, const wchar_t *target, unsigned long flags);
             void* __stdcall CreateFileW(const wchar_t *lpFileName, unsigned long dwDesiredAccess, unsigned long dwShareMode, void *lpSecurityAttributes, unsigned long dwCreationDisposition, unsigned long dwFlagsAndAttributes, void *hTemplateFile);
             bool __stdcall WriteFile(void *hFile, const void *lpBuffer, unsigned long nNumberOfBytesToWrite, unsigned long *lpNumberOfBytesWritten, void *lpOverlapped);
             bool __stdcall CloseHandle(void *hObject);
@@ -179,7 +181,7 @@ local worker_request_id = nil
 local worker_generation = 0
 local script_written = false
 
-local dirty = false
+local dirty, info_dirty = false, false
 
 local x = nil
 local y = nil
@@ -441,7 +443,9 @@ local function info(w, h)
     end
 end
 
+local pending_thumbnail
 local function remove_thumbnail_files()
+    pending_thumbnail = nil
     if file then
         file:close()
         file = nil
@@ -450,6 +454,7 @@ local function remove_thumbnail_files()
     os.remove(options.thumbnail)
     os.remove(options.thumbnail..".bgra")
     os.remove(options.thumbnail..".tmp")
+    os.remove(options.thumbnail..".next")
 end
 
 local activity_timer
@@ -633,39 +638,30 @@ local function draw(w, h, script)
 end
 
 local function real_res(req_w, req_h, filesize)
-    local count = filesize / 4
-    local diff = (req_w * req_h) - count
-
+    -- 缩放后由 pad 固定宽高，BGRA 每像素恰好四字节。按近似尺寸猜测会把缺行的图当成完整帧。
+    if filesize <= 0 or filesize ~= req_w * req_h * 4 then return end
     if (properties["video-params"] and properties["video-params"]["rotate"] or 0) % 180 == 90 then
-        req_w, req_h = req_h, req_w
+        return req_h, req_w
     end
+    return req_w, req_h
+end
 
-    if diff == 0 then
-        return req_w, req_h
-    else
-        local threshold = 5 -- throw out results that change too much
-        local long_side, short_side = req_w, req_h
-        if req_h > req_w then
-            long_side, short_side = req_h, req_w
-        end
-        for a = short_side, short_side - threshold, -1 do
-            if count % a == 0 then
-                local b = count / a
-                if long_side - b < threshold then
-                    if req_h < req_w then return b, a else return a, b end
-                end
-            end
-        end
-        return nil
-    end
+-- 解码端、待校验文件和已提交的预览各有固定路径，避免反复转码。
+local wide_paths = {}
+local function wide_path(path)
+    if not wide_paths[path] then wide_paths[path] = winapi.MultiByteToWideChar(path) end
+    return wide_paths[path]
 end
 
 local function move_file(from, to)
-    if os_name == "windows" then
-        os.remove(to)
+    if is_windows and winapi.ffi then
+        local source, target = wide_path(from), wide_path(to)
+        if source == '' or target == '' then return false end
+        -- MOVEFILE_REPLACE_EXISTING 在目标被占用时保留原图，交给下一次检查重试。
+        return winapi.C.MoveFileExW(source, target, 1) ~= 0
     end
-    -- move the file because it can get overwritten while overlay-add is reading it, and crash the player
-    os.rename(from, to)
+    if is_windows then os.remove(to) end
+    return os.rename(from, to)
 end
 
 local function seek(fast)
@@ -681,13 +677,12 @@ seek_timer = mp.add_periodic_timer(seek_period, function()
     if seek_period_counter == 0 then
         seek(allow_fast_seek)
         seek_period_counter = 1
+    elseif seek_period_counter == 2 then
+        -- 短片首轮已经精确定位。长片在停止移动后再补一次精确定位。
+        seek_timer:kill()
+        if allow_fast_seek then seek() end
     else
-        if seek_period_counter == 2 then
-            if allow_fast_seek then
-                seek_timer:kill()
-                seek()
-            end
-        else seek_period_counter = seek_period_counter + 1 end
+        seek_period_counter = seek_period_counter + 1
     end
 end)
 seek_timer:kill()
@@ -703,31 +698,36 @@ local function request_seek()
 end
 
 local function check_new_thumb()
-    -- the slave might start writing to the file after checking existance and
-    -- validity but before actually moving the file, so move to a temporary
-    -- location before validity check to make sure everything stays consistant
-    -- and valid thumbnails don't get overwritten by invalid ones
-    local tmp = options.thumbnail..".tmp"
-    move_file(options.thumbnail, tmp)
-    local finfo = mp.utils.file_info(tmp)
-    if not finfo then return false end
-    spawn_waiting = false
-    local w, h = real_res(effective_w, effective_h, finfo.size)
-    if w then -- only accept valid thumbnails
-        move_file(tmp, options.thumbnail..".bgra")
-
-        real_w, real_h = w, h
-        if real_w and (real_w ~= last_real_w or real_h ~= last_real_h) then
-            last_real_w, last_real_h = real_w, real_h
-            info(real_w, real_h)
+    -- 读者可能仍占用旧图。交替使用两个暂存位置，完整的新图才能取代待提交的那张。
+    if mp.utils.file_info(options.thumbnail) then
+        local tmp = options.thumbnail..".tmp"
+        if pending_thumbnail and pending_thumbnail.path == tmp then tmp = options.thumbnail..".next" end
+        if not move_file(options.thumbnail, tmp) then return false end
+        local attrs = mp.utils.file_info(tmp)
+        local w, h
+        if attrs then w, h = real_res(effective_w, effective_h, attrs.size) end
+        if w then
+            if pending_thumbnail then os.remove(pending_thumbnail.path) end
+            pending_thumbnail = {path = tmp, w = w, h = h}
+        else
+            os.remove(tmp)
         end
-        if not show_thumbnail then
-            file_timer:kill()
-        end
-        return true
     end
-
-    return false
+    if not pending_thumbnail then return false end
+    local path = pending_thumbnail.path
+    if not move_file(path, options.thumbnail..".bgra") then
+        if not mp.utils.file_info(path) then pending_thumbnail = nil end
+        return false
+    end
+    local w, h = pending_thumbnail.w, pending_thumbnail.h
+    pending_thumbnail, spawn_waiting = nil, false
+    real_w, real_h = w, h
+    if real_w ~= last_real_w or real_h ~= last_real_h then
+        last_real_w, last_real_h = real_w, real_h
+        info(real_w, real_h)
+    end
+    if not show_thumbnail then file_timer:kill() end
+    return true
 end
 
 file_timer = mp.add_periodic_timer(file_check_period, function()
@@ -761,6 +761,12 @@ local function quit()
     stop_worker()
     real_w, real_h = nil, nil
     remove_thumbnail_files()
+end
+
+-- 关闭视频轨可能保留音轨，不能等到换片或退出才释放子进程与旧画面。
+local function close_preview()
+    clear()
+    if spawned or real_w then quit() end
 end
 
 activity_timer = mp.add_timeout(options.quit_after_inactivity, quit)
@@ -813,11 +819,11 @@ local function watch_changes()
         (last_rotate % 180) ~= (rotate % 180) or
         par ~= last_par
 
-    if resized then
-        last_rotate = rotate
+    if resized then last_rotate = rotate end
+    if resized or info_dirty or (last_has_vid ~= has_vid and has_vid ~= 0) then
+        info_dirty = false
         info(effective_w, effective_h)
-    elseif last_has_vid ~= has_vid and has_vid ~= 0 then
-        info(effective_w, effective_h)
+        if disabled and spawned then close_preview() end
     end
 
     if spawned then
@@ -859,7 +865,17 @@ local function update_property(name, value)
 end
 
 local function update_property_dirty(name, value)
+    local previous = properties[name]
     properties[name] = value
+    -- 逐帧 MaxRGB、L1 等统计不影响缩略图。只看尺寸、像素比例、旋转和全范围杜比标记。
+    if name == 'video-out-params' and value and previous then
+        if previous.dw == value.dw and previous.dh == value.dh
+            and ((previous.par or 1) == 1) == ((value.par or 1) == 1) then return end
+    elseif name == 'video-params' then
+        if previous and value and previous.rotate == value.rotate
+            and previous.colormatrix == value.colormatrix and previous.colorlevels == value.colorlevels then return end
+        info_dirty = true
+    end
     dirty = true
 end
 
@@ -882,7 +898,7 @@ local function sync_changes(prop, val)
             has_vid = 0
             last_has_vid = 0
             info(effective_w, effective_h)
-            clear()
+            close_preview()
             return
         end
         val = val and "yes" or "no"
@@ -890,6 +906,7 @@ local function sync_changes(prop, val)
 
     if prop == "vid" then
         has_vid = 1
+        dirty, info_dirty = true, true
     end
 
     if not spawned then return end
@@ -934,6 +951,10 @@ mp.observe_property("current-tracks/video", "native", function(name, value)
         mp.unobserve_property(update_tracklist)
         pre_0_33_0 = false
     end
+    local old = properties[name]
+    if not old or not value or old.image ~= value.image or old.albumart ~= value.albumart then
+        dirty, info_dirty = true, true
+    end
     update_property(name, value)
 end)
 
@@ -949,7 +970,7 @@ mp.observe_property('demuxer-cache-state', 'native', update_property)
 mp.observe_property("stream-open-filename", "native", update_property)
 mp.observe_property("macos-app-activation-policy", "native", update_property)
 mp.observe_property("current-vo", "native", update_property)
-mp.observe_property("video-rotate", "native", update_property)
+mp.observe_property("video-rotate", "native", update_property_dirty)
 mp.observe_property("path", "native", update_property)
 mp.observe_property("vid", "native", sync_changes)
 mp.observe_property("edition", "native", sync_changes)
@@ -958,10 +979,7 @@ mp.observe_property("duration", "native", on_duration)
 mp.register_script_message("thumb", thumb)
 mp.register_script_message("clear", clear)
 
-mp.register_event("end-file", function()
-    stop_worker()
-    clear()
-end)
+mp.register_event("end-file", close_preview)
 mp.register_event("file-loaded", file_load)
 mp.register_event("shutdown", shutdown)
 

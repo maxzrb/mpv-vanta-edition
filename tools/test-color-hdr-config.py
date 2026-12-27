@@ -1,4 +1,5 @@
 """完整配置 HDR 元数据与静态滤镜像素回归，模拟输出不改变系统 HDR。"""
+import argparse
 import json
 from pathlib import Path
 import runpy
@@ -17,41 +18,57 @@ def snapshot(p,name):
     return [rows[y*64+32][(x*64+32)*channels+c] for y in range(4) for x in range(4) for c in range(3)]
 
 
+def mapping(p,stage):
+    # 取已经在播的帧，避免在重建期间读取此前的 VO。无母版与 MaxCLL 的 PQ／HLG 均回退到 1000。
+    start=p.get('time-pos')
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        now=p.get('time-pos')
+        target=p.get('video-target-params') or {}
+        if (now is not None and (start is None or now>start) and not p.get('seeking')
+                and target.get('gamma')=='srgb' and target.get('hq-peak-origin')):
+            return dict(stage=stage,origin=target['hq-peak-origin'],peak=target['hq-source-peak'],
+                        white=p.get('hq-3fp-sdr-peak'))
+        time.sleep(.02)
+    raise AssertionError((stage,start,now,target))
+
+
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mpv',type=lambda v:Path(v).resolve(strict=True),default=ROOT/'mpv.exe')
+    args=parser.parse_args()
     rows=[]
     for name,transfer,gamma in [('hdr10','smpte2084','pq'),('hlg','arib-std-b67','hlg')]:
         media,_=t['fixture']('color-config-'+name,10,9,False,True,frames=960,transfer=transfer)
-        config=t['create_config']('color-hdr',exclude_scripts=['display-color.lua'])
-        # 隔离副本中暂停真实显示检测，防止 VO 重建把模拟能力立即覆盖回 SDR。
-        detector=config/'scripts/display-info.dll'
-        if detector.exists():
-            assert (ROOT/'tmp/modernization/isolated').resolve() in detector.resolve().parents
-            detector.rename(detector.with_suffix('.dll.disabled'))
+        config=t['color_fixture_config']('color-hdr')
         p=t['Player'](['--config-dir='+str(config),'--ao=null','--hwdec=no',
+            '--script-opts-append=color-target-pipeline=hq',
             '--input-cursor=no','--input-vo-keyboard=no','--input-media-keys=no','--terminal=no',
             '--screenshot-sw=no','--screenshot-format=png','--screenshot-high-bit-depth=yes',str(media)],
-            'color-config-'+name)
+            'color-config-'+name,executable=args.mpv)
         try:
             p.wait_video()
-            time.sleep(1)
+            peaks=[mapping(p,'baseline')]
             source=p.get('video-params')
             assert source['gamma']==gamma and source['primaries']=='bt.2020' and source['colorlevels']=='limited'
+            assert p.get('user-data/color-target/pipeline')=='hq' and p.get('target-trc')=='srgb'
             baseline=snapshot(p,name+'-sdr-baseline')
             p.command('script-message','quality-select','ccd')
             t['wait_added'](p,'denoise','ccd')
-            time.sleep(1)
+            peaks.append(mapping(p,'ccd'))
             after=snapshot(p,name+'-sdr-ccd')
             error=max(abs(a-b) for a,b in zip(baseline,after))
-            assert error<=128,(name,error)
+            assert error<=128,(name,error,peaks)
             output=p.get('video-out-params')
             for key in ['gamma','primaries','colormatrix','colorlevels']:
                 assert output[key]==source[key],(name,key,output)
             p.command('script-message','quality-select','rife-dml-426')
             t['wait_added'](p,'memc','rife-dml-426')
-            time.sleep(1)
+            peaks.append(mapping(p,'ccd-rife'))
             combined=snapshot(p,name+'-sdr-ccd-rife')
             combo_error=max(abs(a-b) for a,b in zip(baseline,combined))
-            assert combo_error<=128,(name,combo_error)
+            assert combo_error<=128,(name,combo_error,peaks)
+            assert all((s['origin'],s['peak'],s['white'])==('default',1000,203) for s in peaks),peaks
             before_hdr=p.get('time-pos')
             # 仅注入软件能力，实际 Windows HDR 始终保持原状态。
             fixture={'uid':'software-color-hdr','hdr-status':'on','hdr-supported':True,
@@ -90,7 +107,7 @@ def main():
                 time.sleep(.1)
             assert p.get('video-target-params')['gamma']=='srgb'
             rows.append(dict(source=name,gamma=gamma,hdr_to_sdr_ccd_max_code_difference=error,
-                hdr_to_sdr_combination_max_code_difference=combo_error,source_params=source,
+                hdr_to_sdr_combination_max_code_difference=combo_error,source_params=source,peaks=peaks,
                 simulated_hdr_target=hdr_target,precision_target=precision_target,passed=True))
         finally:p.close()
         log=p.log.read_text(encoding='utf-8',errors='replace')

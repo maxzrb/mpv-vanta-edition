@@ -42,13 +42,14 @@ mp.register_script_message('test-media-notify', function(input)
     element.get_visibility = function() return 0 end
     element:render()
     element.media_info_dirty = false
-    for _, name in ipairs(sample.hidden) do observers[name](name, 1) end
+    for _, name in ipairs(sample.hidden) do observers[name](name, sample.hidden_values[name]) end
     local hidden = 'hidden requests=' .. requests .. ' dirty=' .. tostring(element.media_info_dirty)
     element.get_visibility = function() return 1 end
     element:render()
     requests = 0
     for _, name in ipairs(sample.hidden) do
-        if name ~= 'video-codec' then observers[name](name, 2) end
+        -- 两个码率都改变，网络从 2 MB/s 到 3 MB/s 后关闭，四次都影响可见内容。
+        if sample.visible_values[name] ~= nil then observers[name](name, sample.visible_values[name]) end
     end
     local visible = 'visible live=' .. requests
     for _, params in ipairs(sample.metadata) do
@@ -86,6 +87,7 @@ mp.register_script_message('test-search-delete', function()
     mp.set_property_native('user-data/uosc-search-test',{query=menu.current.search.query,open=not menu.destroyed})
 end)
 ''')
+    stream.write((ROOT / 'tools/fate/samples/uosc-rates.lua').read_text(encoding='utf-8'))
 # 隔离脚本选项并使用随包只读素材。显式重放不与自动起播争用。
 logo = 'scripts/startup-format-logos.lua'
 (CONFIG / logo).write_text((ROOT / 'portable_config' / logo).read_text(encoding='utf-8') + '\n' +
@@ -94,6 +96,13 @@ logo = 'scripts/startup-format-logos.lua'
 assets = ROOT / 'portable_config/script-assets/startup-format-logos/runtime'
 (CONFIG / 'script-opts/startup_format_logos.conf').write_text(
     'enabled=no\nmode=none\nasset_dir=' + assets.as_posix() + '\n', encoding='utf-8', newline='\n')
+# 在两个实际脚本中回放相同的动态元数据，检查有无额外布局和检测操作。
+for name in ('thumbfast', 'mvc-3d'):
+    script = Path('scripts', name + '.lua')
+    original = (ROOT / 'portable_config' / script).read_text(encoding='utf-8')
+    monitor = (ROOT / 'tools/fate/samples/video-refresh.lua').read_text(encoding='utf-8')
+    prefix, suffix = monitor.split('-- 加载被测脚本\n')
+    (CONFIG / script).write_text(prefix + original + '\n' + suffix, encoding='utf-8', newline='\n')
 Player = runpy.run_path(str(ROOT / 'tools/validate-modernization.py'))['Player']
 media = OUT / 'fixture.mp4'
 subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-nostdin', '-v', 'error', '-f', 'lavfi',
@@ -130,6 +139,19 @@ try:
     events = player.get('user-data/uosc-notify-test')
     print(*events, sep='\n')
     assert events == (ROOT / 'tools/fate/ref/uosc-refresh').read_text(encoding='utf-8').splitlines(), events
+    player.command('script-message-to', 'uosc', 'test-media-rates')
+    wait(lambda: player.get('user-data/uosc-rates-test') is not None, '码率与网络速度刷新')
+    rates = player.get('user-data/uosc-rates-test')
+    print(*rates, sep='\n')
+    player.command('script-message', 'test-video-refresh')
+    results = []
+    for script in ('thumbfast', 'mvc_3d'):
+        path = 'user-data/video-refresh-' + script
+        wait(lambda: player.get(path) is not None, path)
+        results += player.get(path)
+    print(*results, sep='\n')
+    assert results == (ROOT / 'tools/fate/ref/video-refresh').read_text(encoding='utf-8').splitlines(), results
+    assert rates == (ROOT / 'tools/fate/ref/uosc-rates').read_text(encoding='utf-8').splitlines(), rates
     player.command('script-message', 'test-logo-updates')
     wait(lambda: player.get('user-data/logo-updates-test') is not None, '起播徽标透明度回放')
     logo_events = player.get('user-data/logo-updates-test')

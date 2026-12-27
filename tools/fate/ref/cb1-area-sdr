@@ -1,0 +1,15 @@
+area transitions=4 stale=[]
+bars content=24
+same-area protected=2
+100 l2=True bars=True near-black=True restored=True
+100 auto black=0 increasing=True
+100 manual black=0 increasing=True
+100 reference=True calibrated=True
+200 l2=True bars=True near-black=True restored=True
+200 auto black=0 increasing=True
+200 manual black=0 increasing=True
+200 reference=True calibrated=True
+bypass=True guard=True
+100 rotate=0 sop=True saturation=True dual=True hdr-only=True bars=True
+200 rotate=0 sop=True saturation=True dual=True hdr-only=True bars=True
+100 rotate=90 sop=True saturation=True dual=True hdr-only=True bars=True

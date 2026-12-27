@@ -16,7 +16,8 @@ EXCLUDED=[p.name for p in (ROOT/'portable_config/scripts').iterdir() if p.name n
 CONFIGS={}
 
 
-def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,mode='wcg',icc_profile=None,extra_args=None,force_redraw=False,post_configure=None,executable=None,load_after_init=False):
+# 默认等播放器空闲后挂载读回，再加载片源，避免启动时与显卡库的初始化互相等待。
+def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,mode='wcg',icc_profile=None,extra_args=None,force_redraw=False,post_configure=None,executable=None,load_after_init=True):
     if backend not in CONFIGS:
         CONFIGS[backend]=output['create_config']('pipeline-'+backend,exclude_scripts=EXCLUDED)
         if os.environ.get('MPV_PIPELINE_BASELINE'):
@@ -31,26 +32,31 @@ def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,m
     elif os.environ.get('MPV_PIPELINE_RANGE_NORMALIZE'):
         args.append('--vf=lavfi=[zscale=rangein=full:range=limited,format=yuv444p16le]:o=[threads=1]')
     args.extend(extra_args or [])
+    executable=executable or os.environ.get('MPV_COLOR_TEST_EXE')
     p,probe=pipeline['create_player'](args,
         'pipeline-'+name+'-'+backend,backend,executable=executable,media=media if load_after_init else None)
     try:
         p.wait_video()
         # 软件场景固定在配置识别入口，不依赖诊断窗口被放到哪块显示器。
         peak=1000 if hdr_transfer=='arib-std-b67' else 10000 if hdr_transfer else 80
-        p.command('set_property','user-data/display-info',{'uid':'pipeline-software','hdr-status':'on' if hdr_transfer else 'off','hdr-supported':bool(hdr_transfer),'max-luminance':peak,'min-luminance':0})
-        p.command('set_property','user-data/display-color',{'mode':'sdr' if mode=='icc' else mode,'identity':'pipeline-software','sdr_white_nits':80})
+        # 原生 HDR 路线需要有效的 10 位显示能力，同时注入匹配的桌面模式。
+        info={'uid':'pipeline-software','hdr-status':'on' if hdr_transfer else 'off',
+              'hdr-supported':bool(hdr_transfer),'max-luminance':peak,'min-luminance':0}
+        desktop='sdr' if mode=='icc' else mode
+        if hdr_transfer:
+            info['bit-depth']=10
+            desktop='hdr'
+        p.command('set_property','user-data/display-info',info)
+        p.command('set_property','user-data/display-color',{'mode':desktop,'identity':'pipeline-software','sdr_white_nits':80})
         if mode=='icc':
             assert icc_profile is not None
             p.command('script-message','color-icc',str(icc_profile))
         p.command('set_property','pause',False)
-        wanted='hdr-scrgb' if hdr_transfer and backend=='d3d11' else 'sdr-acm' if mode=='wcg' else 'icc' if mode=='icc' else 'sdr'
+        wanted='hdr-scrgb' if hdr_transfer else 'sdr-acm' if mode=='wcg' else 'icc' if mode=='icc' else 'sdr'
         status=output['wait'](p,lambda s:s['mode']==wanted)
         if hdr_transfer:
-            if backend=='vulkan':
-                # 当前管理器的 HDR 路线只启用 D3D11；这里单独验证核心 HDR 数学。
-                p.command('set_property','target-peak',peak)
-            p.command('set_property','target-colorspace-hint',False)
-            p.command('set_property','hdr-reference-white',peak)
+            assert status['hdr_active'] and status['hdr_supported']
+            assert status['actual_settings']['target-peak']==peak
         if os.environ.get('MPV_PIPELINE_FORCE_SOURCE_GAMUT'):
             p.command('set_property','target-gamut',p.get('video-params')['primaries'])
         if post_configure:
@@ -67,6 +73,7 @@ def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,m
         present=next(m for m,b in rows if m['phase']=='present')
         expected_space=1 if backend=='d3d11' and present['format']==10 else 1000104002 if backend=='vulkan' and present['format']==10 else 0
         assert present['color_space']==expected_space,('像素格式与提交色彩空间不匹配',present)
+        status['validation_decoder']=p.get('video-dec-params')
         status['validation_source']=p.get('video-params')
         status['validation_filtered']=p.get('video-out-params')
         status['validation_range_fix']=p.get('user-data/color-range-fix')
@@ -88,6 +95,7 @@ def capture(media,name,backend,size='256x256',hdr_transfer=None,seek_time=None,m
 def pixel(row,x,y):
     m,b=row
     if m['format'] in (10,24,28,87):return Frame(m,b).pixel(x,y)[:3]
+    if m['format']==2:return struct.unpack_from('<3f',b,y*m['stride']+x*16)
     if m['format']==11:return tuple(v/65535 for v in struct.unpack_from('<4H',b,y*m['stride']+x*8)[:3])
     return struct.unpack_from('<H' if m['format']==56 else '<B',b,y*m['stride']+x*m['bytes_per_pixel'])[0]
 

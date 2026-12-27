@@ -12,6 +12,7 @@
   "av1_nonref_pts_ms": [1958, 5958, 7958],
   "policy": {"enter_lag": 0.35, "enter_hold": 1.5, "leave_lag": 0.06, "leave_hold": 8, "minimum": 12, "retry": 30, "settle": 2, "supply_ratio": 0.9, "sync_max_retries": 1},
   "thread_update": {"initial": 4, "target": 8, "codecs": ["av1", "h264", "hevc", "mpeg2video", "vp9"]},
+  "motion_filter": {"codec": "av1", "graph": "minterpolate=fps=48:mi_mode=blend", "observe_seconds": 3},
   "playback_sensors": {
     "normal": {"lag": 0.01, "dropped": 0, "fps": 24, "decode_rate": 24},
     "late": {"lag": 1, "dropped": 0, "fps": 24, "decode_rate": 24},

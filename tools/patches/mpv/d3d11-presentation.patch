@@ -1,0 +1,713 @@
+diff --git a/meson.build b/meson.build
+index a093f19..04e4944 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1096,6 +1096,7 @@ d3d11 = get_option('d3d11').require(
+ features += {'d3d11': d3d11.allowed()}
+ if features['d3d11']
+     sources += files('video/out/d3d11/context.c',
++                     'video/out/d3d11/presentation.c',
+                      'video/out/d3d11/ra_d3d11.c',
+                      'video/out/d3d11/libmpv_d3d11.c')
+ endif
+diff --git a/video/out/d3d11/context.c b/video/out/d3d11/context.c
+index 8f6ee01..e1779fb 100644
+--- a/video/out/d3d11/context.c
++++ b/video/out/d3d11/context.c
+@@ -28,6 +28,7 @@
+ #include "video/out/w32_common.h"
+ #include "context.h"
+ #include "ra_d3d11.h"
++#include "presentation.h"
+ 
+ #ifdef PL_HAVE_D3D11
+ #include <libplacebo/d3d11.h>
+@@ -43,6 +44,7 @@ struct d3d11_opts {
+     int color_space;
+     bool exclusive_fs;
+     int output_mode;
++    int presentation;
+ };
+ 
+ #define OPT_BASE_STRUCT struct d3d11_opts
+@@ -90,6 +92,11 @@ const struct m_sub_options d3d11_conf = {
+         },
+         {"d3d11-exclusive-fs", OPT_BOOL(exclusive_fs),
+             .flags = UPDATE_BUILTIN_SCRIPTS},
++        {"d3d11-presentation", OPT_CHOICE(presentation,
++            {"compat", MP_PRESENT_COMPAT},
++            {"auto", MP_PRESENT_AUTO},
++            {"ipm", MP_PRESENT_IPM},
++            {"dcomp", MP_PRESENT_DCOMP})},
+         {"d3d11-output-mode", OPT_CHOICE(output_mode,
+             {"auto", -1},
+             {"window", 0},
+@@ -623,6 +630,27 @@ static void d3d11_update_render_opts(struct ra_ctx *ctx)
+     vo_w32_set_transparency(ctx->vo, ctx->opts.want_alpha);
+ }
+ 
++UINT ra_d3d11_sync_interval(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    return p->opts->sync_interval;
++}
++
++int ra_d3d11_presentation_mode(struct ra_ctx *ctx)
++{
++    if (ctx->swapchain->fns != &d3d11_swapchain || ctx->opts.composition)
++        return MP_PRESENT_COMPAT;
++    struct priv *p = ctx->priv;
++    m_config_cache_update(p->opts_cache);
++    // 显示同步要求每次提交都能读取同一交换链的刷新统计，暂停重绘也要保持原路径。
++    if (ctx->vo->opts->video_sync != VS_DEFAULT ||
++        !p->opts->flip || p->opts->exclusive_fs || p->fullscreen_state ||
++        p->opts->sync_interval > 1 || ctx->vo->opts->fullscreen ||
++        ctx->opts.want_alpha || p->opts->warp == 1)
++        return MP_PRESENT_COMPAT;
++    return p->opts->presentation;
++}
++
+ IDXGISwapChain *ra_d3d11_ctx_get_swapchain(struct ra_ctx *ra)
+ {
+     if (ra->swapchain->fns != &d3d11_swapchain)
+diff --git a/video/out/d3d11/context.h b/video/out/d3d11/context.h
+index 640533b..4f29eb6 100644
+--- a/video/out/d3d11/context.h
++++ b/video/out/d3d11/context.h
+@@ -8,6 +8,9 @@
+ // refcounted and must be released by the caller.
+ IDXGISwapChain *ra_d3d11_ctx_get_swapchain(struct ra_ctx *ra);
+ 
++UINT ra_d3d11_sync_interval(struct ra_ctx *ctx);
++int ra_d3d11_presentation_mode(struct ra_ctx *ctx);
++
+ // Sets pl_d3d11_swapchain_params according to requested d3d11-output-format for
+ // an RA context.
+ struct pl_d3d11_swapchain_params;
+diff --git a/video/out/d3d11/presentation.c b/video/out/d3d11/presentation.c
+new file mode 100644
+index 0000000..18a332a
+--- /dev/null
++++ b/video/out/d3d11/presentation.c
+@@ -0,0 +1,516 @@
++/*
++ * This file is part of mpv and is licensed under LGPL v2.1 or later.
++ */
++#include <math.h>
++#include <windows.h>
++#include <d3d11.h>
++#include <dxgi1_4.h>
++#include <libplacebo/d3d11.h>
++
++#include "common/msg.h"
++#include "video/out/vo.h"
++#include "video/out/w32_common.h"
++#include "context.h"
++#include "ra_d3d11.h"
++#include "presentation.h"
++
++// 锁定的 MinGW 不带 Presentation.h，dcomp.h 的可视对象重载也只面向 C++。
++// 按 Windows SDK 的 COM ABI 声明实际调用的前缀，不依赖新版系统导入库。
++typedef HRESULT (STDMETHODCALLTYPE *get_object_fn)(void *, void **);
++typedef HRESULT (STDMETHODCALLTYPE *set_object_fn)(void *, void *);
++typedef HRESULT (STDMETHODCALLTYPE *add_object_fn)(void *, void *, void **);
++typedef HRESULT (STDMETHODCALLTYPE *action_fn)(void *);
++struct dc_device {
++    IUnknownVtbl base;
++    action_fn commit;
++    action_fn wait_for_commit;
++    void *frame_stats;
++    HRESULT (STDMETHODCALLTYPE *target)(void *, HWND, BOOL, void **);
++    get_object_fn visual;
++    void *create_surface, *virtual_surface;
++    add_object_fn from_handle;
++};
++struct dc_target { IUnknownVtbl base; set_object_fn set_root; };
++struct dc_visual {
++    IUnknownVtbl base;
++    void *offset_x[2], *offset_y[2], *transform[2], *parent, *effect;
++    void *interpolation, *border, *clip[2];
++    set_object_fn set_content;
++};
++struct presentation_factory {
++    IUnknownVtbl base;
++    BOOLEAN (STDMETHODCALLTYPE *supported)(void *);
++    BOOLEAN (STDMETHODCALLTYPE *iflip)(void *);
++    get_object_fn manager;
++};
++struct presentation_manager {
++    IUnknownVtbl base;
++    add_object_fn add_buffer;
++    add_object_fn create_surface;
++    void *next_id, *target_time, *duration, *force_vsync;
++    action_fn present;
++    void *fence, *cancel;
++    get_object_fn lost_event;
++    void *stats_event;
++    HRESULT (STDMETHODCALLTYPE *enable_stats)(void *, UINT, BOOLEAN);
++    get_object_fn next_stats;
++};
++struct presentation_surface {
++    IUnknownVtbl base;
++    void (STDMETHODCALLTYPE *tag)(void *, UINT_PTR);
++    set_object_fn set_buffer;
++    HRESULT (STDMETHODCALLTYPE *color)(void *, DXGI_COLOR_SPACE_TYPE);
++    HRESULT (STDMETHODCALLTYPE *alpha)(void *, DXGI_ALPHA_MODE);
++    HRESULT (STDMETHODCALLTYPE *rect)(void *, const RECT *);
++};
++struct presentation_buffer {
++    IUnknownVtbl base;
++    get_object_fn available_event;
++    HRESULT (STDMETHODCALLTYPE *available)(void *, BOOLEAN *);
++};
++struct presentation_stats {
++    IUnknownVtbl base;
++    UINT64 (STDMETHODCALLTYPE *id)(void *);
++    UINT (STDMETHODCALLTYPE *kind)(void *);
++};
++typedef HRESULT (WINAPI *create_factory_fn)(IUnknown *, REFIID, void **);
++typedef HRESULT (WINAPI *create_handle_fn)(DWORD, SECURITY_ATTRIBUTES *, HANDLE *);
++typedef HRESULT (WINAPI *create_device_fn)(IDXGIDevice *, REFIID, void **);
++static const GUID factory_guid = {0x8fb37b58, 0x1d74, 0x4f64, {0xa4,0x9c,0x1f,0x97,0xa8,0x0a,0x2e,0xc0}};
++static const GUID device_guid = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1,0x6f,0x97,0x46,0xcb,0x04,0x07,0xf3}};
++
++#define VT(obj) (*(obj))
++#define DROP(obj) do { if (obj) IUnknown_Release((IUnknown *)(obj)); } while (0)
++#define CHECK(step) do { hr = (step); if (FAILED(hr)) goto fail; } while (0)
++#define SLOT_COUNT 5
++
++struct surface_slot {
++    ID3D11Texture2D *texture;
++    struct presentation_buffer **buffer;
++    pl_tex target;
++};
++struct presentation_state {
++    HMODULE module;
++    struct dc_device **dc;
++    struct dc_target **target;
++    struct dc_visual **visual;
++    struct presentation_manager **manager;
++    struct presentation_surface **surface;
++    ID3D11Device *device;
++    pl_gpu gpu;
++    HANDLE handle, events[SLOT_COUNT + 1];
++    HWND hwnd;
++    IDXGISwapChain3 *chain;
++    IDXGISwapChainMedia *media;
++    DXGI_FORMAT format;
++    UINT last_present;
++    int w, h, count, last;
++    struct surface_slot slots[SLOT_COUNT];
++    struct surface_slot *pending;
++    bool attached, promoted;
++    unsigned frames, composed;
++};
++
++void mp_presentation_close(struct mp_presentation *out)
++{
++    struct presentation_state *s = out->state;
++    if (!s)
++        return;
++    if (s->attached) {
++        VT(s->target)->set_root(s->target, NULL);
++        VT(s->dc)->commit(s->dc);
++    }
++    DROP(s->visual);
++    DROP(s->target);
++    DROP(s->surface);
++    for (int i = 0; i < SLOT_COUNT; i++) {
++        struct surface_slot *b = &s->slots[i];
++        pl_tex_destroy(s->gpu, &b->target);
++        DROP(b->buffer);
++        DROP(b->texture);
++    }
++    for (int i = 0; i <= SLOT_COUNT; i++) {
++        if (s->events[i])
++            CloseHandle(s->events[i]);
++    }
++    DROP(s->media);
++    DROP(s->chain);
++    DROP(s->manager);
++    DROP(s->dc);
++    DROP(s->device);
++    if (s->handle)
++        CloseHandle(s->handle);
++    if (s->module)
++        FreeLibrary(s->module);
++    talloc_free(s);
++    out->state = NULL;
++}
++
++static HRESULT create_displayable(struct presentation_state *s)
++{
++    HRESULT hr = E_NOINTERFACE;
++    struct presentation_factory **factory = NULL;
++    IUnknown *content = NULL;
++
++    // Windows 10 的 dcomp.dll 未导出新工厂，按运行时能力选择。
++    create_factory_fn make_factory = (void *)GetProcAddress(s->module, "CreatePresentationFactory");
++    create_handle_fn make_handle = (void *)GetProcAddress(s->module, "DCompositionCreateSurfaceHandle");
++    if (!make_factory || !make_handle)
++        return hr;
++    CHECK(make_factory((IUnknown *)s->device, &factory_guid, (void **)&factory));
++    if (!VT(factory)->supported(factory) || !VT(factory)->iflip(factory)) {
++        hr = DXGI_ERROR_UNSUPPORTED;
++        goto fail;
++    }
++    CHECK(VT(factory)->manager(factory, (void **)&s->manager));
++    CHECK(VT(s->manager)->lost_event(s->manager, &s->events[0]));
++    CHECK(make_handle(3, NULL, &s->handle));
++    CHECK(VT(s->manager)->create_surface(s->manager, s->handle, (void **)&s->surface));
++    VT(s->surface)->tag(s->surface, 1);
++    RECT rect = {0, 0, s->w, s->h};
++    CHECK(VT(s->surface)->rect(s->surface, &rect));
++    CHECK(VT(s->surface)->alpha(s->surface, DXGI_ALPHA_MODE_IGNORE));
++    CHECK(VT(s->surface)->color(s->surface, DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709));
++
++    CHECK(VT(s->dc)->from_handle(s->dc, s->handle, (void **)&content));
++    CHECK(VT(s->visual)->set_content(s->visual, content));
++    // 2 为桌面合成，3 为硬件独立翻转。由系统返回的统计确认实际呈现路径。
++    CHECK(VT(s->manager)->enable_stats(s->manager, 2, TRUE));
++    CHECK(VT(s->manager)->enable_stats(s->manager, 3, TRUE));
++fail:
++    DROP(content);
++    DROP(factory);
++    return hr;
++}
++
++static HRESULT create_composition_chain(struct presentation_state *s,
++                                        struct ra_ctx *ctx, IDXGIDevice *dxgi)
++{
++    IDXGIAdapter *adapter = NULL;
++    IDXGIFactory2 *factory = NULL;
++    IDXGISwapChain1 *chain = NULL;
++    IDXGISwapChain *original = ra_d3d11_ctx_get_swapchain(ctx);
++    DXGI_SWAP_CHAIN_DESC desc;
++    HRESULT hr;
++    if (!original)
++        return E_NOINTERFACE;
++    CHECK(IDXGISwapChain_GetDesc(original, &desc));
++    if (desc.BufferDesc.Format != s->format) {
++        hr = DXGI_ERROR_UNSUPPORTED;
++        goto fail;
++    }
++    DXGI_SWAP_CHAIN_DESC1 spec = {
++        .Width = s->w, .Height = s->h, .Format = s->format,
++        .SampleDesc.Count = 1,
++        .BufferUsage = desc.BufferUsage,
++        .BufferCount = desc.BufferCount,
++        .Scaling = DXGI_SCALING_STRETCH,
++        .SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
++        .AlphaMode = DXGI_ALPHA_MODE_IGNORE,
++    };
++    // 旧接口同样直接渲染到后备缓冲。不借助 YUV 转换，也不替换原输出格式。
++    CHECK(IDXGIDevice_GetAdapter(dxgi, &adapter));
++    CHECK(IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void **)&factory));
++    CHECK(IDXGIFactory2_CreateSwapChainForComposition(factory, (IUnknown *)s->device,
++                                                       &spec, NULL, &chain));
++    CHECK(IDXGISwapChain1_QueryInterface(chain, &IID_IDXGISwapChain3, (void **)&s->chain));
++    DXGI_COLOR_SPACE_TYPE color = s->format == DXGI_FORMAT_R16G16B16A16_FLOAT
++        ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++    UINT flags = 0;
++    CHECK(IDXGISwapChain3_CheckColorSpaceSupport(s->chain, color, &flags));
++    if (!(flags & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) {
++        hr = DXGI_ERROR_UNSUPPORTED;
++        goto fail;
++    }
++    CHECK(IDXGISwapChain3_SetColorSpace1(s->chain, color));
++    CHECK(IDXGISwapChain3_QueryInterface(s->chain, &IID_IDXGISwapChainMedia,
++                                         (void **)&s->media));
++    CHECK(IDXGISwapChain3_GetBuffer(s->chain, 0, &IID_ID3D11Texture2D,
++                                    (void **)&s->slots[0].texture));
++    CHECK(VT(s->visual)->set_content(s->visual, chain));
++fail:
++    DROP(original);
++    DROP(chain);
++    DROP(factory);
++    DROP(adapter);
++    return hr;
++}
++
++static HRESULT create_surface(struct presentation_state *s, struct ra_ctx *ctx, bool ipm)
++{
++    HRESULT hr = E_NOINTERFACE;
++    IDXGIDevice *dxgi = NULL;
++
++    s->module = LoadLibraryExW(L"dcomp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    if (!s->module)
++        return hr;
++    create_device_fn make_device = (void *)GetProcAddress(s->module, "DCompositionCreateDevice");
++    if (!make_device)
++        return hr;
++    s->device = ra_d3d11_get_device(ctx->ra);
++    CHECK(ID3D11Device_QueryInterface(s->device, &IID_IDXGIDevice, (void **)&dxgi));
++    CHECK(make_device(dxgi, &device_guid, (void **)&s->dc));
++    CHECK(VT(s->dc)->target(s->dc, s->hwnd, TRUE, (void **)&s->target));
++    CHECK(VT(s->dc)->visual(s->dc, (void **)&s->visual));
++    hr = ipm ? create_displayable(s) : create_composition_chain(s, ctx, dxgi);
++fail:
++    DROP(dxgi);
++    return hr;
++}
++
++static HRESULT wrap_target(struct presentation_state *s, struct surface_slot *b,
++                           pl_tex original)
++{
++    b->target = pl_d3d11_wrap(s->gpu, pl_d3d11_wrap_params(
++        .tex = (ID3D11Resource *)b->texture,
++    ));
++    // 沿用 libplacebo 原来的颜色描述、精度与像素着色器选择。
++    if (!b->target || b->target->params.format != original->params.format ||
++        b->target->params.storable != original->params.storable ||
++        !b->target->params.renderable)
++        return DXGI_ERROR_UNSUPPORTED;
++    return S_OK;
++}
++
++static HRESULT add_slot(struct presentation_state *s, pl_tex original)
++{
++    HRESULT hr;
++    struct surface_slot *b = &s->slots[s->count];
++    D3D11_TEXTURE2D_DESC desc = {
++        .Width = s->w, .Height = s->h,
++        .MipLevels = 1, .ArraySize = 1,
++        .Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
++        .SampleDesc.Count = 1,
++        .Usage = D3D11_USAGE_DEFAULT,
++        .BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE |
++                     (original->params.storable ? D3D11_BIND_UNORDERED_ACCESS : 0),
++        .MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
++                     D3D11_RESOURCE_MISC_SHARED_DISPLAYABLE,
++    };
++    CHECK(ID3D11Device_CreateTexture2D(s->device, &desc, NULL, &b->texture));
++    CHECK(VT(s->manager)->add_buffer(s->manager, b->texture, (void **)&b->buffer));
++    CHECK(VT(b->buffer)->available_event(b->buffer, &s->events[s->count + 1]));
++    CHECK(wrap_target(s, b, original));
++    s->count++;
++fail:
++    return hr;
++}
++
++static HRESULT next_slot(struct presentation_state *s, pl_tex original,
++                         DWORD wait_ms)
++{
++    HRESULT hr;
++    // 先复用已归还的纹理。只有全部在途时才扩大池，绝不覆盖桌面正在扫描的帧。
++    for (int i = 1; i <= s->count; i++) {
++        int k = (s->last + i) % s->count;
++        struct surface_slot *b = &s->slots[k];
++        BOOLEAN free_now = FALSE;
++        CHECK(VT(b->buffer)->available(b->buffer, &free_now));
++        if (free_now) {
++            s->last = k;
++            return S_OK;
++        }
++    }
++    if (s->count < SLOT_COUNT) {
++        CHECK(add_slot(s, original));
++        s->last = s->count - 1;
++        return S_OK;
++    }
++
++    // 最多等一个刷新周期。丢失设备或仍然没有空闲纹理时，同一帧走原交换链。
++    DWORD ready = WaitForMultipleObjects(s->count + 1, s->events, FALSE, wait_ms);
++    if (ready == WAIT_OBJECT_0)
++        return DXGI_ERROR_DEVICE_REMOVED;
++    if (ready > WAIT_OBJECT_0 + (DWORD)s->count)
++        return DXGI_ERROR_WAIT_TIMEOUT;
++    s->last = ready - WAIT_OBJECT_0 - 1;
++    return S_OK;
++fail:
++    return hr;
++}
++
++static bool check_path(struct presentation_state *s, struct ra_ctx *ctx)
++{
++    if (s->chain) {
++        DXGI_FRAME_STATISTICS_MEDIA stats;
++        HRESULT hr = IDXGISwapChainMedia_GetFrameStatisticsMedia(s->media, &stats);
++        if (SUCCEEDED(hr) && stats.PresentCount != s->last_present) {
++            s->last_present = stats.PresentCount;
++            if (stats.CompositionMode == DXGI_FRAME_PRESENTATION_MODE_OVERLAY) {
++                if (!s->promoted)
++                    MP_VERBOSE(ctx, "DirectComposition: hardware overlay confirmed\n");
++                s->promoted = true;
++                s->composed = 0;
++            } else if (stats.CompositionMode == DXGI_FRAME_PRESENTATION_MODE_COMPOSED) {
++                s->composed++;
++            } else if (stats.CompositionMode == DXGI_FRAME_PRESENTATION_MODE_COMPOSITION_FAILURE) {
++                return false;
++            }
++        }
++        return s->composed < 120 && (s->promoted || s->frames < 240);
++    }
++    struct presentation_stats **stat = NULL;
++    while (SUCCEEDED(VT(s->manager)->next_stats(s->manager, (void **)&stat)) && stat) {
++        UINT kind = VT(stat)->kind(stat);
++        DROP(stat);
++        stat = NULL;
++        if (kind == 3) {
++            if (!s->promoted)
++                MP_VERBOSE(ctx, "Independent flip confirmed: scRGB FP16, %d buffers\n", s->count);
++            s->promoted = true;
++            s->composed = 0;
++        } else if (kind == 2) {
++            s->composed++;
++        }
++    }
++    // 启动、系统弹窗和遮挡可能短暂交给合成器。用连续合成帧判定，避免单帧误退。
++    return s->composed < 120 && (s->promoted || s->frames < 240);
++}
++
++void mp_presentation_begin(struct mp_presentation *out, struct ra_ctx *ctx,
++                           pl_gpu gpu, struct pl_swapchain_frame *frame, int mode)
++{
++    if (mode != out->mode) {
++        // 退出时保留最后画面，等 DXGI 呈现成功再撤下图层。
++        if (mode)
++            mp_presentation_close(out);
++        out->failed_format = DXGI_FORMAT_UNKNOWN;
++        out->mode = mode;
++    }
++    struct presentation_state *s = out->state;
++    pl_tex original = frame->fbo;
++    pl_fmt fmt = original->params.format;
++    DXGI_FORMAT format;
++    bool scrgb = frame->color_space.transfer == PL_COLOR_TRC_SCRGB;
++    if (!mode || frame->color_space.primaries != PL_COLOR_PRIM_BT_709)
++        return;
++    // 带 HDR10 元数据的输出留在原链。普通 SDR 必须原本就使用 RGB10A2。
++    if (scrgb && frame->color_space.hdr.max_luma <= 0 &&
++        fmt->type == PL_FMT_FLOAT && fmt->component_depth[0] == 16) {
++        format = DXGI_FORMAT_R16G16B16A16_FLOAT;
++    } else if (frame->color_space.transfer == PL_COLOR_TRC_SRGB &&
++               fmt->type == PL_FMT_UNORM && fmt->component_depth[0] == 10) {
++        format = DXGI_FORMAT_R10G10B10A2_UNORM;
++    } else {
++        return;
++    }
++    if (out->failed_format == format || (!scrgb && mode == MP_PRESENT_IPM))
++        return;
++    out->failed_format = DXGI_FORMAT_UNKNOWN;
++
++    int w = original->params.w, h = original->params.h;
++    HWND hwnd = vo_w32_hwnd(ctx->vo);
++    if (!hwnd || w <= 1 || h <= 1 || IsIconic(hwnd))
++        return;
++
++    HRESULT hr = S_OK;
++    if (s && (s->w != w || s->h != h || s->hwnd != hwnd || s->format != format)) {
++        mp_presentation_close(out);
++        s = NULL;
++    }
++    bool ipm = scrgb && mode != MP_PRESENT_DCOMP;
++    if (!s) {
++        for (;;) {
++            s = out->state = talloc_zero(NULL, struct presentation_state);
++            s->gpu = gpu;
++            s->hwnd = hwnd;
++            s->w = w;
++            s->h = h;
++            s->format = format;
++            hr = create_surface(s, ctx, ipm);
++            if (SUCCEEDED(hr))
++                hr = ipm ? add_slot(s, original) : wrap_target(s, &s->slots[0], original);
++            if (SUCCEEDED(hr))
++                break;
++            if (!ipm || mode != MP_PRESENT_AUTO)
++                goto fail;
++            MP_VERBOSE(ctx, "IPresentationManager unavailable (0x%08lx), trying DirectComposition\n",
++                       (unsigned long)hr);
++            mp_presentation_close(out);
++            ipm = false;
++        }
++        MP_VERBOSE(ctx, "Presentation surface: %s %dx%d %s\n",
++                   ipm ? "IPresentationManager" : "DirectComposition", w, h,
++                   scrgb ? "scRGB FP16" : "sRGB RGB10A2");
++    }
++    if (!check_path(s, ctx) && mode == MP_PRESENT_AUTO) {
++        hr = DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
++        goto fail;
++    }
++    if (s->manager) {
++        if (WaitForSingleObject(s->events[0], 0) != WAIT_TIMEOUT) {
++            hr = DXGI_ERROR_DEVICE_REMOVED;
++            goto fail;
++        }
++        double hz = vo_get_display_fps(ctx->vo);
++        DWORD wait_ms = hz > 1 ? (DWORD)ceil(1000.0 / hz) : 0;
++        CHECK(next_slot(s, original, wait_ms));
++    }
++    s->pending = &s->slots[s->last];
++    frame->fbo = s->pending->target;
++    return;
++fail:
++    MP_VERBOSE(ctx, "Presentation unavailable (0x%08lx), using DXGI\n", (unsigned long)hr);
++    out->failed_format = format;
++}
++
++// 呈现管理器和传统交换链共享设备。提交失败时只复制已经渲染好的同格式画面。
++static bool copy_to_dxgi(struct presentation_state *s, struct ra_ctx *ctx,
++                         ID3D11Texture2D *source)
++{
++    IDXGISwapChain *chain = ra_d3d11_ctx_get_swapchain(ctx);
++    if (!chain)
++        return false;
++    ID3D11Texture2D *target = NULL;
++    HRESULT hr = IDXGISwapChain_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&target);
++    IDXGISwapChain_Release(chain);
++    if (FAILED(hr))
++        return false;
++    D3D11_TEXTURE2D_DESC desc;
++    ID3D11Texture2D_GetDesc(target, &desc);
++    bool match = desc.Width == (UINT)s->w && desc.Height == (UINT)s->h &&
++                 desc.Format == s->format;
++    if (match) {
++        ID3D11DeviceContext *immediate;
++        ID3D11Device_GetImmediateContext(s->device, &immediate);
++        ID3D11DeviceContext_CopyResource(immediate, (ID3D11Resource *)target,
++                                        (ID3D11Resource *)source);
++        ID3D11DeviceContext_Release(immediate);
++    }
++    ID3D11Texture2D_Release(target);
++    return match;
++}
++
++bool mp_presentation_submit(struct mp_presentation *out, struct ra_ctx *ctx)
++{
++    struct presentation_state *s = out->state;
++    if (!s || !s->pending)
++        return false;
++    struct surface_slot *b = s->pending;
++    s->pending = NULL;
++    HRESULT hr;
++    if (s->manager) {
++        CHECK(VT(s->surface)->set_buffer(s->surface, b->buffer));
++        CHECK(VT(s->manager)->present(s->manager));
++    }
++    if (!s->attached) {
++        // 旧接口在首次翻页前挂接，失败时仍可取回尚未轮换的后备缓冲。
++        CHECK(VT(s->target)->set_root(s->target, s->visual));
++        s->attached = true;
++        CHECK(VT(s->dc)->commit(s->dc));
++    }
++    if (s->chain)
++        CHECK(IDXGISwapChain3_Present(s->chain, ra_d3d11_sync_interval(ctx), 0));
++    s->frames++;
++    return true;
++fail:
++    out->failed_format = s->format;
++    MP_WARN(ctx, "Presentation failed (0x%08lx), returning to DXGI\n", (unsigned long)hr);
++    if (copy_to_dxgi(s, ctx, b->texture))
++        return false;
++    // 后备缓冲也失效时，不能翻出一个未绘制的画面。
++    MP_ERR(ctx, "Presentation backbuffer unavailable\n");
++    mp_presentation_close(out);
++    ctx->vo->want_redraw = true;
++    return true;
++}
+diff --git a/video/out/d3d11/presentation.h b/video/out/d3d11/presentation.h
+new file mode 100644
+index 0000000..5a8e6b5
+--- /dev/null
++++ b/video/out/d3d11/presentation.h
+@@ -0,0 +1,21 @@
++#pragma once
++
++#include <dxgi.h>
++#include <libplacebo/swapchain.h>
++#include "video/out/gpu/context.h"
++
++// DXGI 始终持有原来的交换链。仅当新路径能接管这一帧时替换渲染目标。
++enum mp_present_mode {
++    MP_PRESENT_COMPAT, MP_PRESENT_AUTO, MP_PRESENT_IPM, MP_PRESENT_DCOMP
++};
++
++struct mp_presentation {
++    struct presentation_state *state;
++    int mode;
++    DXGI_FORMAT failed_format;
++};
++
++void mp_presentation_begin(struct mp_presentation *out, struct ra_ctx *ctx,
++                           pl_gpu gpu, struct pl_swapchain_frame *frame, int mode);
++bool mp_presentation_submit(struct mp_presentation *out, struct ra_ctx *ctx);
++void mp_presentation_close(struct mp_presentation *out);
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index 3e13f17..daf8f79 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -34,6 +34,8 @@
+ #include "gpu_next/video.h"
+ #if HAVE_D3D11
+ #include "d3d11/ra_d3d11.h"
++#include "d3d11/context.h"
++#include "d3d11/presentation.h"
+ #endif
+ 
+ struct priv {
+@@ -43,6 +45,9 @@ struct priv {
+     pl_swapchain sw;
+     struct mppl_video *renderer;
+     bool frame_pending;
++#if HAVE_D3D11
++    struct mp_presentation presentation;
++#endif
+     struct mp_image_params target_params;
+ };
+ 
+@@ -99,6 +104,13 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ 
+     if (external_params)
+         swframe.color_space = hint;
++#if HAVE_D3D11
++    if (ra_is_d3d11(p->ra_ctx->ra)) {
++        int mode = frame->display_synced ? MP_PRESENT_COMPAT
++                                         : ra_d3d11_presentation_mode(p->ra_ctx);
++        mp_presentation_begin(&p->presentation, p->ra_ctx, p->context->gpu, &swframe, mode);
++    }
++#endif
+     int fb_depth = sw->fns->color_depth ? sw->fns->color_depth(sw) : 0;
+ 
+     struct mp_image_params target_params;
+@@ -138,16 +150,29 @@ static void flip_page(struct vo *vo)
+ #if HAVE_D3D11
+     // D3D11 由 mpv 调用 Present。没有拿到有效缓冲时，VO 仍可能进入翻页回调。
+     // 跳过空提交，避免在格式切换失败后显示尚未绘制的缓冲。
+-    if (!submitted && ra_is_d3d11(p->ra_ctx->ra))
++    if (!submitted && ra_is_d3d11(p->ra_ctx->ra)) {
++        mp_presentation_close(&p->presentation);
++        return;
++    }
++    if (mp_presentation_submit(&p->presentation, p->ra_ctx))
+         return;
+ #endif
+     gpu_ctx_swap_buffers(p->context);
++#if HAVE_D3D11
++    // 后备交换链已经呈现，才能撤掉旧的合成图层。
++    if (p->presentation.state)
++        mp_presentation_close(&p->presentation);
++#endif
+ }
+ 
+ static void get_vsync(struct vo *vo, struct vo_vsync_info *info)
+ {
+     struct priv *p = vo->priv;
+     struct ra_swapchain *sw = p->ra_ctx->swapchain;
++#if HAVE_D3D11
++    if (p->presentation.state)
++        return;
++#endif
+     if (sw->fns->get_vsync)
+         sw->fns->get_vsync(sw, info);
+ }
+@@ -319,6 +344,9 @@ static void uninit(struct vo *vo)
+ {
+     struct priv *p = vo->priv;
+ 
++#if HAVE_D3D11
++    mp_presentation_close(&p->presentation);
++#endif
+     mppl_video_uninit(p->renderer);
+     hwdec_devices_set_loader(vo->hwdec_devs, NULL, NULL);
+     hwdec_devices_destroy(vo->hwdec_devs);

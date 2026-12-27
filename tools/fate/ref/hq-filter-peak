@@ -1,0 +1,10 @@
+d3d11 unmarked default=1000 lavfi=identical paused=identical
+d3d11 master-1000 mastering=1000 lavfi=identical paused=identical
+d3d11 master-10000 mastering=10000 lavfi=identical paused=identical
+d3d11 content-400 maxcll=400 lavfi=identical paused=identical
+d3d11 override-400 mastering=400 lavfi=identical paused=identical
+vulkan unmarked default=1000 lavfi=identical paused=identical
+vulkan master-1000 mastering=1000 lavfi=identical paused=identical
+vulkan master-10000 mastering=10000 lavfi=identical paused=identical
+vulkan content-400 maxcll=400 lavfi=identical paused=identical
+vulkan override-400 mastering=400 lavfi=identical paused=identical

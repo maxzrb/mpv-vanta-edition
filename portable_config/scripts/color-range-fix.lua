@@ -1,5 +1,5 @@
 -- License: MIT
--- 当前 gpu-next 核心的全范围 10/12bit 中点校正；仅转换命中格式，保留色度与元数据。
+-- 仅为旧版 gpu-next 核心校正全范围 10/12bit 中点，保留色度与元数据。
 local mp = require 'mp'
 local msg = require 'mp.msg'
 local options = require 'mp.options'
@@ -37,6 +37,11 @@ local function Publish(state,reason)
     mp.set_property_native('user-data/color-range-fix',payload)
     last_published=payload
 end
+-- 核心版本在进程内不变。新版已在渲染器处理全范围，避免逐帧启动无效的校正检查。
+if not o.enabled or not mp.get_property('mpv-version',''):find('36bf3d529',1,true) then
+    Publish(o.enabled and '未适用' or '已禁用',o.enabled and '仅对旧核心 36bf3d529 启用' or '')
+    return
+end
 local function Remove()
     if not owned then return end
     local rest,mine=Split(mp.get_property_native('vf',{}) or {})
@@ -63,9 +68,7 @@ end
 local function Audit()
     timer=nil
     if not o.enabled or suppressed or not file_active or not output_ready then return end
-    -- 固定已验证核心；更新核心后必须重新验证，不能盲目沿用绕过方案。
-    if mp.get_property('current-vo')~='gpu-next'
-        or not (mp.get_property('mpv-version',''):find('36bf3d529',1,true)) then
+    if mp.get_property('current-vo')~='gpu-next' then
         Remove();Publish('未适用','当前后端／核心未经本校正验证');return
     end
     local p=mp.get_property_native('video-out-params')

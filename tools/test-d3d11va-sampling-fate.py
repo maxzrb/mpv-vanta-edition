@@ -27,7 +27,7 @@ READER = runpy.run_path(str(ROOT / 'tools/gpu-readback.py'))
 
 def fixture(name):
     w, h, bits, transfer, codec, pattern = SAMPLES['inputs'][name]
-    if pattern == 'cb1-stability.mkv':
+    if pattern in ('cb1-stability.mkv', 'cb1-area.mkv', 'cb1-ramp.mkv', 'cb1-profile5.mkv', 'cb1-trim.mkv'):
         return FATE / 'samples' / pattern
     # 色块复现底部污染，非平坦细节检出子像素位置变化。每帧相同，读回不依赖播放时钟。
     planes = []
@@ -111,6 +111,12 @@ def color_options(route):
                        '--target-colorspace-hint=no', '--d3d11-output-format=rgb10_a2', '--d3d11-output-csp=srgb']
     if route == 'hq-acm':
         opts += ['--hq-3fp-sdr-peak=203', '--target-gamut=bt.2020']
+    if route in ('cb1-acm', 'cb1-srgb'):
+        opts += ['--cb1-sdr=yes', '--hdr-compute-peak=no', '--hdr-contrast-recovery=0', '--dither-depth=no',
+                 '--libplacebo-opts=lut3d_size_I=96,lut3d_size_C=64,lut3d_size_h=256']
+        if route == 'cb1-srgb':
+            return opts + ['--target-trc=srgb', '--treat-srgb-as-power22=no', '--hdr-reference-white=120',
+                           '--target-colorspace-hint=no', '--d3d11-output-format=rgb10_a2', '--d3d11-output-csp=srgb']
     if route == 'cb1-sdr':
         return opts + ['--target-trc=gamma2.4', '--target-peak=100', '--hdr-reference-white=100',
                        '--target-colorspace-hint=no', '--d3d11-output-format=rgba8', '--d3d11-output-csp=srgb']
@@ -156,14 +162,27 @@ def options(case, media, mode, software=False):
             *color_options(route), *extra, '--pause=yes', '--loop-file=inf', str(media)]
 
 
-def frame_pixels(frame):
+def frame_pixels(frame, *, dark_ramp=False):
     m = frame.meta
     # 只跳过行尾对齐字节。FP16 也以原始位模式核对，不做色彩转换和量化。
     byte_width = 8 if m['format'] == 10 else 4
     pixels = np.ndarray((m['height'], m['width'], byte_width), dtype='u1', buffer=frame.data,
                         strides=(m['stride'], byte_width, 1)).copy()
     rgb = pixels.view('<f2')[:, :, :3] if byte_width == 8 else pixels[:, :, :3]
-    assert np.isfinite(rgb).all() and np.ptp(rgb) > .05, '非有限值或空白输出'
+    assert np.isfinite(rgb).all(), '交换链包含非有限值'
+    if dark_ramp:
+        # 首帧 19 条灰阶的亮度都很低。用片源的 10 位有限范围和 12 位 PQ 母版黑位
+        # 独立推导前两条应为黑，后 17 条应逐通道递增，仍对照整幅 FP16 位模式。
+        assert m['format'] == 10
+        ramp = SAMPLES['ramp_first']
+        columns = np.arange(ramp['columns'])
+        codes = ramp['y_first'] + columns * ramp['y_step']
+        black = (codes - 64) * 4095 <= ramp['source_min_pq'] * 876
+        line = rgb[m['height'] // 3, (30 + columns * 32) * m['width'] // 638]
+        assert np.all(line[black] == 0) and np.all(line[~black] > 0), line
+        assert np.all(np.diff(line[~black], axis=0) > 0) and np.max(line) < .05, line
+    else:
+        assert np.ptp(rgb) > .05, ('空白输出', np.min(rgb), np.max(rgb))
     return pixels
 
 
@@ -281,11 +300,34 @@ def check_steady(player, probe, first, pixels, detail, name, software, path):
     assert line == expected, (name, line, expected, detail['steady'])
 
 
-def capture(executable, case, media, mode, software, fallback=False, *, prefix='sampling-', steady=False):
+def dovi_frames(player, probe, source, path, mapping, first, software):
+    # 跳变、换画幅和真实切镜分别核对同一帧，不要求动态画面与首帧相同。
+    count = {'dovi-ramp': 78, 'dovi-p5': 16, 'dovi-trim': 8, 'dovi-area': 24, 'dovi': 24}[source]
+    rate = 24000 / 1001 if source == 'dovi-ramp' else 24
+    hashes = [first]
+    guard = ('cb1' if mapping else 'hq') if player.get('cb1-stability') else None
+    for i in range(1, count):
+        frame = step(player, probe, i, rate)
+        assert abs(player.get('time-pos') - i / rate) < .0011
+        assert player.get('video-target-params/cb1-mapping') == mapping
+        assert player.get('video-target-params/dovi-stability') == guard, (source, i, guard)
+        assert player.get('hwdec-current') == decoder(software)
+        if not software:
+            views = frame.meta['video_views']
+            assert views['last'] == path and views['copy' if path == 'direct' else 'direct'] == 0, (i, views)
+        # 第一帧已核实各平面的物理纹理。后续每次上传仍应使用指定方式。
+        check_transfer(player, path)
+        hashes.append(hashlib.sha256(frame_pixels(frame)).hexdigest())
+    assert len(set(hashes)) > 1, '未观察到画面变化'
+    return hashes
+
+
+def capture(executable, case, media, mode, software, fallback=False, *, prefix='sampling-', steady=False, temporal=False):
     name, source, _, route, _ = case
     args = options(case, media, mode, software)
+    # 等脚本空闲后挂读回，避开系统库并发装载。探针就绪后才由 load_first 加载视频。
     player, probe = READER['create_player'](args[:-1], prefix + name + '-' + mode,
-                                            executable=executable)
+                                            executable=executable, idle=True)
     try:
         if software:
             set_upload_mode(player, mode)
@@ -306,12 +348,18 @@ def capture(executable, case, media, mode, software, fallback=False, *, prefix='
         if source.startswith('grain'):
             # 不能靠关闭颗粒合成来满足零差异。
             assert any('AV1 film grain' in p['desc'] for p in player.get('vo-passes')['fresh']), name
+        mapping = None
         if name.startswith('cb1-'):
-            assert player.get('video-target-params/cb1-mapping') == ('sdr' if route == 'cb1-sdr' else 'hdr10')
+            mapping = 'hdr10' if target_trc == 'pq' else 'sdr'
+            assert player.get('video-target-params/cb1-mapping') == mapping
+        if source == 'dovi-p5':
+            assert player.get('video-params/colormatrix') == 'dolbyvision'
+            assert player.get('video-params/colorlevels') == 'full'
         assert player.get('video-target-params/gamma') == target_trc, player.get('video-target-params')
         assert player.get('d3d11va-zero-copy') == (mode != 'no')
-        assert m['format'] == {'srgb': 28, 'gamma2.4': 28, 'gamma2.2': 24, 'pq': 24, 'scrgb': 10}[target_trc], m['format']
-        pixels = frame_pixels(frame)
+        expected_fmt = 24 if route == 'cb1-srgb' else {'srgb': 28, 'gamma2.4': 28, 'gamma2.2': 24, 'pq': 24, 'scrgb': 10}[target_trc]
+        assert m['format'] == expected_fmt, m['format']
+        pixels = frame_pixels(frame, dark_ramp=source == 'dovi-ramp' and target_trc == 'scrgb')
         textures = [d for d in m['textures'] if d['format'] == (104 if bits == 10 else 103)]
         if software:
             textures = check_upload(m, w, h, bits, 'no' if fallback else mode, copyback=software == 'copyback')
@@ -325,15 +373,19 @@ def capture(executable, case, media, mode, software, fallback=False, *, prefix='
             assert m['video_views']['last'] == path and m['video_views'][path] >= 2, m['video_views']
             if mode == 'no':
                 assert path == 'copy', '参考路径缺少有效区域复制'
-            if name in ('cb1-sdr', 'cb1-hdr'):
-                assert m['video_views']['direct'] == 0, ('同帧发生了两次不同映射', m['video_views'])
+            if temporal or name.startswith('cb1-'):
+                other = 'copy' if path == 'direct' else 'direct'
+                assert m['video_views'][other] == 0, ('同帧发生了两次不同映射', m['video_views'])
         upload = 'regular' if fallback or mode == 'no' else 'stream'
-        report = check_transfer(player, upload if software else path)
+        transfer_path = upload if software else path
+        report = check_transfer(player, transfer_path)
         target = {k: m.get(k) for k in ('width', 'height', 'format', 'color_space', 'hdr_metadata')}
         detail = dict(path=path, report=report, present=m['submitted'], pts=player.get('time-pos'), views=m['video_views'], textures=textures, target=target,
                       mastering_xy=m.get('mastering_xy'), sha256=hashlib.sha256(pixels).hexdigest())
         if steady:
             check_steady(player, probe, m, pixels, detail, name, software, path)
+        if temporal:
+            detail['frames'] = dovi_frames(player, probe, source, transfer_path, mapping, detail['sha256'], software)
     finally:
         probe.close()
         player.close()
@@ -413,7 +465,7 @@ def motion_capture(spec, executable, name, codec, route, extra, sample, mode, so
     case = (name, codec, '832x468', route, extra)
     args = options(case, sample, mode, software)
     player, probe = READER['create_player'](args[:-1], prefix + name + '-' + mode,
-                                            executable=executable)
+                                            executable=executable, idle=True)
     rows, images = [], []
     try:
         if software:
@@ -776,7 +828,7 @@ def external_frames(executable, spec, key, media, route, chroma, start, mode):
                   '--d3d11-output-format=auto', '--d3d11-output-csp=auto']
     args = options([key, key, size, route, flags], media, mode, sw)
     player, probe = READER['create_player'](args[:-1], 'av1-external-' + key + '-' + mode,
-                                            executable=executable)
+                                            executable=executable, idle=True)
     rows = []
     try:
         if sw:
@@ -858,10 +910,28 @@ def run_p010_source(args, executable):
     print(f'D3D11VA P010 {len(lines)} frames match software reference')
 
 
+def external_rgb_difference(ref, img, fmt):
+    # 只给跨版本差异标注量级。像素通过条件始终按全部原始字节判定，含透明度。
+    if fmt == 10:
+        delta = np.abs(img.view('<f2')[:, :, :3].astype('f4') - ref.view('<f2')[:, :, :3])
+        return dict(unit='linear', max_abs=float(delta.max()), mean_abs=float(delta.mean(dtype='f8')))
+    # RGB10A2 的分量跨字节，必须按 10 位码拆开，不能比较单个字节的数值差。
+    assert fmt == 24
+    a, b = img.view('<u4'), ref.view('<u4')
+    maximum, total = 0, 0
+    for shift in (0, 10, 20):
+        left = ((a >> shift) & 1023).astype('i2')
+        right = ((b >> shift) & 1023).astype('i2')
+        delta = np.abs(left - right)
+        maximum = max(maximum, int(delta.max()))
+        total += int(delta.sum(dtype='i8'))
+    return dict(unit='rgb10', max_abs=maximum, mean_abs=total / (3 * a.size))
+
+
 def run_external(args, reference, candidate):
     spec = json.loads((FATE / 'samples/d3d11-av1-external.json').read_text(encoding='utf-8'))
     expected = (FATE / 'ref/d3d11-av1-external').read_text(encoding='utf-8').splitlines()
-    results = {}
+    results, failures = {}, []
     for key, path in args.external:
         media = Path(path).resolve(strict=True)
         sample = spec['inputs'][key]
@@ -877,19 +947,26 @@ def run_external(args, reference, candidate):
                     new = external_frames(candidate, *common, 'default')
                     for (base, ref, _), (actual, img, transfer) in zip(old, new, strict=True):
                         diff = compare(ref, img)
-                        assert not diff['pixels'] and base == actual, (case, start, base, actual, diff)
-                        checks.append(dict(**actual, path=transfer, **diff))
+                        # 先保留整组固定时刻的差值，再按零差异参考判定。位置和输出信令必须先匹配。
+                        assert {**base, 'digest': actual['digest']} == actual, (case, start, base, actual)
+                        assert (base['digest'] == actual['digest']) == (diff['pixels'] == 0)
+                        if diff['pixels']:
+                            diff.update(external_rgb_difference(ref, img, actual['format']))
+                        checks.append(dict(**actual, path=transfer, reference_digest=base['digest'], **diff))
                     del old, new
                 assert len({r['path'] for r in checks}) == 1
                 positions = [r['pts'] for r in checks]
                 assert positions == sorted(set(positions)), positions
-                line = f"{case} {checks[0]['path']} frames={len(checks)} pixels=0"
-                assert line in expected, line
+                pixels = sum(r['pixels'] for r in checks)
+                line = f"{case} {checks[0]['path']} frames={len(checks)} pixels={pixels}"
+                if line not in expected:
+                    failures.append(line)
                 print(line, flush=True)
                 results[case] = checks
                 (OUT / (args.tag + '.json')).write_text(json.dumps(results, indent=2) + '\n', encoding='utf-8')
     assert set(results) == {' '.join(line.split()[:3]) for line in expected
                             if line.split()[0] in dict(args.external)}
+    assert not failures, failures
 
 
 def run_timer_fault(args, executable):
@@ -938,7 +1015,7 @@ def main():
     parser.add_argument('--names', nargs='+')
     parser.add_argument('--mode', choices=('yes', 'no', 'default'), default='yes')
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--steady', action='store_true', help='对重复帧额外逐帧验证静态画面不变')
+    group.add_argument('--steady', action='store_true', help='逐帧检查静态画面不变，HQ 和 CB1 动态杜比片段与复制路径同帧比较')
     group.add_argument('--switch', action='store_true', help='同一暂停帧切换硬解滤镜和直采')
     group.add_argument('--live', action='store_true', help='运动序列中关停再恢复直采或上传，搭配 --mode no 反向切换')
     group.add_argument('--output-switch', action='store_true', help='暂停时切换 SDR 与 scRGB，检查第一帧')
@@ -1010,10 +1087,15 @@ def main():
             sources[source] = fixture(source)
         media = sources[source]
         case = [*case[:-1], fixture_options(case[3], case[4], args.fixture_gamut)]
-        base, old = capture(reference, case, media, 'no', args.software, prefix='sampling-ref-')
-        # 动态元数据样片、随机去色带和时变颗粒只比较两条路径的同一帧。
+        temporal = args.steady and (name.startswith('cb1-')
+            or (source.startswith('dovi') and case[3].startswith('hq')))
+        base, old = capture(reference, case, media, 'no', args.software, prefix='sampling-ref-', temporal=temporal)
+        # 随机去色带和时变颗粒只比较两条路径的同一帧。
         steady = args.steady and name not in SAMPLES['temporal_cases']
-        actual, new = capture(candidate, case, media, args.mode, args.software, args.fallback, steady=steady)
+        actual, new = capture(candidate, case, media, args.mode, args.software, args.fallback, steady=steady, temporal=temporal)
+        if temporal:
+            assert actual['frames'] == base['frames'], (name, [i for i, (a, b) in enumerate(
+                zip(actual['frames'], base['frames'])) if a != b])
         assert all(actual[k] == base[k] for k in ('target', 'pts', 'mastering_xy')), (actual, base)
         if args.fixture_gamut and name in xy_cases:
             # 分量直接按 DXGI 的 1/50000 单位验证，不能假定新旧核心会独立发现相同的信令错误。

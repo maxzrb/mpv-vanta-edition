@@ -12,8 +12,12 @@ local labels = {['video-sync'] = '帧同步', ['hr-seek-framedrop'] = '跳转时
 if mp.get_property_native('option-info/d3d11-stream-upload') then
     labels['d3d11-stream-upload'] = '允许 D3D11 动态上传'
 end
+if mp.get_property_native('option-info/d3d11-presentation') then
+    labels['d3d11-presentation'] = '呈现方式'
+end
 local modes = {'display-resample', 'display-tempo', 'audio', 'display-vdrop', 'display-resample-vdrop'}
-local names = {audio = '音频同步', ['display-resample'] = '显示器同步 · 重采样',
+local names = {compat = '兼容播放', auto = '自动', ipm = 'IPresentationManager [WIN11+]',
+    dcomp = 'DirectComposition', audio = '音频同步', ['display-resample'] = '显示器同步 · 重采样',
     ['display-tempo'] = '显示器同步 · 变速', ['display-vdrop'] = '显示器同步 · 丢帧',
     ['display-resample-vdrop'] = '显示器同步 · 重采样与丢帧'}
 local session = {}
@@ -52,7 +56,7 @@ end)
 
 mp.register_script_message('set', set)
 mp.register_script_message('toggle', function(name)
-    if not labels[name] or name == 'video-sync' then msg.error('此设置不能切换：' .. tostring(name)); return end
+    if not labels[name] or name == 'video-sync' or name == 'd3d11-presentation' then msg.error('此设置不能切换：' .. tostring(name)); return end
     set(name, not mp.get_property_bool(name, false))
 end)
 mp.register_script_message('cycle-video-sync', function()

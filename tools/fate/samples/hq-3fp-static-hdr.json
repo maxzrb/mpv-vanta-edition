@@ -8,6 +8,13 @@
   "paper_white_nits": 203,
   "max_code_error": 2,
   "pq_max_cll": [97, 400, 0],
+  "filter_peak_cases": [
+    {"name": "unmarked", "master": 0, "cll": 0},
+    {"name": "master-1000", "master": 1000, "cll": 0},
+    {"name": "master-10000", "master": 10000, "cll": 0},
+    {"name": "content-400", "master": 1000, "cll": 400},
+    {"name": "override-400", "master": 0, "cll": 0, "format": "format=max-luma=400"}
+  ],
   "color_tiles_yuv10": [
     [64, 512, 512], [85, 512, 512], [140, 512, 512], [256, 512, 512],
     [381, 512, 512], [500, 512, 512], [610, 512, 512], [940, 512, 512],

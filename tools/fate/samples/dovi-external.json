@@ -1,0 +1,23 @@
+[
+  {
+    "name": "p5-cm4",
+    "sha256": "f61a22e8011fdf217b339e1e41ed3c10404d757db622fd5ca9eb27c73f217999",
+    "profile": 5, "range": "full", "fps_num": 60000, "start": 5.6056,
+    "fel": false, "l8": true,
+    "l2_100": [2581, 2228, 4095, 2048, 2048]
+  },
+  {
+    "name": "p7-cm4",
+    "sha256": "60d1a337a09609c639f8111685b59f89902cc79606f2bdf3a9c269cd0b508bfa",
+    "profile": 7, "range": "limited", "fps_num": 24000, "start": 5.214,
+    "fel": true, "l8": true,
+    "l2_100": [2048, 2048, 2048, 2048, 2048]
+  },
+  {
+    "name": "p7-cm29",
+    "sha256": "a089c8891fb694c25fc18901185c29a6b50186195d59638214069fb475129400",
+    "profile": 7, "range": "limited", "fps_num": 24000, "start": 5.213,
+    "fel": true, "l8": false,
+    "l2_100": [2048, 2048, 1997, 1966, 2048]
+  }
+]

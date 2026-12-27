@@ -1,0 +1,16 @@
+pq-203-d3d11-sdr source=exact colors=1646 gray=True reference=True
+pq-203-d3d11-wcg source=exact colors=1646 gray=True reference=True
+pq-203-vulkan-sdr source=exact colors=1646 gray=True reference=True
+pq-203-vulkan-wcg source=exact colors=1646 gray=True reference=True
+pq-200-d3d11-sdr source=exact colors=1646 gray=True reference=True
+pq-200-d3d11-wcg source=exact colors=1646 gray=True reference=True
+pq-200-vulkan-sdr source=exact colors=1646 gray=True reference=True
+pq-200-vulkan-wcg source=exact colors=1646 gray=True reference=True
+hlg-203-d3d11-sdr source=exact colors=1646 gray=True reference=True
+hlg-203-d3d11-wcg source=exact colors=1646 gray=True reference=True
+hlg-203-vulkan-sdr source=exact colors=1646 gray=True reference=True
+hlg-203-vulkan-wcg source=exact colors=1646 gray=True reference=True
+hlg-200-d3d11-sdr source=exact colors=1646 gray=True reference=True
+hlg-200-d3d11-wcg source=exact colors=1646 gray=True reference=True
+hlg-200-vulkan-sdr source=exact colors=1646 gray=True reference=True
+hlg-200-vulkan-wcg source=exact colors=1646 gray=True reference=True

@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'tmp/modernization/validation'
 Player=runpy.run_path(str(ROOT/'tools/validate-modernization.py'))['Player']
 read_png=runpy.run_path(str(ROOT/'tools/validate-color-ramp.py'))['read_png']
-reference=runpy.run_path(str(ROOT/'tools/test-color-precision.py'))['rgb_reference']
+reference=runpy.run_path(str(ROOT/'tools/color-reference.py'))['rgb_reference']
 create_config=runpy.run_path(str(ROOT/'tools/isolated-config.py'))['create_config']
 COLORS=[(.10,.10,.10),(.25,.25,.25),(.50,.50,.50),(.85,.85,.85),
         (.60,.45,.48),(.45,.60,.50),(.45,.50,.65),(.60,.55,.43),
@@ -40,7 +40,6 @@ def target_rgb(rgb,wide):
 
 
 def fixture(name,bits,matrix,full,wide,frames=48,transfer='iec61966-2-1'):
-    w=h=256
     kr,kb={1:(.2126,.0722),6:(.299,.114),9:(.2627,.0593)}[matrix]
     scale=2**(bits-8)
     max_code=2**bits-1
@@ -52,6 +51,13 @@ def fixture(name,bits,matrix,full,wide,frames=48,transfer='iec61966-2-1'):
         codes.append([round(y*(max_code if full else 219*scale)+(0 if full else 16*scale)),
                       round(cb*(max_code if full else 224*scale)+128*scale),
                       round(cr*(max_code if full else 224*scale)+128*scale)])
+    return fixture_codes(name, bits, matrix, full, wide, codes, frames, transfer)
+
+
+def fixture_codes(name, bits, matrix, full, wide, codes, frames=48, transfer='iec61966-2-1'):
+    # 直接指定整数码可覆盖色度正负端点，沿用同一无损编码和逐字节回读。
+    w=h=256
+    assert len(codes)==16 and all(len(c)==3 and all(0<=v<2**bits for v in c) for c in codes)
     raw=b''
     for plane in range(3):
         values=[codes[(y//64)*4+x//64][plane] for y in range(h) for x in range(w)]
@@ -104,10 +110,21 @@ def capture(p,name,expected):
     return max(errors)
 
 
+def color_fixture_config(name):
+    # 隔离副本既要关闭窗口检测，也要关闭首个窗口创建前的原生预查。
+    # 否则实际桌面的 ACM 会让经典 SDR 样本提前切换到 FP16。
+    config = create_config(name, exclude_scripts=[
+        'display-color.lua', 'display-info.dll', 'simple-mpv-webui', 'mpv-torrserver.lua'])
+    native = config / 'script-modules/display-color-native.lua'
+    assert native.resolve().is_relative_to((ROOT / 'tmp/modernization/isolated').resolve())
+    native.rename(native.with_suffix('.lua.disabled'))
+    return config
+
+
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     # 固定经典 SDR 路线，ACM 浮点路线另由原始 GPU 读回工具覆盖。
-    config=create_config('color-config',exclude_scripts=['display-color.lua'])
+    config=color_fixture_config('color-config')
     results=[]
     cases=[('full-601-8',8,6,True,False),('limited-709-10',10,1,False,False),
            ('full-709-16',16,1,True,False),('limited-2020-10',10,9,False,True),
@@ -158,6 +175,13 @@ def main():
                 wait_added(p,'memc','rife-dml-426')
                 time.sleep(2)
                 # 长素材初始化后再采样正常时钟，不能将循环的加载间隔混入稳态。
+                # 同时记录解码和队列进度。插帧消费慢时不能按解码吞吐重建整条滤镜链。
+                def progress():
+                    return {key: p.get(key) for key in ('vd-lavc-threads', 'video-decoded-frame-count',
+                        'video-presented-frame-count', 'video-queue-frame-count', 'video-queue-max-samples',
+                        'video-queue-pump-ticks', 'video-queue-bound-ticks', 'video-queue-starved-ticks')}
+
+                row['initial'] = progress()
                 start=time.monotonic()
                 last=p.get('time-pos')
                 duration=p.get('duration')
@@ -174,12 +198,16 @@ def main():
                         loops+=1
                     advance+=max(0,delta)
                     last=now
-                    assert p.get('user-data/quality')['state']=='已添加'
+                    quality=p.get('user-data/quality')
+                    assert quality['state']=='已添加' and quality['active']['memc']=='rife-dml-426'
+                    assert quality['active']['denoise']=='ccd'
                 row['steady_seconds']=time.monotonic()-start
                 row['loop_count']=loops
                 row['clock_ratio']=advance/row['steady_seconds']
                 row['display_drops']=p.get('frame-drop-count')-drops
                 row['decoder_drops']=p.get('decoder-frame-drop-count')-decoder_drops
+                row['final'] = progress()
+                assert row['initial']['vd-lavc-threads'] == row['final']['vd-lavc-threads'], row
                 assert .97<row['clock_ratio']<1.03 and loops==0,row
                 p.command('seek',.5,'absolute+exact')
                 time.sleep(.5)

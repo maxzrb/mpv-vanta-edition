@@ -302,6 +302,11 @@ end)
 local reference_white_refresh_timer
 local function open_reference_white_menu()
 	local control = mp.get_property_native('user-data/color-target/reference_control', {}) or {}
+	if control.cb1 == 'sdr' then
+		-- CB1 的参考白与伽马成对切换，不能按 1 nit 修改通用映射白。
+		mp.commandv('script-message-to', 'uosc', 'cb1-settings')
+		return
+	end
 	local kind = control.kind == 'hdr' and 'hdr' or 'sdr'
 	local value = tonumber(control.value)
 	local override = control.override or 'auto'
@@ -370,10 +375,17 @@ mp.register_script_message('playback-diagnostics', function()
     local hw = mp.get_property('hwdec-current')
     if video.decoder then add('解码方式',hw and hw ~= 'no' and hw or '软件解码') end
     add('色彩管线',state.pipeline_name)
-    add('实际映射',({sdr='CB1 · SDR',hdr10='CB1 · HDR10'})[state.cb1_mapping])
+    add('实际映射',({sdr='CB1 · SDR',hdr10='CB1 · HDR10'})[target['cb1-mapping']])
+    if state.signal=='dv' then
+        local route = ({hq='HQ 转 SDR',cb1='CB1'})[target['dovi-stability']]
+        add('杜比视界防跳变',route or (state.cb1_stability and '待机' or '关闭'))
+    end
     if state.custom and state.custom.dv=='tv-led' then add('TV-led',state.tunnel) end
     add('交换链格式',target.pixelformat)
     add('RPU 来源',target['cb1-rpu-source'])
+    if target['cb1-sdr-l2-applied'] ~= nil then
+        add('SDR L2 调色',target['cb1-sdr-l2-applied'] and '已应用' or '未应用')
+    end
     if target['cb1-l8-present'] then add('L8 元数据',target['cb1-l8-applied'] and '已应用' or '未应用') end
     add('映射回退',target['cb1-fallback'])
     add('输出色域',target.primaries)
@@ -410,7 +422,7 @@ mp.register_script_message('cb1-settings', function()
     end
     group('HDR 目标峰值亮度','peak',peaks)
     group('目标黑位','black',{{-1,'自动'},{0,'纯黑'},{0.001,'0.001 nit'},{0.005,'0.005 nit'},{0.01,'0.01 nit'},{0.05,'0.05 nit'},{0.1,'0.1 nit'}})
-    items[#items+1] = {title='CB1 防跳变',active=state.cb1_stability == true,value='script-message cb1-stability toggle'}
+    items[#items+1] = {title='杜比视界防跳变',hint='与 HQ 转 SDR 共用',active=state.cb1_stability == true,value='script-message cb1-stability toggle'}
     open_command_menu({type='cb1-settings',title='CB1 杜比视界',items=items})
 end)
 

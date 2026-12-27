@@ -7,6 +7,19 @@
     "demuxer-via-network",
     "video-codec"
   ],
+  "hidden_values": {
+    "video-bitrate": 5800000,
+    "audio-bitrate": 200000,
+    "cache-speed": 2097152,
+    "demuxer-via-network": true,
+    "video-codec": "h264"
+  },
+  "visible_values": {
+    "video-bitrate": 8300000,
+    "audio-bitrate": 400000,
+    "cache-speed": 3145728,
+    "demuxer-via-network": false
+  },
   "metadata": [
     {
       "w": 1920,

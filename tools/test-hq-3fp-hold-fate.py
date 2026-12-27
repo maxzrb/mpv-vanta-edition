@@ -50,8 +50,11 @@ def trial(executable, media, ref, thin):
                        '--pause', '--geometry=256x256', '--osd-level=0', '--osc=no', '--target-trc=scrgb',
                        '--target-prim=bt.709', '--target-peak=1000', '--target-colorspace-hint=yes',
                        '--target-colorspace-hint-mode=target', '--target-colorspace-hint-strict=yes',
-                       '--hq-3fp-color=yes', *filters, str(media)], 'hq-3fp-sparse', executable=executable)
+                       '--hq-3fp-color=yes', *filters], 'hq-3fp-sparse', executable=executable, idle=True)
     try:
+        # 先等脚本启动和读回挂载结束，再创建首个 D3D11 设备，沿用输出测试的时序。
+        reply = p.command('loadfile', str(media), 'replace')
+        assert reply['error'] == 'success', reply
         p.wait_video()
         last_frame = max(map(int, ref))
         for frame in range(last_frame + 1):

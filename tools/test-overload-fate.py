@@ -361,7 +361,7 @@ def notice_pixels(backend, media):
 
 def boundaries(backend, sources):
     rows = []
-    for action in ['off', 'hardware', 'stop', 'replace', 'explicit', 'video-only', 'quality', 'motion']:
+    for action in ['off', 'hardware', 'stop', 'replace', 'explicit', 'video-only', 'quality', 'motion', 'minterpolate']:
         if action == 'quality':
             create_config = runpy.run_path(str(HOST_ROOT / 'tools/isolated-config.py'))['create_config']
             create_config.__globals__['ROOT'] = ROOT
@@ -396,6 +396,16 @@ def boundaries(backend, sources):
             elif action == 'replace':
                 p.command('loadfile', str(sources['hevc']), 'replace')
                 p.wait_video()
+            elif action == 'minterpolate':
+                wait(lambda: p.get('user-data/decode-performance'), lambda v: v and v['catchup-active'],
+                     '先进入参考帧追赶')
+                graph = SAMPLE['motion_filter']['graph']
+                assert p.command('vf', 'add', '@fate-memc:lavfi=[' + graph + ']')['error'] == 'success'
+                wait(lambda: p.get('user-data/decode-performance'),
+                     lambda v: v and not v['catchup-active'] and v.get('catchup-reason') == '时域滤镜需要完整输入帧',
+                     '插帧滤镜恢复完整输入')
+                assert any(f.get('label') == 'fate-memc' for f in p.get('vf'))
+                assert p.get('user-data/decode-performance')['catchup-enabled']
             elif action == 'motion':
                 wait(lambda: p.get('user-data/decode-performance'), lambda v: v and v['catchup-active'],
                      '固定参考帧追赶')
@@ -435,7 +445,7 @@ def boundaries(backend, sources):
     return rows
 
 
-def thread_update(backend, codec, media):
+def thread_update(backend, codec, media, motion=None):
     sample = SAMPLE['thread_update']
     config = configuration(fixed_threads=False)
     replay = config / 'replay.lua'
@@ -448,7 +458,10 @@ def thread_update(backend, codec, media):
             '--script-opts-append=decode-performance-thread_ladder_reserve=0',
             '--script-opts-append=decode-performance-max_threads=' + str(sample['target']),
             '--vd-lavc-o=strict=normal', str(media)]
-    p = Player(args, f'thread-update-{backend}-{codec}')
+    if motion:
+        args.insert(-1, '--vf=@fate-memc:lavfi=[' + motion['graph'] + ']')
+    suffix = '-filter' if motion else ''
+    p = Player(args, f'thread-update-{backend}-{codec}{suffix}')
     try:
         p.wait_video()
         wait(lambda: p.get('video-presented-frame-count'), lambda n: (n or 0) > 0,
@@ -460,6 +473,13 @@ def thread_update(backend, codec, media):
         before = p.get('time-pos')
         p.command('set_property', 'user-data/fate-overload', SAMPLE['playback_sensors']['decode'])
         p.command('set_property', 'pause', False)
+        if motion:
+            # 在相同的计数缺口下分别验证插帧生效和撤除后行为。覆盖完整采样窗并检查真实线程数。
+            wait(lambda: p.get('time-pos'), lambda v: v is not None and v >= before + motion['observe_seconds'],
+                 '插帧期间持续播放')
+            assert p.get('vd-lavc-threads') == sample['initial'], p.get('vf')
+            assert any(f.get('label') == 'fate-memc' for f in p.get('vf'))
+            assert p.command('vf', 'remove', '@fate-memc')['error'] == 'success'
         wait(lambda: p.get('vd-lavc-threads'), lambda value: value == sample['target'], '升到目标线程数')
         p.command('set_property', 'user-data/fate-overload', SAMPLE['playback_sensors']['normal'])
         wait(lambda: p.log.read_text(encoding='utf-8').count('playback restart complete @'),
@@ -481,7 +501,7 @@ def thread_update(backend, codec, media):
     assert not re.search(r'Set property: file-local-options/(vid|hwdec)=', log)
     errors = [line for line in log.splitlines() if '[e]' in line or '[f]' in line or 'Lua error:' in line]
     assert not errors, errors[:8]
-    return dict(backend=backend, codec=codec, phase='thread-update', passed=True, log=str(p.log))
+    return dict(backend=backend, codec=codec, phase='thread-update' + suffix, passed=True, log=str(p.log))
 
 
 def continuing_catchup(backend, media, thread_diagnostics):
@@ -849,12 +869,16 @@ def main():
             line = f'{backend} {codec} software-thread-climb opens=2 selection=preserved'
             lines.append(line)
             print(line, flush=True)
+        motion = SAMPLE['motion_filter']
+        rows.append(thread_update(backend, motion['codec'], sources[motion['codec']], motion))
+        lines.append(f"{backend} {motion['codec']} minterpolate threads={SAMPLE['thread_update']['initial']} "
+                     f"removed={SAMPLE['thread_update']['target']} opens=2")
         rows.append(queued_snapshot(backend, sources))
         lines.append(f'{backend} queued-software-hardware-software-vp9-h264 PASS')
         rows.append(notice_pixels(backend, sources['av1']))
         lines.append(f'{backend} notice-top-left-clear-osd-off PASS')
         rows.extend(boundaries(backend, sources))
-        line = f'{backend} user-interruption-override-video-only-quality-motion PASS'
+        line = f'{backend} user-interruption-override-video-only-quality-motion-minterpolate PASS'
         lines.append(line)
         print(line, flush=True)
         rows.append(continuing_catchup(backend, sources['av1'], native_av1))

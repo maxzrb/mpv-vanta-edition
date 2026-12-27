@@ -1,0 +1,10 @@
+d3d11 pq limited plain=16 present=16 stages=16 stages-exact=16
+d3d11 pq limited sdr-soft plain=16 present=16 stages=16 stages-exact=16
+vulkan pq limited plain=16 present=16 stages=16 stages-exact=16
+vulkan pq limited sdr-soft plain=16 present=16 stages=16 stages-exact=16
+d3d11 pq full plain=16 present=16 stages=16 stages-exact=16
+vulkan pq full plain=16 present=16 stages=16 stages-exact=16
+d3d11 hlg limited plain=16 present=16 stages=16 stages-exact=16
+vulkan hlg limited plain=16 present=16 stages=16 stages-exact=16
+d3d11 hlg full plain=16 present=16 stages=16 stages-exact=16
+vulkan hlg full plain=16 present=16 stages=16 stages-exact=16

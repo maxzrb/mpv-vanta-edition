@@ -20,8 +20,7 @@ local function State()
     return mp.get_property_native('user-data/display-info/hdr-status')
 end
 local function Manual()
-    local s = mp.get_property_native('user-data/color-target', {}) or {}
-    return s.manual == true
+    return mp.get_property_bool('user-data/color-target/manual', false)
 end
 local function Evaluate()
     if o.hdr_mode == 'noth' or Manual() then return end
@@ -65,7 +64,10 @@ if o.hdr_mode ~= 'noth' then
     mp.register_event('end-file', Cancel)
     mp.observe_property('fullscreen', 'bool', function() if not timer then Evaluate() end end)
     mp.observe_property('window-maximized', 'bool', function() if not timer then Evaluate() end end)
-    mp.observe_property('user-data/color-target', 'native', function() if Manual() then Cancel() end end)
+    -- 峰值报告逐帧更新。只有用户接管输出才需撤销旧入口的等待并恢复播放。
+    mp.observe_property('user-data/color-target/manual', 'bool', function(_, manual)
+        if manual then Cancel() end
+    end)
     mp.register_event('shutdown', function()
         Cancel()
         -- 只恢复脚本实际改动前的状态，不把原本开启 HDR 的桌面强制关闭。

@@ -1,0 +1,8 @@
+{
+  "video": "testsrc2=size=320x180:rate=24",
+  "audio": "anullsrc=r=48000:cl=stereo",
+  "seconds": 8,
+  "max_width": {"pipe": 200, "native": 192},
+  "preview": [2, 4, 7],
+  "resume": 5
+}

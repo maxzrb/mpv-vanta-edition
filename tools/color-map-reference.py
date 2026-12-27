@@ -139,7 +139,7 @@ class PerceptualTable:
 
 
 def spline(value,source_min,source_max,source_avg,target_min,target_max):
-    # PQ 域的 ST2094 膝点及双曲样条连续解；不经播放器查找表。
+    # 保留旧版自适应映射的 ST2094 膝点和连续双曲样条，供历史诊断重放。
     rel=clamp((source_avg-source_min)/(source_max-source_min),.1,.8) if source_avg else .4
     x=mix(source_min,source_max,rel);adapted=mix(target_min,target_max,rel)
     tuning=1-smooth(.8,.4,rel)*smooth(.1,.4,rel)
@@ -153,6 +153,30 @@ def spline(value,source_min,source_max,source_avg,target_min,target_max):
     pk=(slope*lo-outlo)/(outlo*lo);qk=(slope*hi-outhi)/(outhi*hi)
     v=clamp(value,source_min,source_max)-x
     return slope*v/(1+(qk if v>0 else pk)*v)+y
+
+
+def spline_7420(value,source_min,source_max,source_avg,target_min,target_max):
+    # 7.420 的默认膝点与高光肩部。用端点、斜率和连续性直接解两段有理函数，不采样播放器。
+    rel=clamp((source_avg-source_min)/(source_max-source_min),.1,.8) if source_avg else .4
+    x=mix(source_min,source_max,rel)
+    lo,hi=mix(target_min,target_max,.1),mix(target_min,target_max,.8)
+    strength=mix(1,.3,smooth(target_min,lo,x))
+    y=max(lo,mix(min(x,hi),mix(target_min,target_max,rel),strength))
+    ratio=clamp(1.5*(source_max/target_max-1),.2,1.2)
+    slope=((y-target_min)/(x-source_min))**(.5*ratio)
+    value=clamp(value,source_min,source_max)
+    if value<=x:
+        span,extent=x-source_min,y-target_min
+        u=(x-value)/span
+        return y-extent*u/(u+(1-u)*extent/(slope*span))
+    if slope*(source_max-x)>target_max-y:
+        # 线性段占剩余输出范围的 0.9 × 0.15。
+        shoulder=.135*(target_max-y)
+        x,y=x+shoulder/slope,y+shoulder
+        if value<=x:return y+(value-x)*slope
+    span,extent=source_max-x,target_max-y
+    u=(value-x)/span
+    return y+extent*u/(u+(1-u)*extent/(slope*span))
 
 
 def dynamic_target(source_peak,source_avg,target_peak):

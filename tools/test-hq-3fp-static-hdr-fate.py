@@ -1,9 +1,11 @@
 """固定 10 位 HDR 输入与 3FP 原生 D3D11 输出对照。"""
 import argparse
+import hashlib
 import json
 import runpy
 import struct
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -13,20 +15,24 @@ OUT = ROOT / 'tmp/modernization/hq-3fp-static-hdr-fate'
 SAMPLE = json.loads((ROOT / 'tools/fate/samples/hq-3fp-static-hdr.json').read_text(encoding='utf-8'))
 
 
-def fixtures():
+def fixtures(filter_peaks=False):
     OUT.mkdir(parents=True, exist_ok=True)
     tiles = SAMPLE['color_tiles_yuv10']
     raw = b''.join(struct.pack('<65536H', *(tiles[y // 64 * 4 + x // 64][plane]
                    for y in range(256) for x in range(256))) for plane in range(3))
     source = OUT / 'hdr.yuv'
     source.write_bytes(raw * 24)
-    for name, trc, peak in [(f'pq-cll-{peak}', 'smpte2084', peak) for peak in SAMPLE['pq_max_cll']] + [
-            ('hlg', 'arib-std-b67', 0)]:
+    inputs = [(f'pq-cll-{peak}', 'smpte2084', peak, 1000) for peak in SAMPLE['pq_max_cll']]
+    inputs.append(('hlg', 'arib-std-b67', 0, 1000))
+    if filter_peaks:
+        inputs = [(case['name'], 'smpte2084', case['cll'], case['master']) for case in SAMPLE['filter_peak_cases']]
+    for name, trc, peak, master in inputs:
         media = OUT / (name + '.mkv')
         tags = ['-color_range', 'tv', '-colorspace', 'bt2020nc', '-color_primaries', 'bt2020', '-color_trc', trc]
-        params = ('lossless=1:repeat-headers=1:pools=1:frame-threads=1:log-level=error:'
-                  'master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,10):'
-                  f'max-cll={peak},{55 if peak else 0}')
+        params = 'lossless=1:repeat-headers=1:pools=1:frame-threads=1:log-level=error'
+        if master:
+            params += f':master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L({master*10000},10)'
+            params += f':max-cll={peak},{55 if peak else 0}'
         ffmpeg = [str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error']
         subprocess.run(ffmpeg + ['-y', '-f', 'rawvideo', '-pixel_format', 'yuv444p10le',
                        '-video_size', '256x256', '-framerate', '24', *tags, '-i', str(source),
@@ -49,7 +55,7 @@ def downscaled_fixture(source):
     return path
 
 
-def rendered_codes(backend, media, executable, color_args, system_white=None, mapping_nits=None):
+def rendered_codes(backend, media, executable, color_args, system_white=None, mapping_nits=None, *, peak_info=False):
     reader = 'gpu-readback.py' if backend == 'd3d11' else 'gpu-readback-vulkan.py'
     create_player = runpy.run_path(str(ROOT / 'tools' / reader))['create_player']
     config = ['--no-config']
@@ -82,6 +88,10 @@ def rendered_codes(backend, media, executable, color_args, system_white=None, ma
                 'uid': 'fate-3fp', 'hdr-status': 'unsupported', 'hdr-supported': False, 'max-luminance': 270})
             p.command('set_property', 'user-data/display-color', {
                 'mode': 'sdr', 'identity': 'fate-3fp', 'sdr_white_nits': system_white})
+        if peak_info:
+            # 首次提交仍在暂停缓存路径。连续帧直接输出，两个阶段分别比较空滤镜前后。
+            probe.counter += 1
+            probe.script.exports_sync.arm(probe.counter)
         reply = p.command('loadfile', str(media), 'replace')
         assert reply['error'] == 'success', reply
         p.wait_video()
@@ -103,10 +113,36 @@ def rendered_codes(backend, media, executable, color_args, system_white=None, ma
                 advanced = True
             assert time.monotonic() < deadline, (target, state)
             time.sleep(.05)
+        if peak_info:
+            def submitted():
+                meta, pixels = probe.results.get(timeout=10)
+                assert not meta.get('error') and meta['capture'] == probe.counter, meta
+                assert (meta['width'], meta['height'], meta['format']) == (256, 256, 24), meta
+                stride = meta['stride']
+                raw = b''.join(pixels[y * stride:y * stride + 1024] for y in range(256))
+                return raw
+
+            still = submitted()
+            assert p.command('set_property', 'pause', False)['error'] == 'success'
+            while (p.get('time-pos') or 0) < 3 / 24:
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+            probe.counter += 1
+            probe.script.exports_sync.arm(probe.counter)
+            live = submitted()
+            def rgb(raw):
+                packed = struct.iter_unpack('<I', raw)
+                return [[(value >> shift) & 1023 for shift in (0, 10, 20)]
+                        for i, (value,) in enumerate(packed) if i % 64 == 32 and i // 256 % 64 == 32]
+
+            target = p.get('video-target-params')
+            return (rgb(live), target['hq-peak-origin'], target['hq-source-peak'], rgb(still),
+                    hashlib.sha256(live).hexdigest(), hashlib.sha256(still).hexdigest())
         frame = probe.read(p)
         assert frame.meta['format'] == 24, frame.meta
-        return [[round(rgb * 1023) for rgb in frame.pixel(i % 4 * 64 + 32, i // 4 * 64 + 32)[:3]]
-                for i in range(16)]
+        codes = [[round(rgb * 1023) for rgb in frame.pixel(i % 4 * 64 + 32, i // 4 * 64 + 32)[:3]]
+                 for i in range(16)]
+        return codes
     finally:
         p.close()
         probe.close()
@@ -125,12 +161,54 @@ def rendered_codes_with_retry(backend, media, executable, color_args, system_whi
             time.sleep(1)
 
 
+def filter_peaks(args, reference):
+    # 同一组 10 位色块。查明推断的 10000 nit 是否在经过 AVFrame 后变成了真实母版值。
+    trials, actual = {}, []
+    inputs = list(fixtures(filter_peaks=True))
+    for backend in ([args.backend] if args.backend else ['d3d11', 'vulkan']):
+        results = {}
+        for media, case in zip(inputs, SAMPLE['filter_peak_cases'], strict=True):
+            chain = [case['format']] if 'format' in case else []
+
+            def sample(filters):
+                # 固定核心参数。完整配置滤镜切换另由 test-color-hdr-config.py 覆盖。
+                opts = ['--hq-3fp-color=yes', '--hq-3fp-sdr-peak=' + str(SAMPLE['default_sdr_mapping_nits']),
+                        '--dither-depth=no', '--deband=no', '--hdr-contrast-recovery=0']
+                if filters:
+                    opts.append('--vf=' + ','.join(filters))
+                return rendered_codes(backend, media, args.mpv, opts, peak_info=True)
+
+            before = sample(chain)
+            after = sample([*chain, 'lavfi=[null]'])
+            results[media.stem] = dict(before=before, after=after)
+            status = 'identical' if before == after else f'changed-to-{after[1]}={after[2]}'
+            cached = 'identical' if all(item[4] == item[5] for item in (before, after)) else 'changed'
+            row = f'{backend} {media.stem} {before[1]}={before[2]:g} lavfi={status} paused={cached}'
+            actual.append(row)
+            print(row, flush=True)
+            # 无标记的默认 1000 与实际 1000 应一致。显式指定 400 与 MaxCLL 400 应一致。
+            # 对这两组分别核对独立 3FP 样本参考，真实 10000 另查输出峰值和高光响应。
+            if media.stem != 'master-10000':
+                key = 'pq-cll-400' if media.stem.endswith('-400') else 'pq-cll-0'
+                expected = reference[f'mapping-{SAMPLE["default_sdr_mapping_nits"]}-{key}']
+                assert max(abs(x - y) for a, b in zip(before[0], expected, strict=True)
+                           for x, y in zip(a, b, strict=True)) <= SAMPLE['max_code_error'], row
+        assert results['master-10000']['before'][0][6][0] < results['master-1000']['before'][0][6][0]
+        trials[backend] = results
+    (OUT / 'filter-peaks.json').write_text(json.dumps(trials, indent=2) + '\n', encoding='utf-8', newline='\n')
+    expected = (ROOT / 'tools/fate/ref/hq-filter-peak').read_text(encoding='utf-8').splitlines()
+    assert actual == [line for line in expected if not args.backend or line.startswith(args.backend + ' ')], actual
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mpv', type=lambda path: Path(path).resolve(), default=ROOT / 'mpv.exe')
     parser.add_argument('--backend', choices=('d3d11', 'vulkan'), help='仅验证指定输出后端，默认两个后端都验证')
+    parser.add_argument('--filter-peaks', action='store_true')
     args = parser.parse_args()
     reference = json.loads((ROOT / 'tools/fate/ref/hq-3fp-static-hdr').read_text(encoding='utf-8'))
+    if args.filter_peaks:
+        return filter_peaks(args, reference)
     outputs = {}
     media = {path.stem: path for path in fixtures()}
     default_mapping = SAMPLE['default_sdr_mapping_nits']
@@ -168,4 +246,5 @@ def main():
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(newline='\n')
     main()

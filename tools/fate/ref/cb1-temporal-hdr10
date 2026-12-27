@@ -1,0 +1,4 @@
+hdr10-250 input-changes=3 identical=3 ramp=True cuts=2 outside=True
+hdr10-1000 input-changes=0 identical=3 ramp=True cuts=2 outside=True
+cb1-fidelity unchanged=64/64
+cb1-cm4 unchanged=64/64

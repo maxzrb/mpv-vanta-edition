@@ -1,0 +1,6 @@
+d3d11-sdr p5=full dynamic=yes preference=static>dynamic>static gray=True rgb=RBG/GBR/RGB/BGR/RGB/GBR/RBG/BGR ratio=True changes=2 fixed=2 outside=True
+d3d11-acm p5=full dynamic=yes preference=static>dynamic>static gray=True rgb=RBG/GBR/RGB/BGR/RGB/GBR/RBG/BGR ratio=True changes=2 fixed=2 outside=True
+d3d11-cb1-100 p5=full dynamic=yes preference=static>dynamic>static gray=True rgb=RBG/GBR/RGB/BGR/RGB/GBR/RBG/BGR ratio=True changes=2 fixed=2 outside=True
+d3d11-cb1-200 p5=full dynamic=yes preference=static>dynamic>static gray=True rgb=RBG/GBR/RGB/BGR/RGB/GBR/RBG/BGR ratio=True changes=2 fixed=2 outside=True
+vulkan-sdr p5=full dynamic=yes preference=static>dynamic>static gray=True rgb=RBG/GBR/RGB/BGR/RGB/GBR/RBG/BGR ratio=True changes=2 fixed=2 outside=True
+vulkan-acm p5=full dynamic=yes preference=static>dynamic>static gray=True rgb=RBG/GBR/RGB/BGR/RGB/GBR/RBG/BGR ratio=True changes=2 fixed=2 outside=True

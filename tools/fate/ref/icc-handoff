@@ -1,0 +1,10 @@
+managed mode=sdr-acm auto=false native=true map=200 white=80
+managed-reload mode=sdr-acm auto=false native=true map=200 white=80
+fallback mode=sdr auto=false native=true map=200 white=120
+classic mode=sdr auto=false native=true map=200 white=120
+selected mode=icc auto=true native=false map=0 white=200
+other mode=sdr auto=false native=true map=200 white=120
+return mode=icc auto=true native=false map=0 white=200
+replaced mode=sdr auto=false native=true map=200 white=120
+restored mode=icc auto=true native=false map=0 white=200
+clear mode=sdr auto=false native=true map=200 white=120

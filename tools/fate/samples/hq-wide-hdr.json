@@ -1,0 +1,19 @@
+{
+  "transfers": {
+    "pq": "smpte2084",
+    "hlg": "arib-std-b67"
+  },
+  "mapping_white": [
+    203,
+    200
+  ],
+  "source_peak": 1000,
+  "max_de00": 1.0,
+  "matrix": 9,
+  "source_sha256": "5033fbfc64965b7321d8f9392fcf589c8463e2bc4936a030b287ca1da79ab68c",
+  "samples": 1646,
+  "desktops": [
+    "sdr",
+    "wcg"
+  ]
+}

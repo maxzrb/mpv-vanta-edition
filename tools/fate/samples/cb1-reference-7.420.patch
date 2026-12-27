@@ -1,0 +1,13 @@
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -405,7 +405,8 @@
+     .mastering_clip         = 1.0f,                             \
+     .film_strength          = 0.3f,                             \
+     .lut3d_size             = {48, 32, 256},                    \
+-    .lut_size               = 256,                              \
++    .lut_size               = 4096,                             \
++    .cb1_fp32_tone_lut      = true,                             \
+     .visualize_rect         = {0, 0, 1, 1},                     \
+     .contrast_smoothness    = 3.5f,
+ 

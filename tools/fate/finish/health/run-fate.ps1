@@ -69,6 +69,12 @@ $samplingRaw = & $luajit `
 if ($LASTEXITCODE -ne 0) { throw "GPU 区间采样 FATE 运行失败`n$samplingRaw" }
 Invoke-TextCase 'gpu-sampling' $samplingRaw (Join-Path $refs 'gpu-sampling')
 
+$pacingRaw = & $luajit `
+    (Join-Path $samples 'd3d11-pacing.lua') `
+    (Join-Path $candidate 'script-modules/d3d11-pacing.lua') 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { throw "D3D11 窗口调度 FATE 运行失败`n$pacingRaw" }
+Invoke-TextCase 'd3d11-pacing' $pacingRaw (Join-Path $refs 'd3d11-pacing')
+
 $musicRaw = & $luajit `
     (Join-Path $samples 'music-mode-run.lua') `
     (Join-Path $candidate 'script-modules/music-mode-core.lua') `

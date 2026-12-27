@@ -17,18 +17,22 @@ def main():
             assert final[0]['format']==24,final[0]
             actual=[t['pixel'](final,i%4*64+32,i//4*64+32) for i in range(16)]
             error=max(abs(a-b) for rgb,ref in zip(actual,expected) for a,b in zip(rgb,ref))
-            # 单像素预算：FP16 一 ULP＋8bit 一码阶＋RGB10 半码阶。
+            # HQ 单帧缓存位于量化前。禁用抖动时不应再出现半精度或 8 位中转误差。
+            assert status['actual_settings']['hq-3fp-color'] is True
+            assert status['actual_settings']['dither-depth'] in ('no',False)
+            budget=.5/1023+.00002
             means=[]
             for i in range(16):
                 samples=[t['pixel'](final,x,y) for y in range(i//4*64+8,i//4*64+56) for x in range(i%4*64+8,i%4*64+56)]
                 means.append([sum(v[c] for v in samples)/len(samples) for c in range(3)])
             mean_error=max(abs(a-b) for rgb,ref in zip(means,expected) for a,b in zip(rgb,ref))
             results.append(dict(test=name,backend=backend,max_encoded_error=error,final_format=24,
-                                max_block_mean_error=mean_error,dithering_retained=True,mode=status['mode'],
-                                reference_passed=error<.0055 and mean_error<.002,
-                                reference_scope='纯矩阵基准；广色域实际 perceptual 映射须另行建立算法参考'))
+                                max_block_mean_error=mean_error,dither_depth=status['actual_settings']['dither-depth'],mode=status['mode'],
+                                reference_passed=max(error,mean_error)<=budget,
+                                reference_scope='HQ 色度矩阵和 sRGB 编码，RGB10 半码及浮点运算预算'))
             print('PASS' if results[-1]['reference_passed'] else 'REFERENCE DIFF',name,backend,error,mean_error,flush=True)
     (OUT/'pipeline-classic-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n',encoding='utf-8',newline='\n')
+    assert all(row['reference_passed'] for row in results), '经典 SDR 独立参考存在差异'
 
 
 if __name__=='__main__':main()

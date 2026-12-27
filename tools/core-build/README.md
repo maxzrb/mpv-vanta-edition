@@ -2,6 +2,10 @@
 
 本目录通过 manifest.json 固定自定义 mpv 核心的上游提交、mpv 与辅助依赖补丁、subrandr 依赖锁、MSYS2 基础归档、381 个完整包和 Rust 工具链。构建从空源码、空依赖前缀、空 Meson 目录和空 Cargo target 开始，不读取根目录现有核心、正式前缀或构建缓存。
 
+## D3D11 窗口呈现
+
+[`--d3d11-presentation=compat|auto|ipm|dcomp`](../patches/mpv/d3d11-presentation.patch) 默认 `compat`。桌面版 gpu-next 在原 D3D11 设备上按帧选择渲染目标。新接口只从系统目录动态解析，缺失时旧系统仍能加载核心。两条实验路径沿用原 libplacebo 颜色参数与像素格式，原窗口交换链负责回退。详见[适用范围与验证](../../docs/modernization/D3D11硬件独立翻转-20261226.md)。
+
 ## 空间音频运行库
 
 本地运行库经 SHA-256 校验后存放于 `runtimes/omniphony`。导入器锁定 DLL、YAML、许可证和构建清单。
@@ -17,6 +21,8 @@
 - Windows 自带 `C:\Windows\System32\tar.exe`。
 - `V:` 盘符空闲。编译阶段会临时把它映射到物理构建根目录。
 - 首次下载与两次完整构建建议预留至少 30 GiB 磁盘。
+
+仓库物理路径可以含空格。将项目 `tmp/` 中的工作目录通过空闲盘符映射为无空格路径，`-MsysRoot` 与 `-BuildRoot` 均用该盘符，保留 `V:` 给构建脚本。编译器和资源编译器显式使用同一个 UCRT64 前缀，libsixel 使用该工具链的链接器。libplacebo 的系统库按库名解析，静态归档则固定到本轮安装目录。构建完成后解除本次建立的盘符映射。
 
 安装锁定 Rust 工具链。
 
@@ -113,7 +119,19 @@ Meson `strip=true` 的安装产物仍包含 PE TimeDateStamp 和 CheckSum。正�
 
 ## 可复现 FATE
 
-当前构建在 sub-cache 之后应用 `tools/patches/cb1/mpv-cb1-stability.patch`。CB1 的 SDR 与 HDR10 输出都自动保护镜头内亮度，验证方法见 [CB1 回归](../fate/README.md#cb1-镜头内亮度稳定性)。
+当前构建依照 `manifest.json` 配对应用 [CB1 补丁](../patches/cb1/README.md#当前动态版的帧处理)。更改播放器或 libplacebo 的共享结构时同步编译，两边分别固定补丁哈希。验证方法见 [CB1 回归](../fate/README.md#cb1-镜头内亮度稳定性)。`tools/fate/samples/cb1-reference-7.420.patch` 只供独立旧核计算参考值，禁止加入生产补丁链。
+
+[全范围色度补丁](../patches/libplacebo/full-range-chroma.patch)按 H.273 的式 36～38 解码 YCbCr 和 ICtCp。只修正全范围正端整数化前的跨度，保持限幅、杜比矩阵和 YCgCo 路线。分别用 [48 组固定整数输入和广色域参考](../fate/README.md#hq-广色域-sdr-的整数和浮点交接) 核对量化前后的画面。
+
+[HQ 限幅偏置补丁](../patches/libplacebo/hq-yuv-origin.patch)只调整普通限幅 YCbCr 主画面的矩阵运算顺序，按实际采样位深先扣除黑位和色度中点。保持公开解码接口、叠加层、全范围输入、杜比重建和手动亮度控制不变。用[稠密灰阶回归](../fate/README.md#整数灰阶与-fp16-舍入)核对原始整数、三通道中性、单调性、半精度量化及各次写回。
+
+[ICtCp 标签补丁](../patches/mpv/ictcp-transfer.patch)在导入 AVFrame 和合并容器标签后，根据 H.273 的传递特性选择 PQ 或 HLG 矩阵。仅在 ICtCp 原色缺失时按 BT.2100 补 BT.2020。更改帧导入或色彩推断时复测 [40 组 ICtCp](../fate/README.md#ictcp-的传递特性和原色)。
+
+[色度中间纹理补丁](../patches/libplacebo/chroma-plane-cache.patch)仅在两遍正交重建的源色度平面上选择支持线性采样的 FP32。适用 HQ、普通全范围和 ICC。默认双线性、单轴重建和主图缩放不增加该纹理。CB1 SDR 本身要求 32 位中间精度，HDR10 专用实现不走这个补丁。缺少对应纹理时保留原格式。用 `test-color-input-paths-fate.py --trace-planes` 核对实际格式和精度。
+
+[HDR 帧属性补丁](../patches/mpv/hdr-frame-metadata.patch)维护滤镜前后的源峰值与重建状态。[单帧缓存补丁](../patches/libplacebo/hq-single-frame-cache.patch)只在 HQ 整数 sRGB 呈现前把单帧缓存提高到 RGBA32F，实际混帧和浮点输出不变。改动以上任一补丁时，复测 `fate-hq-filter-peak`、`fate-dovi-filter-roundtrip` 和完整配置的 CCD／RIFE，分别核对暂停、播放与滤镜重建。
+
+AV3A 桥的 Rust 构建也继承固定时间戳。通过 `CARGO_ENCODED_RUSTFLAGS` 把源码、Cargo 缓存和构建根路径分别归一化，保留路径中的空格。与主程序一样移除次序不稳定的私有符号，保留 PE 导出。构建结束后恢复调用方的环境。用 `Test-Core.ps1` 核对实际加载和 PCM 参考。
 
 `core-build-repro` 保留旧静态核心的历史结果。新动态核心的完整目录参考须由两次独立构建共同确认，当前入口单独读取动态参考。
 
@@ -131,7 +149,7 @@ pwsh -NoProfile -File tools/core-build/scripts/Build-Core.ps1 `
   -Clean -SkipFATE
 ```
 
-比较三个核心文件、三个 FFmpeg 工具和两份构建清单。新参考路径为 `tools/fate/ref/core-build-dynamic-repro`，仅首次建立参考时使用 `-UpdateReference`。
+比较三个核心文件、三个 FFmpeg 工具、VST3 与 TV-led 两个桥和两份构建清单。清单覆盖其余产物。新参考路径为 `tools/fate/ref/core-build-dynamic-repro`，仅首次建立参考时使用 `-UpdateReference`。
 
 ```powershell
 pwsh -NoProfile -File tools/core-build/scripts/Test-ReproducibleBuild.ps1 `

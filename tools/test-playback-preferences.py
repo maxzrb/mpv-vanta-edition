@@ -120,20 +120,22 @@ try:
 finally:stop(p)
 rows.append('硬解切换绑定也通过同一路径保存，原快捷键不改动')
 
-def transfer_menu(p):
-    def commands(items):
+def transfer_menu(p, prefix='script-message-to playback_preferences toggle ', titles=False):
+    def commands(items, path=()):
         for item in items:
             if item.get('cmd'):
-                yield item
+                yield item, path
             if item.get('submenu'):
-                yield from commands(item['submenu'])
+                yield from commands(item['submenu'], (*path, item['title']))
 
-    prefix = 'script-message-to playback_preferences toggle '
     states = {}
-    for item in commands(p.get('menu-data') or []):
+    for item, path in commands(p.get('menu-data') or []):
         command = item['cmd'].split('#menu:', 1)[0].strip()
         if command.startswith(prefix):
-            states[command[len(prefix):].strip()] = 'checked' in item.get('state', [])
+            # 同一设置的选项应属于同一标题，避免 uosc 展平后变成两组单选项。
+            name = command[len(prefix):].strip()
+            assert name not in states, name
+            states[name] = ' > '.join((*path, item['title'])) if titles else 'checked' in item.get('state', [])
     return states
 
 
@@ -182,6 +184,49 @@ try:
 finally:stop(p)
 assert PREFS.read_bytes()==original and GENERAL.read_bytes()==general
 rows.append('命令行覆盖本次启动，退出不改已保存偏好')
+
+# 对照菜单、实际选项和持久化值。命令行、单文件临时值都不能覆盖已保存模式。
+key = 'd3d11-presentation'
+prefix = 'script-message-to playback_preferences set ' + key + ' '
+modes = read(FATE/'samples/d3d11-presentation.json')
+def chosen(p):
+    current = wait(lambda:transfer_menu(p, prefix),
+                   lambda d:set(d) == set(modes['modes']) and sum(d.values()) == 1 and d.get(p.get(key)))
+    return next(k for k, checked in current.items() if checked)
+
+p=start('presentation')
+try:
+    supported = p.get('option-info/' + key) is not None
+    if not supported:
+        assert not transfer_menu(p, prefix)
+    else:
+        trace = ['default ' + chosen(p)]
+        titles = transfer_menu(p, prefix, titles=True)
+        trace += ['title ' + name + ' ' + titles[name] for name in modes['modes']]
+        for mode in modes['choices']:
+            p.command('script-message-to','playback_preferences','set',key,mode)
+            wait(lambda:read(PREFS),lambda d:d.get(key)==mode)
+            trace.append('menu ' + chosen(p))
+finally:stop(p)
+if supported:
+    p=start('presentation-restore')
+    try:
+        trace.append('restart ' + chosen(p))
+        p.command('loadfile',str(MEDIA),'replace',-1,{key:modes['local']})
+        wait(lambda:p.get(key),lambda v:v==modes['local'])
+        trace.append('local ' + chosen(p))
+        p.command('loadfile',str(MEDIA),'replace')
+        wait(lambda:p.get(key),lambda v:v==modes['choices'][-1])
+        trace.append('restore ' + chosen(p))
+    finally:stop(p)
+    p=start('presentation-cli','--'+key+'='+modes['once'])
+    try:trace.append('commandline ' + chosen(p))
+    finally:stop(p)
+    trace.append('saved ' + read(PREFS)[key])
+    assert trace == (FATE/'ref/d3d11-presentation').read_text(encoding='utf-8').splitlines(),trace
+    assert read(PREFS) == {**json.loads(original.decode('utf-8-sig')),key:'auto'}
+    rows.append('呈现菜单默认兼容、四档切换、重启恢复和临时覆盖隔离')
+
 
 # 两实例分别修改不同设置，先后退出不能带回旧快照。
 a=start('multi-a');b=start('multi-b')

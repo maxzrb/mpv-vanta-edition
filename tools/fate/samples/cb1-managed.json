@@ -1,0 +1,5 @@
+{
+  "profiles": [[100, -1], [200, -1], [100, 0.005], [200, 0.005]],
+  "desktops": [["sdr", 120], ["wcg", 80], ["wcg", 120], ["hdr", 120], ["sdr", 80]],
+  "inputs": [["cb1-area.mkv", 1], ["cb1-trim.mkv", 7], ["cb1-profile5.mkv", 2]]
+}

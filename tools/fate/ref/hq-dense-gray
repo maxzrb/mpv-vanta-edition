@@ -1,0 +1,4 @@
+d3d11 rgb16 source=65536 linear=10871 monotone=yes copies=exact
+d3d11 yuv12 source=3505 linear=3491 monotone=yes copies=exact
+vulkan rgb16 source=65536 linear=10871 monotone=yes copies=exact
+vulkan yuv12 source=3505 linear=3491 monotone=yes copies=exact

@@ -1,9 +1,21 @@
-"""生成 HDR 数学参考向量；不把数学复算当作 GPU 或显示器色准实测。"""
+"""生成色彩矩阵与 HDR 数学参考向量；不把数学复算当作 GPU 或显示器色准实测。"""
 import argparse
 import json
 import math
 import struct
 from pathlib import Path
+
+
+def rgb_reference(values,bits,matrix,full):
+    # 按标准矩阵系数和整数合法范围独立计算，不调用 zimg 或 K7 参考转换。
+    scale = 2 ** (bits-8)
+    max_code = 2 ** bits-1
+    y = values[0]/max_code if full else (values[0]-16*scale)/(219*scale)
+    u = (values[1]-128*scale)/(max_code if full else 224*scale)
+    v = (values[2]-128*scale)/(max_code if full else 224*scale)
+    kr,kb = {1:(.2126,.0722),5:(.299,.114),6:(.299,.114),9:(.2627,.0593)}[matrix]
+    kg = 1-kr-kb
+    return [y+(2-2*kr)*v,y-kb*(2-2*kb)/kg*u-kr*(2-2*kr)/kg*v,y+(2-2*kb)*u]
 
 
 def pq_encode(nits):
@@ -20,13 +32,20 @@ def pq_decode(value):
     return 10000 * (max(value - c1, 0) / (c2 - c3 * value)) ** (1 / m1)
 
 
-def hlg_reference(rgb, peak=1000):
-    # 零黑位的 BT.2100 参考条件；实际黑位和观看环境须另行纳入。
+def hlg_scene(values):
     a, b, c = 0.17883277, 0.28466892, 0.55991073
-    scene = [v * v / 3 if v <= .5 else (math.exp((v - c) / a) + b) / 12 for v in rgb]
+    return [v * v / 3 if v <= .5 else (math.exp((v - c) / a) + b) / 12 for v in values]
+
+
+def hlg_display(scene, peak=1000):
+    # 零黑位的 BT.2100 参考条件。ICtCp 要先还原到线性 RGB 再按亮度应用 OOTF。
     luminance = sum(v * w for v, w in zip(scene, [.2627, .6780, .0593]))
     gamma = 1.2 + .42 * math.log10(peak / 1000)
     return [peak * luminance ** (gamma - 1) * v for v in scene]
+
+
+def hlg_reference(rgb, peak=1000):
+    return hlg_display(hlg_scene(rgb), peak)
 
 
 def generate():
