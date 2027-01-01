@@ -85,9 +85,6 @@ local policy
 -- 已在当前核心验证这些后端和编码组合会跳过非参考帧。
 local NONREF_HARDWARE = {d3d11va = true, ['d3d11va-copy'] = true}
 local NONREF_CODECS = {h264 = true, hevc = true, mpeg2video = true}
--- 老静态核心有补丁标记。共享运行库的版本串不足以判定能力，
--- 首次需要 AV1 硬解追赶时再核对通过帧数和时间戳回归的解码器。
-local AV1_NONREF_SHA256 = 'c1b8b9867d718fd0715100d04fad9ce5722f48476143372acce3affa3e1fb995'
 local CatchupReset, CatchupComplete, CatchupInterrupt, CatchupPublish
 local user_policy
 local requested_policy = mp.get_property('hwdec', 'no')
@@ -1171,15 +1168,6 @@ local function Lag(now)
     return catchup.clock.position + (now - catchup.clock.now) * speed - position
 end
 
-local function HardwareNonref(hwdec, track)
-    if not NONREF_HARDWARE[hwdec] or not track then return false end
-    if track.codec == 'av1' and NONREF_CODECS.av1 == nil then
-        NONREF_CODECS.av1 = mp.get_property('ffmpeg-version', ''):find('-vanta-av1-nonref', 1, true) ~= nil
-            or mp.get_property('ffmpeg-avcodec-sha256', ''):lower() == AV1_NONREF_SHA256
-    end
-    return NONREF_CODECS[track.codec] == true
-end
-
 local function CatchupPosition()
     local position = mp.get_property_number('time-pos', 0) + math.max(0, Lag(mp.get_time()) or 0)
     local duration = mp.get_property_number('duration')
@@ -1193,7 +1181,12 @@ local function supports_nonref(hwdec, track)
     -- 旧核心缺少能力属性时保留已经验证的兼容路径。
     local live = mp.get_property_native('video-decoder-live-nonref')
     if live == false then return false end
-    if hwdec ~= 'no' then return HardwareNonref(hwdec, track) end
+    if hwdec ~= 'no' then
+        if not NONREF_HARDWARE[hwdec] then return false end
+        -- AV1 能力随当前序列和解码器变化，不能按运行库或上一条视频缓存。
+        if track.codec == 'av1' then return live == true end
+        return NONREF_CODECS[track.codec] == true
+    end
     return live == true or track.codec == 'av1' or NONREF_CODECS[track.codec] == true
 end
 

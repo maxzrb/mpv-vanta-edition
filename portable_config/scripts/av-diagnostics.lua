@@ -342,6 +342,18 @@ local function open_diagnostics()
     if state.custom and state.custom.dv == 'tv-led' then add('TV-led', state.tunnel) end
     add('交换链格式', target.pixelformat)
     add('RPU 来源', target['cb1-rpu-source'])
+    -- 取最近一次新帧的合成与传输记录。用户允许硬解直采不代表这一帧实际使用了它。
+    local composed, transfer
+    local passes = mp.get_property_native('vo-passes') or {}
+    for _, pass in ipairs(passes.fresh or {}) do
+        local desc = pass.desc or ''
+        if desc:find('enhancement layer', 1, true) then composed = true end
+        if desc == 'map EL (hwdec) [D3D11VA direct]' then transfer = 'D3D11VA 直采'
+        elseif desc == 'map EL (hwdec)' and hw == 'd3d11va' then transfer = 'D3D11VA 复制' end
+    end
+    if composed then
+        add('FEL 增强层', transfer and '已合成 · ' .. transfer or '已合成')
+    end
     if target['cb1-l8-present'] then
         add('L8 元数据', target['cb1-l8-applied'] and '已应用' or '未应用')
     end

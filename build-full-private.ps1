@@ -4,26 +4,41 @@ param(
     [string]$Version,
 
     [string]$OutputDir = 'release',
-    [ValidateRange(0,9)][int]$CompressionLevel = 7
+    [ValidateRange(0,9)][int]$CompressionLevel = 7,
+    [string]$PrivateCandidate,
+    [string]$FFmpegCommit,
+    [switch]$UseInstalled,
+    [string]$InputDir
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $SevenZip = Join-Path $Root '7z.exe'
 $OutputRoot = Join-Path $Root $OutputDir
+# 单独生成个人私包时可将中间分包留在项目 tmp，仅将最后两份私包与校验文件交付到输出目录。
+$InputRoot = if ($InputDir) { Join-Path $Root $InputDir } else { $OutputRoot }
 $PackageName = "mpv-full-private-v${Version}"
 $Stage = Join-Path $Root "tmp/package-build/$PackageName"
-$Archive = Join-Path $OutputRoot "$PackageName.7z"
+$CoreScripts = Join-Path $Root 'tools/core-build/scripts'
+if ($UseInstalled -and $PrivateCandidate) { throw '不能同时指定在用版本与独立候选' }
+if ($PrivateCandidate -and !$FFmpegCommit) { throw '请提供验收候选对应的完整 FFmpeg 提交号' }
+if ($FFmpegCommit -and $FFmpegCommit -notmatch '^[0-9a-f]{40}$') { throw '需要完整 FFmpeg 提交号' }
 
-$BaseArchive    = Join-Path $OutputRoot "01-mpv-base-v${Version}.7z"
-$ExtrasArchive  = Join-Path $OutputRoot "02-mpv-extras-v${Version}.7z.001"
-$QwenArchive    = Join-Path $OutputRoot "03-mpv-qwen-asr-v${Version}.7z"
-$ConfigArchive  = Join-Path $OutputRoot "04-mpv-config-v${Version}.7z"
+$BaseArchive    = Join-Path $InputRoot "01-mpv-base-v${Version}.7z"
+$ExtrasArchive  = Join-Path $InputRoot "02-mpv-extras-v${Version}.7z.001"
+$QwenArchive    = Join-Path $InputRoot "03-mpv-qwen-asr-v${Version}.7z"
+$ConfigArchive  = Join-Path $InputRoot "04-mpv-config-v${Version}.7z"
 
 foreach ($required in @($SevenZip, $BaseArchive, $ExtrasArchive, $QwenArchive, $ConfigArchive)) {
     if (-not (Test-Path -LiteralPath $required)) {
         throw "缺少个人全量包所需文件：$required"
     }
+}
+
+# 单独合并时沿用本地全量版。由总入口启动时使用它在 01 前锁定的提交。
+if (!$FFmpegCommit) {
+    $FFmpegCommit = & (Join-Path $CoreScripts 'Get-InstalledFFmpegCommit.ps1')
+    $UseInstalled = $true
 }
 
 # 每次从空目录合并，避免把前一次构建的残留文件写入归档。
@@ -73,6 +88,9 @@ Expand-Package $BaseArchive
 Expand-Package $ExtrasArchive
 Expand-Package $QwenArchive
 Expand-Package $ConfigArchive
+if ($PrivateCandidate -or $UseInstalled) {
+    & (Join-Path $CoreScripts 'Set-PrivateCandidate.ps1') -UseInstalled:$UseInstalled -Stage $Stage -Candidate $PrivateCandidate -FFmpegCommit $FFmpegCommit
+}
 Copy-Item -LiteralPath (Join-Path $Root 'README.MD') -Destination $Stage -Force
 
 # 预建空数据目录，避免首次启动时多个脚本并发建目录而报错；不携带个人历史。
@@ -100,7 +118,7 @@ $PrivateReadme = Join-Path $Stage 'README-个人私用全量包.txt'
 @"
 MPV 个人私用全量包 v${Version}
 
-本包按以下顺序合并：
+本包按以下顺序合并，最终的播放器与 FFmpeg 版本见包内 portable_config/components.lock.json 和 runtimes/ffmpeg/基线.txt。
   01. 01-mpv-base-v${Version}.7z
   02. 02-mpv-extras-v${Version}.7z.001/.002
   03. 03-mpv-qwen-asr-v${Version}.7z
@@ -111,7 +129,7 @@ MPV 个人私用全量包 v${Version}
 本包已内置 Qwen 本地语音字幕模型及运行时。打开有音轨的视频后，按 Alt+F 开始识别。
 
 完整 FFmpeg Max Shared 位于 runtimes/ffmpeg。可将该目录加入 PATH，直接调用 ffmpeg、ffprobe 和 ffplay。
-更换运行库时，请保留原目录并完整替换。不要将 DLL 复制到 mpv.exe 旁边。
+配套的独立 FFmpeg 私包与此目录逐文件相同。更换运行库时请完整替换目录，不要将 DLL 复制到 mpv.exe 旁边。
 解压后即可按项目配置使用。
 
 本包含个人运行时状态与工具，只限个人本地备份和使用。
@@ -146,10 +164,5 @@ if ($GeneratedFiles.Count -gt 0) {
     throw "个人全量包仍含生成文件：$($GeneratedFiles.FullName -join ', ')"
 }
 
-if (Test-Path -LiteralPath $Archive) {
-    Remove-Item -LiteralPath $Archive -Force
-}
-& $SevenZip a -t7z "-mx=$CompressionLevel" -ms=on $Archive "$Stage\*"
-if ($LASTEXITCODE -ne 0) { throw '个人全量包创建失败' }
-
-Write-Host "个人全量包已生成：$Archive" -ForegroundColor Green
+& (Join-Path $CoreScripts 'New-PrivateArchives.ps1') -Stage $Stage -OutputRoot $OutputRoot -InputRoot $InputRoot `
+    -Version $Version -CompressionLevel $CompressionLevel -ExpectedFFmpegCommit $FFmpegCommit

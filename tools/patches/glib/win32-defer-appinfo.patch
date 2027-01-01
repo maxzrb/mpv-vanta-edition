@@ -1,0 +1,11 @@
+--- a/gio/giomodule.c
++++ b/gio/giomodule.c
+@@ -1137,7 +1137,7 @@
+   if (fdwReason == DLL_PROCESS_ATTACH)
+     {
+       gio_dll = hinstDLL;
+-      gio_win32_appinfo_init (FALSE);
++      /* 应用关联的访问入口会等待首次枚举，加载动态库时无需预扫注册表。 */
+     }
+ 
+   return TRUE;

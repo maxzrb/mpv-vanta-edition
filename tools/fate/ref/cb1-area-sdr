@@ -1,3 +1,5 @@
+pgs visible=24 video-unchanged=24
+pgs start=0 identical=24 start=0.25 identical=3
 area transitions=4 stale=[]
 bars content=24
 same-area protected=2

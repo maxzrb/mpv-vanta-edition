@@ -163,3 +163,9 @@ __pycache__/
 /Qwen-ASR/vendor/
 /Qwen-ASR/runtime/
 /Qwen-ASR/silero_vad.onnx
+
+# 本地参考资料（不纳入版本库）
+/参考用优秀mpv/
+
+# PowerShell 重定向误生成的空文件（保留但不跟踪）
+/$null

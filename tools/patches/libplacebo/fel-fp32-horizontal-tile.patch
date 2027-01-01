@@ -1,0 +1,340 @@
+diff --git a/src/renderer.c b/src/renderer.c
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -31,7 +31,7 @@
+ #include <libplacebo/d3d11.h>
+ #endif
+ 
+-// 分别缓存纵向缩小的相位和 Spline36 色度采样的横坐标。
++// 分别缓存横纵缩小相位和 Spline36 色度采样的横坐标。
+ struct fel_phase_cache {
+     pl_tex edges;
+     int w, h;
+@@ -93,7 +93,7 @@
+     pl_shader_obj lut_state[3];
+     pl_shader_obj icc_state[2];
+     PL_ARRAY(pl_tex) fbos[PL_RENDER_STAGE_COUNT];
+-    struct fel_phase_cache fel_phase, fel_chroma_phase;
++    struct fel_phase_cache fel_phase, fel_chroma_phase, fel_horizontal_phase;
+     struct sampler sampler_main;
+     struct sampler sampler_contrast;
+     struct sampler samplers_src[4];
+@@ -191,6 +191,7 @@
+         pl_shader_obj_destroy(&rr->icc_state[i]);
+ 
+     // Free all samplers
++    pl_tex_destroy(rr->gpu, &rr->fel_horizontal_phase.edges);
+     pl_tex_destroy(rr->gpu, &rr->fel_chroma_phase.edges);
+     pl_tex_destroy(rr->gpu, &rr->fel_phase.edges);
+     sampler_destroy(rr, &rr->sampler_main);
+@@ -2509,9 +2510,12 @@
+ }
+ 
+ // 光栅插值在两个三角形上的最后几位可能不同，不能用解析常数替代原来的采样相位。
+-static pl_tex fel_phase_map(pl_renderer rr, int w, int h, const struct pl_shader_va *chroma)
+-{
+-    struct fel_phase_cache *slot = chroma ? &rr->fel_chroma_phase : &rr->fel_phase;
++static pl_tex fel_phase_map(pl_renderer rr, int w, int h, const struct pl_shader_va *chroma,
++                            bool horizontal)
++{
++    const bool along_x = chroma || horizontal;
++    struct fel_phase_cache *slot = horizontal ? &rr->fel_horizontal_phase :
++                                  chroma ? &rr->fel_chroma_phase : &rr->fel_phase;
+     const float x0 = chroma ? ((const float *) chroma->data[0])[0] : 0;
+     const float x1 = chroma ? ((const float *) chroma->data[3])[0] : (1.0f / w) * w;
+     if (slot->edges && slot->w == w && slot->h == h && slot->x0 == x0 && slot->x1 == x1)
+@@ -2533,11 +2537,14 @@
+     });
+     if (chroma) {
+         GLSL("vec4 color = vec4("$".x);\n", pos);
++    } else if (horizontal) {
++        GLSL("PRECISE float t = "$".x * "$";\n"
++             "vec4 color = vec4(fract(t - 0.5));\n", pos, SH_FLOAT_DYN(2 * w));
+     } else {
+         GLSL("PRECISE float t = "$".y * "$";\n"
+              "vec4 color = vec4(fract(t - 0.5));\n", pos, SH_FLOAT_DYN(2 * h));
+     }
+-    sh_describe(sh, chroma ? "FEL chroma phase" : "FEL vertical phase");
++    sh_describe(sh, horizontal ? "FEL horizontal phase" : chroma ? "FEL chroma phase" : "FEL vertical phase");
+     if (!pl_dispatch_finish(rr->dp, pl_dispatch_params(.shader = &sh, .target = tex))) {
+         pl_tex_destroy(rr->gpu, &tex);
+         return NULL;
+@@ -2545,26 +2552,69 @@
+     // 全屏三角带的横向坐标在同一列、同一三角形内相同，纵向同理。
+     // 只保存首尾行或首尾列。初始化后立刻释放整张临时纹理。
+     pl_tex edges = pl_tex_create(rr->gpu, pl_tex_params(
+-        .w = chroma ? w : 2, .h = chroma ? 2 : h,
++        .w = along_x ? w : 2, .h = along_x ? 2 : h,
+         .format = fmt, .sampleable = true, .blit_dst = true));
+     if (!edges) {
+         pl_tex_destroy(rr->gpu, &tex);
+         return NULL;
+     }
+     for (int i = 0; i < 2; i++) {
+-        int x = chroma ? 0 : i * (w - 1);
+-        int y = chroma ? i * (h - 1) : 0;
++        int x = along_x ? 0 : i * (w - 1);
++        int y = along_x ? i * (h - 1) : 0;
+         pl_tex_blit(rr->gpu, pl_tex_blit_params(
+             .src = tex, .dst = edges,
+-            .src_rc = {x, y, 0, chroma ? w : x+1, chroma ? y+1 : h, 1},
+-            .dst_rc = {chroma ? 0 : i, chroma ? i : 0, 0,
+-                       chroma ? w : i+1, chroma ? i+1 : h, 1},
++            .src_rc = {x, y, 0, along_x ? w : x+1, along_x ? y+1 : h, 1},
++            .dst_rc = {along_x ? 0 : i, along_x ? i : 0, 0,
++                       along_x ? w : i+1, along_x ? i+1 : h, 1},
+         ));
+     }
+     pl_tex_destroy(rr->gpu, &tex);
+     pl_tex_destroy(rr->gpu, &slot->edges);
+     *slot = (struct fel_phase_cache) { edges, w, h, x0, x1 };
+     return edges;
++}
++
++// 完整输出才与离屏生成的横向光栅坐标一致。设备或尺寸不合适时保留逐级路径。
++static pl_shader fel_scale_tiled(struct pass_state *pass, pl_tex phase_y, pl_tex chroma,
++                                 const struct pl_sample_filter_params *filter)
++{
++    pl_renderer rr = pass->rr;
++    pl_gpu gpu = rr->gpu;
++    struct img *img = &pass->img;
++    const int w = img->w / 2, h = img->h / 2;
++    const struct pl_plane *out = &pass->target.planes[0];
++    if (pass->target.num_planes != 1 || out->flipped || !out->texture ||
++        pass->dst_rect.x0 || pass->dst_rect.y0 || pass->dst_rect.x1 != w ||
++        pass->dst_rect.y1 != h || out->texture->params.w != w ||
++        out->texture->params.h != h || 3 * w > gpu->limits.max_tex_2d_dim)
++        return NULL;
++
++    pl_fmt fmt = pl_find_fmt(gpu, PL_FMT_FLOAT, 1, 32, 32,
++        PL_FMT_CAP_STORABLE | PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_RENDERABLE);
++    if (!fmt)
++        return NULL;
++    pl_tex phase_x = fel_phase_map(rr, w, h, NULL, true);
++    if (!phase_x)
++        return NULL;
++    pl_tex dst = get_fbo(pass, 3 * w, h, fmt, 1, PL_DEBUG_TAG);
++    if (!dst)
++        return NULL;
++
++    pl_shader scale = pl_dispatch_begin_ex(rr->dp, true);
++    pl_shader final = pl_dispatch_begin_ex(rr->dp, true);
++    if (!sh_fel_downscale_xy(scale, img->sh, phase_y, phase_x, chroma, dst, filter) ||
++        !sh_fel_read_rgb(final, dst) ||
++        !pl_dispatch_compute(rr->dp, pl_dispatch_compute_params(
++            .shader = &scale,
++            .dispatch_size = { PL_DIV_UP(w, FEL_TILE_WIDTH), PL_DIV_UP(h, FEL_TILE_HEIGHT), 1 })))
++    {
++        pl_dispatch_abort(rr->dp, &scale);
++        pl_dispatch_abort(rr->dp, &final);
++        return NULL;
++    }
++
++    pl_dispatch_abort(rr->dp, &img->sh);
++    return final;
+ }
+ 
+ // 仅在分离重建成功、整幅二倍缩小且中间结果没有其他使用者时合并。
+@@ -2600,17 +2650,21 @@
+         .antiring = params->antiringing_strength,
+         .lut = &rr->sampler_main.downscaler_state,
+     };
++    pl_tex phase = fel_phase_map(rr, img->w, src->new_h, NULL, false);
++    bool need_chroma = pass->fel_scale == FEL_SCALE_SPLINE36;
++    pl_tex chroma = need_chroma ?
++        fel_phase_map(rr, img->w, img->h, &img->sh->vas.elem[1], false) : NULL;
++    if (!phase || (need_chroma && !chroma))
++        return NULL;
++
++    pl_shader tiled = fel_scale_tiled(pass, phase, chroma, &filter);
++    if (tiled)
++        return tiled;
++
+     pl_fmt bf = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, 2, 32, 32,
+         PL_FMT_CAP_STORABLE | PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_RENDERABLE);
+     if (!bf)
+         return NULL;
+-    pl_tex phase = fel_phase_map(rr, img->w, src->new_h, NULL);
+-    bool need_chroma = pass->fel_scale == FEL_SCALE_SPLINE36;
+-    pl_tex chroma = need_chroma ?
+-        fel_phase_map(rr, img->w, img->h, &img->sh->vas.elem[1]) : NULL;
+-    if (!phase || (need_chroma && !chroma))
+-        return NULL;
+-
+     // 八抽头需要左右各三列边缘，按相邻两列成对写入。横向与纵向都准备
+     // 好后才开始派发，失败时保留上游着色器供原始的逐级缩小路径使用。
+     pl_tex rg = get_fbo(pass, src->new_w + 3, src->new_h, fmt, 4, PL_DEBUG_TAG);
+diff --git a/src/shaders.h b/src/shaders.h
+--- a/src/shaders.h
++++ b/src/shaders.h
+@@ -266,6 +266,15 @@
+ struct pl_sample_filter_params;
+ bool sh_sample_ortho2(pl_shader sh, const struct pl_sample_src *src,
+                       const struct pl_sample_filter_params *params, bool fel_chroma);
++// 每个线程完成一列纵向卷积。左右共六列由相邻工作组重复计算。
++enum {
++    FEL_TILE_COLUMNS = 64,
++    FEL_TILE_HEIGHT = 16,
++    FEL_TILE_WIDTH = (FEL_TILE_COLUMNS - 6) / 2,
++};
++bool sh_fel_downscale_xy(pl_shader sh, pl_shader input, pl_tex phase_y, pl_tex phase_x,
++                         pl_tex chroma, pl_tex dst, const struct pl_sample_filter_params *params);
++bool sh_fel_read_rgb(pl_shader sh, pl_tex dst);
+ bool sh_fel_downscale_x(pl_shader sh, pl_tex rg_tex, pl_tex blue,
+                         const struct pl_sample_filter_params *params);
+ bool sh_fel_downscale_y(pl_shader sh, pl_shader input, pl_tex phase_y, pl_tex chroma,
+diff --git a/src/shaders/sampling.c b/src/shaders/sampling.c
+--- a/src/shaders/sampling.c
++++ b/src/shaders/sampling.c
+@@ -1012,18 +1012,21 @@
+ 
+ // 借用仍由上游持有的输入和代码。同步派发结束前原着色器一直有效，
+ // 即使计算着色器无法编译或驱动拒绝，也可以照旧输出完整的线性纹理。
+-bool sh_fel_downscale_y(pl_shader sh, pl_shader input, pl_tex phase_y, pl_tex chroma,
+-                        pl_tex rg_tex, pl_tex blue,
+-                        const struct pl_sample_filter_params *params)
+-{
+-    enum { BW = 16, BH = 16, ROWS = 2 * BH + 6 };
+-    const int w = (rg_tex->params.w - 3) * 2, h = rg_tex->params.h * 2;
++static ident_t fel_vertical_tile(pl_shader sh, pl_shader input, pl_tex phase_y, pl_tex chroma,
++                                 int w, int h, bool tiled,
++                                 const struct pl_sample_filter_params *params)
++{
++    const int BW = tiled ? FEL_TILE_COLUMNS : 16, BH = FEL_TILE_HEIGHT;
++    const int ROWS = 2 * BH + 6;
++    // D3D11 的 groupshared float3 步长为 12 字节。横纵合并时复用这块内存。
++    const size_t shared = tiled ? BW * ROWS * sizeof(float[3])
++                                : BW * (ROWS + BH) * sizeof(float[4]);
+     if (input->failed || input->type != SH_AUTO || input->transpose ||
+         input->input != PL_SHADER_SIG_NONE || input->output != PL_SHADER_SIG_COLOR ||
+         input->prefix == sh->prefix || input->vas.num != 2 ||
+-        !sh_try_compute(sh, BW, BH, false, BW * (ROWS + BH) * sizeof(float[4])) ||
+-        !sh_require(sh, PL_SHADER_SIG_NONE, w + 6, h / 2))
+-        return false;
++        !sh_try_compute(sh, BW, BH, false, shared) ||
++        !sh_require(sh, PL_SHADER_SIG_NONE, tiled ? w / 2 : w + 6, h / 2))
++        return NULL_IDENT;
+ 
+     for (int i = 0; i < input->vas.num; i++) {
+         const struct pl_shader_va *va = &input->vas.elem[i];
+@@ -1065,14 +1068,14 @@
+     pl_filter filter;
+     ident_t lut = ortho_weights(sh, params, SEP_VERT, 0.5f, &filter);
+     if (!lut || filter->row_size != 8 || filter->radius == filter->radius_zero)
+-        return false;
++        return NULL_IDENT;
+ 
+     sh_describe(sh, "ortho (vert) downscaling (catmull_rom) [FEL fused]");
+     // 每个输出行需要源行 2y-3 到 2y+4，上下各保留三行供相邻输出复用。
+     GLSLH("shared vec3 fel_rows[%d];\n", BW * ROWS);
+     GLSL("ivec2 lid = ivec2(gl_LocalInvocationID.xy);\n"
+          "ivec2 gid = ivec2(gl_GlobalInvocationID.xy);\n"
+-         "gid.x = clamp(gid.x - 3, 0, %d);\n"
++         "gid.x = clamp(gid.x - %d * int(gl_WorkGroupID.x) - 3, 0, %d);\n"
+          "int y0 = 2 * (gid.y - lid.y) - 3;\n"
+          "for (int i = lid.y; i < %d; i += %d) {\n"
+          "    ivec2 p = clamp(ivec2(gid.x, y0 + i), ivec2(0), ivec2(%d, %d));\n"
+@@ -1086,7 +1089,7 @@
+          "PRECISE float total = 0.0;\n"
+          "vec3 sum = vec3(0.0);\n"
+          "vec4 weights;\n",
+-         w - 1, ROWS, BH, w - 1, h - 1, BW, h / 2 - 1, w, h / 2,
++         tiled ? 6 : 0, w - 1, ROWS, BH, w - 1, h - 1, BW, h / 2 - 1, w, h / 2,
+          sh_bind(sh, phase_y, PL_TEX_ADDRESS_CLAMP,
+              PL_TEX_SAMPLE_NEAREST, "phase_y", NULL, NULL, NULL), BW);
+     // PQ 解码上界为 10000 nit，标准二倍 Catmull-Rom 的单项权重绝对值小于 1。
+@@ -1099,6 +1102,17 @@
+         GLSL("sum += clamp(weights[%d] * fel_rows[start + %d], -"$", "$");\n"
+              "total += weights[%d];\n", i % 4, i * BW, peak, peak, i % 4);
+     }
++    return lut;
++}
++
++bool sh_fel_downscale_y(pl_shader sh, pl_shader input, pl_tex phase_y, pl_tex chroma,
++                        pl_tex rg_tex, pl_tex blue,
++                        const struct pl_sample_filter_params *params)
++{
++    enum { BW = 16, BH = FEL_TILE_HEIGHT };
++    const int w = (rg_tex->params.w - 3) * 2, h = rg_tex->params.h * 2;
++    if (!fel_vertical_tile(sh, input, phase_y, chroma, w, h, false, params))
++        return false;
+     ident_t rg = sh_desc(sh, (struct pl_shader_desc) {
+         .desc = { .name = "fel_rg", .type = PL_DESC_STORAGE_IMG, .access = PL_DESC_ACCESS_WRITEONLY },
+         .binding.object = rg_tex,
+@@ -1121,6 +1135,76 @@
+          "}\n", w + 6, h / 2, rg, b);
+     sh->output = PL_SHADER_SIG_NONE;
+     return true;
++}
++
++// 横纵均为同一二倍缩小核。横向使用自己的光栅相位和同一张八抽头权重表。
++bool sh_fel_downscale_xy(pl_shader sh, pl_shader input, pl_tex phase_y, pl_tex phase_x,
++                         pl_tex chroma, pl_tex dst, const struct pl_sample_filter_params *params)
++{
++    const int w = phase_x->params.w, h = phase_y->params.h;
++    ident_t lut = fel_vertical_tile(sh, input, phase_y, chroma, 2*w, 2*h, true, params);
++    if (!lut)
++        return false;
++
++    ident_t xs = sh_bind(sh, phase_x, PL_TEX_ADDRESS_CLAMP, PL_TEX_SAMPLE_NEAREST,
++                         "phase_x", NULL, NULL, NULL);
++    sh_describe(sh, "ortho (horiz) downscaling (catmull_rom) [FEL tiled]");
++    // 所有线程先读完源行，再用同一块共享内存交换纵向结果。
++    // 含边缘填充及末组无效位置的线程也必须到达每一个屏障。
++    GLSL("barrier();\n"
++         "fel_rows[int(gl_LocalInvocationIndex)] = sum / total;\n"
++         "barrier();\n"
++         "ivec2 out_pos = ivec2(gl_WorkGroupID.xy) * ivec2(%d, %d) + lid;\n"
++         "if (lid.x < %d && out_pos.x < %d && out_pos.y < %d) {\n"
++         "    start = lid.y * %d + 2 * lid.x;\n"
++         "    side = fel_side(out_pos, ivec2(%d, %d));\n"
++         "    phase = texelFetch("$", ivec2(out_pos.x, side), 0).r;\n"
++         "    sum = vec3(0.0);\n"
++         "    total = 0.0;\n",
++         FEL_TILE_WIDTH, FEL_TILE_HEIGHT, FEL_TILE_WIDTH, w, h, FEL_TILE_COLUMNS, w, h, xs);
++
++    // 纵向负瓣允许轻微过冲。标准二倍 Catmull-Rom 的归一绝对权重和小于 2，
++    // 使用两倍 PQ 上界作为乘法的舍入边界，不裁切过冲，不改变八项的累加次序。
++    ident_t bound = SH_FLOAT(2.0f * 10000.0f / PL_COLOR_SDR_WHITE);
++    for (int i = 0; i < 8; i++) {
++        if (i % 4 == 0)
++            GLSL("weights = "$"(vec2(%d.0, phase));\n", lut, i / 4);
++        GLSL("sum += clamp(weights[%d] * fel_rows[start + %d], -"$", "$");\n"
++             "total += weights[%d];\n", i % 4, i, bound, bound, i % 4);
++    }
++    ident_t store = sh_desc(sh, (struct pl_shader_desc) {
++        .desc = { .name = "fel_dst", .type = PL_DESC_STORAGE_IMG,
++                  .access = PL_DESC_ACCESS_WRITEONLY },
++        .binding.object = dst,
++    });
++    // 结果按 R、G、B 平铺到一张 R32F 纹理。只写目标分辨率的三个有效分量。
++    GLSL("    vec3 rgb = sum / total;\n"
++         "    imageStore("$", out_pos, vec4(rgb.r));\n"
++         "    imageStore("$", out_pos + ivec2(%d, 0), vec4(rgb.g));\n"
++         "    imageStore("$", out_pos + ivec2(%d, 0), vec4(rgb.b));\n"
++         "}\n", store, store, w, store, 2*w);
++    sh->output = PL_SHADER_SIG_NONE;
++    return true;
++}
++
++// 保留一次真实的 FP32 写出。映射的 PRECISE 若跨过共享内存，会改变解码矩阵的舍入。
++bool sh_fel_read_rgb(pl_shader sh, pl_tex dst)
++{
++    const int w = dst->params.w / 3, h = dst->params.h;
++    if (!sh_require(sh, PL_SHADER_SIG_NONE, w, h))
++        return false;
++
++    ident_t pos = sh_attr_vec2(sh, "fel_pos", &(pl_rect2df) { .x1 = w, .y1 = h });
++    ident_t view = sh_bind(sh, dst, PL_TEX_ADDRESS_CLAMP, PL_TEX_SAMPLE_NEAREST,
++                           "fel_dst", NULL, NULL, NULL);
++    GLSL("ivec2 xy = ivec2("$");\n"
++         "vec4 color = vec4(texelFetch("$", xy, 0).r,\n"
++         "                  texelFetch("$", xy + ivec2(%d, 0), 0).r,\n"
++         "                  texelFetch("$", xy + ivec2(%d, 0), 0).r, 1.0);\n",
++         pos, view, view, w, view, 2*w);
++    sh->fel_downscaled = true;
++    sh_describe(sh, "FEL linear RGB");
++    return !sh->failed;
+ }
+ 
+ bool sh_fel_downscale_x(pl_shader sh, pl_tex rg_tex, pl_tex blue,

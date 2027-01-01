@@ -491,6 +491,73 @@ def rendering_fields(data):
     return {k: v for k, v in data.items() if k.startswith(('cb1-', 'dovi-'))}
 
 
+def fel_transfer(args, work, files):
+    config = ROOT / 'portable_config'
+    (work / 'script-modules').mkdir()
+    shutil.copyfile(config / 'script-modules/sync-health-core.lua', work / 'script-modules/sync-health-core.lua')
+    create = SAMPLING['READER']['create_player']
+    for scale in ('bilinear', 'spline36'):
+        for case, media in files:
+            label, start = case['name'], case['start']
+            with media.open('rb') as src:
+                assert hashlib.file_digest(src, 'sha256').hexdigest() == case['sha256']
+            player, probe = create([
+                '--no-config', '--load-scripts=no', '--no-audio', '--no-sub', '--no-osc',
+                '--osd-level=0', '--hwdec=d3d11va', '--vo=gpu-next', '--gpu-api=d3d11',
+                '--target-colorspace-hint=no', '--target-trc=pq', '--target-prim=bt.2020',
+                '--target-peak=1000', '--target-contrast=200000', '--cb1-hdr10=yes',
+                '--config-dir=' + str(work), '--script=' + str(config / 'scripts/av-diagnostics.lua'),
+                '--script-opts=av_diagnostics-playback_summary=no',
+                '--cscale=' + scale, '--no-deband', '--dither-depth=no', '--framedrop=no',
+                '--pause', '--focus-on=never', '--geometry=960x540', '--no-border',
+                '--msg-level=vo/gpu-next=trace,vo/gpu-next/libplacebo=error'],
+                'fel-' + label + '-' + scale, executable=args.mpv, idle=True)
+            try:
+                def command(*params):
+                    reply = player.command(*params)
+                    assert reply['error'] == 'success', reply
+
+                command('loadfile', str(media))
+                player.wait_video()
+                sequences = []
+                # 分别重定位到同一组 PTS，切换时不能复用之前的纹理或计时记录。
+                for direct in (False, True, False):
+                    command('set_property', 'd3d11va-zero-copy', direct)
+                    command('seek', start, 'absolute+exact')
+                    end = time.monotonic() + 15
+                    while player.get('seeking') or abs((player.get('time-pos') or 0) - start) > .001:
+                        assert time.monotonic() < end, (label, scale, start)
+                        time.sleep(.01)
+                    frames = []
+                    for i in range(1, 9):
+                        frame = SAMPLING['step'](player, probe, i, case['fps_num'] / 1001, start)
+                        passes = [p['desc'] for p in player.get('vo-passes')['fresh']]
+                        assert player.get('hwdec-current') == 'd3d11va'
+                        assert player.get('video-target-params/cb1-mapping') == 'hdr10'
+                        assert any('enhancement layer' in p for p in passes), passes
+                        assert all(any('FEL ' + k + ' reconstruction' in d for d in passes)
+                                   for k in ('luma', 'chroma')), passes
+                        suffix = ' [D3D11VA direct]' if direct else ''
+                        assert passes[:2] == ['map frame (hwdec)' + suffix, 'map EL (hwdec)' + suffix], passes
+                        frames.append((player.get('time-pos'), hashlib.sha256(SAMPLING['frame_pixels'](frame)).digest()))
+                    command('script-message-to', 'av_diagnostics', 'open')
+                    expected = '已合成 · D3D11VA ' + ('直采' if direct else '复制')
+                    end = time.monotonic() + 5
+                    while True:
+                        rows = player.get('user-data/playback-diagnostics') or []
+                        if any(row['title'] == 'FEL 增强层' and row['hint'] == expected for row in rows):
+                            break
+                        assert time.monotonic() < end, (label, expected, rows)
+                        time.sleep(.01)
+                    sequences.append(frames)
+                assert sequences[0] == sequences[1] == sequences[2], (label, scale, '传输方式改变了像素或时间戳')
+                SAMPLING['check_log'](player)
+                print(f'{label} {scale} hdr10 paired=24 direct=8 copy=16 identical=True', flush=True)
+            finally:
+                probe.close()
+                player.close()
+
+
 def external(args, work, backend, acm, cb1, files):
     # 本地片只登记整文件摘要、独立提取的 RPU 和安全取样区间。输出报告不含媒体路径或图像。
     results = {}
@@ -587,6 +654,122 @@ def external(args, work, backend, acm, cb1, files):
     return name, results
 
 
+def fel_packets(args, work, files):
+    import subprocess
+
+    # 原片有 B 帧且缺少 DTS，直接录制会被封装器拒收。只在分流测试里按包序重排时间戳。
+    # 与被测核心同目录取工具，防止验证新私包时混入在用版本。
+    ffmpeg = args.mpv.parent / 'runtimes/ffmpeg/ffmpeg.exe'
+    probe = ffmpeg.with_name('ffprobe.exe')
+    for case, media in files:
+        with media.open('rb') as src:
+            assert hashlib.file_digest(src, 'sha256').hexdigest() == case['sha256']
+        source = work / (case['name'] + '-source.mkv')
+        recorded = work / (case['name'] + '-record.mkv')
+        subprocess.run([str(ffmpeg), '-nostdin', '-hide_banner', '-loglevel', 'error',
+                        '-i', str(media), '-map', '0:v:0', '-an', '-sn', '-c:v', 'copy',
+                        '-bsf:v', 'setts=ts=N*42:duration=42', str(source)],
+                       check=True, timeout=45, cwd=work)
+        # 录制选中视频的两路原始压缩包，跳过非关键帧的解码不会跳过解复用。
+        subprocess.run([str(args.mpv), '--no-config', '--idle=no', '--keep-open=no', '--force-window=no',
+                        '--no-load-scripts', '--no-osc', '--no-terminal',
+                        '--no-audio', '--no-sub', '--vo=null', '--hwdec=no', '--vd-lavc-threads=2',
+                        '--vd-lavc-skipframe=nonkey', '--untimed', '--framedrop=no',
+                        '--stream-record=' + str(recorded), str(source)],
+                       check=True, timeout=90, cwd=work)
+        packets = json.loads(subprocess.check_output([
+            str(probe), '-v', 'error', '-select_streams', 'v', '-show_packets', '-show_data_hash', 'sha256',
+            '-show_entries', 'packet=stream_index,pts,size,data_hash', '-of', 'json', str(recorded),
+        ], timeout=45))['packets']
+        tracks = [[], []]
+        for packet in packets:
+            tracks[packet['stream_index']].append(packet)
+        assert tracks[0] and len(tracks[0]) == len(tracks[1])
+        for name, track in zip(('BL', 'EL'), tracks):
+            digest = hashlib.sha256()
+            for i, packet in enumerate(track):
+                assert packet['pts'] == i * 42, (case['name'], name, i, packet['pts'])
+                digest.update(struct.pack('>qI', packet['pts'], int(packet['size'])))
+                digest.update(bytes.fromhex(packet['data_hash'].removeprefix('SHA256:')))
+            print(f"{case['name']} {name} packets={len(track)} sha256={digest.hexdigest()}")
+
+
+def fel_planes(args, work, files):
+    import subprocess
+    player_cls = SAMPLING['READER']['Player']
+    shader = FATE / 'samples' / ('fel-stages.glsl' if args.fel_stages else 'fel-planes.glsl')
+    for case, media in files:
+        with media.open('rb') as src:
+            assert hashlib.file_digest(src, 'sha256').hexdigest() == case['sha256']
+        label = case['name']
+        options = ['--no-config', '--load-scripts=no', '--no-osc', '--no-audio', '--no-sub',
+                   '--osd-level=0', '--pause', '--no-border', '--focus-on=never',
+                   '--hwdec=' + args.hwdec, '--vo=gpu-next', '--gpu-api=d3d11',
+                   '--fullscreen', '--cscale=spline36', '--target-colorspace-hint=no', '--target-prim=bt.709',
+                   '--target-trc=gamma2.2', '--target-peak=200', '--target-contrast=2000',
+                   '--hdr-reference-white=200', '--no-deband', '--dither-depth=no',
+                   '--screenshot-format=png', '--screenshot-high-bit-depth=yes',
+                   '--screenshot-png-compression=0', '--glsl-shader=' + str(shader)]
+        if args.fel_stages:
+            options += ['--dscale=catmull_rom', '--linear-downscaling=yes', '--dscale-antiring=0.5',
+                        '--correct-downscaling=yes']
+        mode = '--cb1-tone-map=sdr' if args.yao_planes else '--cb1-sdr=yes'
+        p = player_cls([*options, mode, *args.stage_option, str(media)], str(work / label), executable=args.mpv, cwd=work)
+        try:
+            p.wait_video()
+            # 定位后先推进三帧，避开跳转时的解码器预滚与首帧回退。
+            for frame in (125, 240, 445):
+                start = (frame - 3) * 1001 / 24000
+                assert p.command('seek', start, 'absolute+exact')['error'] == 'success'
+                deadline = time.monotonic() + 15
+                # seek 入队与执行分开。先核对位置，再确认重启已完成，避免把预报位置当成已呈现帧。
+                while abs((p.get('time-pos') or 0) - start) > .001 or p.get('seeking'):
+                    assert time.monotonic() < deadline, (label, start, p.get('time-pos'))
+                    time.sleep(.01)
+                for next_frame in range(frame - 2, frame + 1):
+                    assert p.command('frame-step')['error'] == 'success'
+                    while (not p.get('pause') or p.get('seeking') or
+                           abs(p.get('time-pos') - next_frame * 1001 / 24000) > .001):
+                        assert time.monotonic() < deadline, (label, next_frame, p.get('time-pos'))
+                png = work / f'{label}-{frame}.png'
+                assert p.command('screenshot-to-file', str(png), 'window')['error'] == 'success'
+                desc = [s['desc'] for s in p.get('vo-passes')['fresh']]
+                assert all(any('FEL ' + k + ' reconstruction' in d for d in desc)
+                           for k in ('luma', 'chroma')), desc
+                assert (p.get('hwdec-current') or 'no') == args.hwdec
+                with png.open('rb') as png_file:
+                    header = png_file.read(25)
+                dims = struct.unpack_from('>II', header, 16)
+                assert dims == (1920, 1080), ('平面读回需要 1920×1080 桌面', dims)
+                assert header[24] == 16
+                rgb = subprocess.check_output([SAMPLING['FFMPEG'], '-nostdin', '-v', 'error',
+                                               '-i', png, '-pix_fmt', 'rgb48le', '-f', 'rawvideo', '-'],
+                                              cwd=work, timeout=20)
+                pixels = np.frombuffer(rgb, '<u2').reshape(1080, 1920, 3)
+                if args.fel_stages:
+                    if args.report:
+                        args.report.mkdir(parents=True, exist_ok=True)
+                        pixels.tofile(args.report / f'{label}-{frame}.rgb48')
+                    print(label, frame, *(hashlib.sha256(pixels[y:y+540, x:x+960].tobytes()).hexdigest()[:16]
+                                          for y in (0, 540) for x in (0, 960)), flush=True)
+                    continue
+                # 左右各保存六位。从 PNG 归一化码值还原，不用待测核心的像素生成参考。
+                parts = ((pixels.astype('uint32') + 512) >> 10).astype('<u2')
+                assert parts.max() <= 63
+                codes = (parts[:, :960] << 6) | parts[:, 960:]
+                assert np.ptp(codes[:, :, 0]) > 32
+                if args.report:
+                    args.report.mkdir(parents=True, exist_ok=True)
+                    codes.tofile(args.report / f'{label}-{frame}.raw')
+                print(label, frame, *(hashlib.sha256(codes[:, :, i].tobytes()).hexdigest()[:16]
+                                      for i in range(3)), flush=True)
+        finally:
+            p.close()
+            if args.report:
+                args.report.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(p.log, args.report / (label + '.log'))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mpv', type=lambda v: Path(v).resolve(strict=True), default=ROOT / 'mpv.exe')
@@ -599,14 +782,33 @@ def main():
     mode.add_argument('--managed', action='store_true', help='CB1 普通 SDR、SDR ACM 和 HDR 桌面窗口')
     mode.add_argument('--seek-history', action='store_true', help='逐帧核对定位、回看与暂停时的保护历史')
     mode.add_argument('--filter-roundtrip', action='store_true')
+    parser.add_argument('--fel-stages', action='store_true')
+    parser.add_argument('--stage-option', action='append', default=[])
+    parser.add_argument('--yao-planes', action='store_true')
+    mode.add_argument('--fel-packets', type=lambda v: Path(v).resolve(strict=True), nargs=2,
+                      metavar=('P7_CM4', 'P7_CM29'), help='逐包核对 P7 单轨分流后的两路压缩视频')
+    mode.add_argument('--fel-planes', type=lambda v: Path(v).resolve(strict=True), nargs=2,
+                      metavar=('P7_CM4', 'P7_CM29'))
+    mode.add_argument('--fel-transfer', type=lambda v: Path(v).resolve(strict=True), nargs=2,
+                      metavar=('P7_CM4', 'P7_CM29'), help='对照双层直采与复制，需支持直采的 D3D11VA 设备')
     mode.add_argument('--external', type=lambda v: Path(v).resolve(strict=True), nargs=3,
                       metavar=('P5_CM4', 'P7_CM4', 'P7_CM29'))
     args = parser.parse_args()
+    if args.fel_stages and not args.fel_planes:
+        parser.error('分阶段读回需要 --fel-planes')
+    if args.stage_option and not args.fel_stages:
+        parser.error('附加的显示映射实验参数仅适用于 --fel-stages')
     if args.hwdec == 'd3d11va' and args.backend != 'd3d11':
         parser.error('D3D11VA 直采验证需要 --backend d3d11')
     with tempfile.TemporaryDirectory(dir=ROOT / 'tmp', prefix='hq-dovi-') as folder:
         work = Path(folder)
         backends = [args.backend] if args.backend else ['d3d11', 'vulkan']
+        for media, check in ((args.fel_packets, fel_packets), (args.fel_planes, fel_planes),
+                             (args.fel_transfer, fel_transfer)):
+            if media:
+                cases = json.loads((FATE / 'samples/dovi-external.json').read_text(encoding='utf-8'))
+                files = list(zip([c for c in cases if c['fel']], media, strict=True))
+                return check(args, work, files)
         if args.managed:
             if args.backend == 'vulkan':
                 parser.error('CB1 输出菜单使用 D3D11')
@@ -680,6 +882,7 @@ def main():
 
 
 if __name__ == '__main__':
-    ensure_hidden_desktop()
+    # 父进程会转发独立桌面中的输出，两端都用 LF 保持 FATE rawdiff 字节一致。
     sys.stdout.reconfigure(newline='\n')
+    ensure_hidden_desktop()
     main()

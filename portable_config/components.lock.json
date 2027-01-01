@@ -1,19 +1,19 @@
 {
   "schema": 1,
-  "date": "2026-12-26",
+  "date": "2027-01-01",
   "retired_components": [
     "uosc_danmaku"
   ],
   "core": {
     "source": "tools/core-build/manifest.json",
     "version": "v0.42.0-dev-gaf4a2cd74-vanta-cb1-hdrsubs-subcache",
-    "ffmpeg": "FFmpeg 9.1.git-maxzr · libavcodec 63.31.102",
+    "ffmpeg": "FFmpeg 9.1.git-maxzr · libavcodec 63.37.100",
     "libplacebo": "v7.420.0",
     "license": "GPL-2.0-or-later",
     "files": [
       {
         "path": "mpv.exe",
-        "sha256": "0584c7bf27ab037f9dc4ac0204293c6b5c7ad9b7bdcec8f240bea6212499c44e"
+        "sha256": "115570a411421f561de93ec768010519c91dd428aec1f73b9f89009f0a9d6a95"
       },
       {
         "path": "mpv.com",
@@ -21,7 +21,15 @@
       },
       {
         "path": "mpv-core.dll",
-        "sha256": "0108f1e8db0084881870bfc18e3f3a32299adef24801d296c9d691f6d4bbbdd7"
+        "sha256": "b58a158afb5709afadb13cda7930063b80d01c4a8aded94fd097aa8cee61a5c1"
+      },
+      {
+        "path": "runtimes/gio/libgio-2.0-0.dll",
+        "sha256": "18d2ee5c230cb8ab447c404274713061e3690ac107b0d1474fe705c1014eded5"
+      },
+      {
+        "path": "runtimes/gio/LGPL-2.1-or-later.txt",
+        "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
       },
       {
         "path": "d3dcompiler_43.dll",
@@ -41,7 +49,8 @@
       }
     ],
     "runtime": "runtimes/ffmpeg",
-    "runtime_manifest_sha256": "0caaaf7da42f4ded3136f8c8244fcdc09d709958cfffe0c472ed04dc7a3b6b64",
+    "runtime_manifest_sha256": "56c47311964db18e74239300e291d3fca249588e55fb0027ca7d017d5a3c3939",
+    "ffmpeg_commit": "c6fb622a103b2fa29f2b8535a23d11b9c5da9ca0",
     "omniphony": {
       "renderer": "0.8.0",
       "abi": "0.12",

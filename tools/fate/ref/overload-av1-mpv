@@ -1,0 +1,2 @@
+d3d11 d3d11va full=192 nonref=189 live=189 skipped_ms=1958,5958,7958 planes=gpu opens=1
+vulkan d3d11va-copy full=192 nonref=189 live=189 skipped_ms=1958,5958,7958 planes=exact opens=1

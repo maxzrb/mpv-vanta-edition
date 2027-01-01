@@ -1,0 +1,337 @@
+diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -935,7 +935,10 @@ static void handle_new_stream(demuxer_t *demuxer, int i)
+     int lavc_delay = codec->initial_padding;
+     bool av3a_track = lavf_is_av3a(codec);
+ 
+-    if (priv->mvc_pair && i == priv->mvc_dep) {
++    if (st->id == 0x1fff && matches_avinputformat_name(priv, "mpegts")) {
++        // 原盘填充包的载荷即使像 PES，也不能创建音视频轨。保留流索引以便正常丢弃。
++        MP_VERBOSE(demuxer, "Ignoring MPEG-TS null PID 0x1fff (stream %d)\n", i);
++    } else if (priv->mvc_pair && i == priv->mvc_dep) {
+         // 扩展视图只和基础视图一起送入解码器。
+     } else if (av3a_track) {
+         sh = demux_alloc_sh_stream(STREAM_AUDIO);
+@@ -2119,6 +2122,12 @@ static bool demux_lavf_read_packet(struct demuxer *demux,
+         return true; // don't signal EOF if skipping a packet
+     }
+ 
++    // 空 HEVC 包不能喂给解码器作为排空请求。保留带有流参数更新的侧数据包。
++    if (!pkt->size && !pkt->side_data_elems && st->codecpar->codec_id == AV_CODEC_ID_HEVC) {
++        av_packet_free(&pkt);
++        return true;
++    }
++
+     // Never send additional frames for streams that are a single frame.
+     if (stream->image && priv->format_hack.first_frame_only && pkt->pos != 0) {
+         av_packet_free(&pkt);
+diff --git a/demux/dovi_split.c b/demux/dovi_split.c
+--- a/demux/dovi_split.c
++++ b/demux/dovi_split.c
+@@ -118,6 +118,7 @@ struct mp_dovi_split *mp_dovi_split_create(struct demuxer *demuxer,
+     }
+     el->title = talloc_strdup(el, "Dolby Vision enhancement layer");
+     el->dependent_track = true;
++    el->dovi_split_el = true;
+ 
+     demux_add_sh_stream(demuxer, el);
+     s->el = el;
+@@ -157,22 +158,26 @@ struct demux_packet *mp_dovi_split_dispatch(struct mp_dovi_split *s,
+     if (!s || !s->bsf || !bl_dp || !bl_dp->buffer || bl_dp->len <= 0)
+         return NULL;
+ 
+-    // av_bsf_send_packet takes ownership of the packet's buffer, so copy it,
+-    // to not steal it from caller.
+-    AVPacket *copy = av_packet_alloc();
+-    if (!copy)
+-        return NULL;
+-    int ret = av_new_packet(copy, bl_dp->len);
+-    if (ret < 0) {
+-        av_packet_free(&copy);
+-        return NULL;
++    // BSF 成功接管输入后会清空包壳，可直接接收本访问单元的 EL。
++    // 只共享完全对应的载荷，不把基础层的侧数据复制到增强层。
++    AVPacket *pkt = s->staging;
++    const AVPacket *src = bl_dp->avpacket;
++    if (src && src->buf && src->data == bl_dp->buffer && src->size == bl_dp->len) {
++        pkt->buf = av_buffer_ref(src->buf);
++        if (!pkt->buf)
++            return NULL;
++        pkt->data = src->data;
++        pkt->size = src->size;
++    } else {
++        if (av_new_packet(pkt, bl_dp->len) < 0)
++            return NULL;
++        memcpy(pkt->data, bl_dp->buffer, bl_dp->len);
+     }
+-    memcpy(copy->data, bl_dp->buffer, bl_dp->len);
+-    copy->flags = bl_dp->keyframe ? AV_PKT_FLAG_KEY : 0;
++    pkt->flags = bl_dp->keyframe ? AV_PKT_FLAG_KEY : 0;
+ 
+-    ret = av_bsf_send_packet(s->bsf, copy);
+-    av_packet_free(&copy);
++    int ret = av_bsf_send_packet(s->bsf, pkt);
+     if (ret < 0) {
++        av_packet_unref(pkt);
+         MP_VERBOSE(s->demuxer, "dovi_split: BSF send failed: %s\n",
+                    mp_strerror(AVUNERROR(ret)));
+         return NULL;
+@@ -190,13 +195,15 @@ struct demux_packet *mp_dovi_split_dispatch(struct mp_dovi_split *s,
+         return NULL;
+     }
+ 
+-    struct demux_packet *dp =
+-        new_demux_packet_from_avpacket(s->demuxer->packet_pool, s->staging);
++    // 缺失 EL 的访问单元不生成伪帧，仍由基础层正常出图。
++    struct demux_packet *dp = pkt->size > 0
++        ? new_demux_packet_from_avpacket(s->demuxer->packet_pool, pkt) : NULL;
+     if (dp) {
+         // Mirror the BL packet's timing so the pairing filter can match by PTS.
+         dp->pts = bl_dp->pts;
+         dp->dts = bl_dp->dts;
+         dp->duration = bl_dp->duration;
++        dp->pos = bl_dp->pos;
+         dp->keyframe = bl_dp->keyframe;
+         dp->stream = s->el->index;
+     }
+diff --git a/demux/stheader.h b/demux/stheader.h
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -62,6 +62,7 @@ struct sh_stream {
+     bool default_track;         // container default track flag
+     bool forced_track;          // container forced track flag
+     bool dependent_track;       // container dependent track flag
++    bool dovi_split_el;         // 与基础层来自同一访问单元，分离时已复制时间戳。
+     bool visual_impaired_track; // container flag
+     bool hearing_impaired_track;// container flag
+     bool original_track;        // container flag
+diff --git a/filters/f_enhancement_pair.c b/filters/f_enhancement_pair.c
+--- a/filters/f_enhancement_pair.c
++++ b/filters/f_enhancement_pair.c
+@@ -45,6 +45,7 @@ struct priv {
+     bool bl_eof;
+     bool el_eof;
+     bool el_seen;
++    bool split_el;
+ };
+ 
+ static int pts_cmp(double a, double b)
+@@ -161,6 +162,9 @@ static void pair_process(struct mp_filter *f)
+             MP_VERBOSE(f, "dropping stale EL %.6f (oldest BL %.6f)\n",
+                        p->el_pending[0]->pts, bl->pts);
+             pop_head(&p->el_pending, &p->num_el_pending);
++            // 满队列进入本轮时没有发出读取请求，丢完过期帧后必须重新拉取。
++            if (!p->num_el_pending && !p->el_eof)
++                drain_pin(f, p->el_in, &p->el_pending, &p->num_el_pending, &p->el_eof);
+             continue;
+         }
+ 
+@@ -177,11 +181,11 @@ static void pair_process(struct mp_filter *f)
+             continue;
+         }
+ 
+-        // No EL match for the oldest BL. Hold BL unless we have affirmative
+-        // evidence no EL is coming.
++        // 单轨双层来自同一包。基础层抢先填满队列只说明解码进度不同，
++        // 等增强层时间戳越过当前帧或读到 EOF；独立双轨保留原有队列上限回退。
+         bool give_up = p->el_eof ||
+                        (p->num_el_pending > 0 && cmp > 0) ||
+-                       (p->num_bl_pending >= QUEUE_MAX && p->el_seen);
++                       (!p->split_el && p->num_bl_pending >= QUEUE_MAX && p->el_seen);
+         if (!give_up)
+             return;
+ 
+@@ -241,6 +245,7 @@ struct mp_filter *mp_enhancement_pair_create(struct mp_filter *parent,
+     mp_filter_add_pin(f, MP_PIN_OUT, "out");
+ 
+     struct priv *p = f->priv;
++    p->split_el = el_sh->dovi_split_el;
+     p->el_dec = mp_decoder_wrapper_create(f, el_sh);
+     if (p->el_dec)
+         mp_decoder_wrapper_set_extra_hw_frames(p->el_dec, QUEUE_MAX);
+diff --git a/video/out/gpu_next/cb1/cb1_hdr10_expert.c b/video/out/gpu_next/cb1/cb1_hdr10_expert.c
+--- a/video/out/gpu_next/cb1/cb1_hdr10_expert.c
++++ b/video/out/gpu_next/cb1/cb1_hdr10_expert.c
+@@ -182,7 +182,7 @@ bool cb1_hdr10_expert_trim(pl_shader shader,const struct dvbridge_creative_plan
+     return pl_shader_custom(shader,&trim);
+ }
+ 
+-static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *c)
++static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *c, float black)
+ {
+     if(!sh || !c || !isfinite(c->peak_nits) || c->peak_nits<=0 || c->peak_nits>10000 ||
+        !(c->chroma_base>0) || !(c->saturation_gain>0) || !(c->mid_exponent>0))return false;
+@@ -211,6 +211,7 @@ static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *
+     for(unsigned i=0;i<9;i++)for(unsigned j=0;j<counts[i];j++)if(!isfinite(fields[i][j]))return false;
+     if(!flags[0] && !flags[1] && !flags[2] && !flags[3])return true;
+     struct pl_shader_var vars[]={
++        {.var=pl_var_float("cm4_black"),.data=&black,.dynamic=true},
+         {.var=pl_var_vec4("cm4_sop"),.data=sop,.dynamic=true},
+         {.var=pl_var_vec4("cm4_shape"),.data=shape,.dynamic=true},
+         {.var=pl_var_vec4("cm4_flags"),.data=flags,.dynamic=true},
+@@ -226,7 +227,7 @@ static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *
+         {.var=pl_var_vec3("cm4_turns_b"),.data=turns+3,.dynamic=true},
+         {.var=pl_var_int("cm4_secondary_active"),.data=&secondary_active,.dynamic=true}};
+     const struct pl_custom_shader trim={.input=PL_SHADER_SIG_COLOR,.output=PL_SHADER_SIG_COLOR,
+-        .variables=vars,.num_variables=14,.description="Independent CB1 CM4 linear-nits controls",
++        .variables=vars,.num_variables=sizeof(vars)/sizeof(vars[0]),.description="Independent CB1 CM4 linear-nits controls",
+         /* Relative ST.2084 evaluation retains small chromatic differences. */
+         .header="#if __VERSION__ >= 400 || (defined(GL_ES) && __VERSION__ >= 320)\n#define CB1_CM4_FMA fma\n#else\n#define CB1_CM4_FMA(a,b,c) ((a)*(b)+(c))\n#endif\n"
+             "vec3 cb1_cm4_log1p(vec3 x){vec3 v=x*(vec3(1.0)-x*(vec3(0.5)-x*(vec3(1.0/3.0)-x*(vec3(0.25)-x*(vec3(0.2)-x*(vec3(1.0/6.0)-x*(vec3(1.0/7.0)-x/8.0)))))));"
+@@ -251,8 +252,11 @@ static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *
+             "float a=21.0/128.0,b=2392.0/128.0;"
+             "vec3 delta=n*cb1_cm4_expm1((16384.0/2610.0)*(cb1_cm4_log1p(-dw/max(vec3(a)-w,vec3(1e-30)))-cb1_cm4_log1p(b*dw/(vec3(a)+b*w))));"
+             "return CB1_CM4_FMA(cm4_lms_rgb[2],vec3(delta.b),CB1_CM4_FMA(cm4_lms_rgb[1],vec3(delta.g),CB1_CM4_FMA(cm4_lms_rgb[0],vec3(delta.r),rgb+cm4_basis_residual*rgb)));}\n",
++        // 偏移量按剩余亮度空间收敛，黑白端点不动，正负偏移都保留灰阶次序。
+         .body="{vec3 rgb=color.rgb*203.0;float peak=cm4_sop.w;\n"
+-            "if(cm4_flags.x!=0.0){vec3 x=clamp(rgb/peak*cm4_sop.x+cm4_sop.y,0.0,1.0);"
++            "if(cm4_flags.x!=0.0){vec3 x=clamp(rgb/peak*cm4_sop.x,0.0,1.0);"
++            "if(cm4_sop.y!=0.0){vec3 room=max(x-cm4_black/peak,0.0)*(1.0-x);"
++            "x+=cm4_sop.y*room/(room+2.0*abs(cm4_sop.y));}"
+             "if(cm4_sop.z!=1.0)x=pow(x,vec3(cm4_sop.z));rgb=peak*x;}\n"
+             "if(cm4_flags.y!=0.0 || cm4_flags.z!=0.0){\n"
+             "bool gray=rgb.r==rgb.g && rgb.g==rgb.b;\n"
+@@ -261,7 +265,9 @@ static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *
+             "float a=pow(x,cm4_shape.x),b=pow(1.0-x,cm4_shape.x),v=peak*a/(a+b);rgb=gray?vec3(v):rgb*(v/Y);}}\n"
+             "if(cm4_flags.z!=0.0){float Y=gray?rgb.r:dot(rgb,cm4_luma);"
+             "if(Y>0.0){float x=clamp(Y/peak,0.0,1.0),t=clamp((x-0.5)/0.5,0.0,1.0);"
+-            "float v=peak*clamp(x+cm4_shape.y*x*t*t*(3.0-2.0*t),0.0,1.0);rgb=gray?vec3(v):rgb*(v/Y);}}}\n"
++            // 提亮在峰值前逐渐减小增益，避免提前截成一片白；压低时保留原曲线。
++            "float d=cm4_shape.y*x*t*t*(3.0-2.0*t);"
++            "float v=peak*(x+(d>0.0?d*(1.0-x)/(1.0-x+d):d));rgb=gray?vec3(v):rgb*(v/Y);}}}\n"
+             "if(cm4_flags.w!=0.0 && max(rgb.r,max(rgb.g,rgb.b))-min(rgb.r,min(rgb.g,rgb.b))>1e-12){\n"
+             "vec3 lms,q,u;vec3 ipt=cb1_cm4_ipt(rgb,lms,q,u);vec2 authored=ipt.yz;\n"
+             "if(length(ipt.yz)>=1e-7){float z=clamp(ipt.x/cb1_cm4_pq(vec3(peak)).x,0.0,1.0);"
+@@ -282,7 +288,7 @@ static bool cb1_cm4_shader(pl_shader sh,const struct dvbridge_cm4_coefficients *
+ bool cb1_hdr10_apply_trim(pl_shader sh, const struct cb1_hdr10_expert_plan *plan,
+                           enum pl_color_primaries primaries)
+ {
+-    if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4 && !cb1_cm4_shader(sh, &plan->cm4))
++    if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4 && !cb1_cm4_shader(sh, &plan->cm4, plan->creative.policy.expert_black_nits))
+         return false;
+     return cb1_hdr10_expert_trim(sh, &plan->creative, primaries);
+ }
+diff --git a/video/out/gpu_next/video.c b/video/out/gpu_next/video.c
+--- a/video/out/gpu_next/video.c
++++ b/video/out/gpu_next/video.c
+@@ -161,6 +161,7 @@ struct mppl_video {
+     struct ra_hwdec_ctx hwdec_ctx;
+     struct hwdec_slot hwdec;
+     struct hwdec_slot el_hwdec;
++    bool el_mapped, el_direct;
+     struct timer_pool *sw_upload_timer;
+     struct mp_pass_perf sw_upload_perf;
+     // 首帧暂停时 GPU 可能还没有返回计时样本，单独记录已完成的主画面传输。
+@@ -1049,8 +1050,12 @@ remap:
+         frame->planes[n].texture = s->tex[n];
+     }
+ 
+-    if (s == &p->hwdec)
++    if (s == &p->hwdec) {
+         p->transfer = s->mapper->direct ? TRANSFER_HW_DIRECT : TRANSFER_HW;
++    } else if (s == &p->el_hwdec) {
++        p->el_mapped = true;
++        p->el_direct = s->mapper->direct;
++    }
+     // 两种传输方式共用采样着色器，避免播放中首次切换时出现精度漂移。
+     if (bounded) {
+         frame->vanta_visible_w = s->mapper->dst_params.w;
+@@ -1755,6 +1760,7 @@ static void reset_queue(struct mppl_video *p)
+     p->cb1_history.valid = false;
+     pl_queue_reset(p->queue);
+     p->transfer = TRANSFER_NONE;
++    p->el_mapped = false;
+     p->last_pts = 0.0;
+     p->last_id = 0;
+     p->scene_lifetime = 0;
+@@ -2345,6 +2351,11 @@ static void cb1_probe(const struct cb1_history *h, const struct cb1_curve *c,
+         float pq = (i + 0.5f) / CB1_BINS;
+         if (plan->image.repr.levels == PL_COLOR_LEVELS_LIMITED)
+             pq = MPCLAMP((255 * pq - 16) / 219, 0, 1);
++        // 与 HDR10 着色器使用相同的近黑过渡，防跳变探针不额外压暗。
++        if (h->hdr && tone.input_min > 0 && 2 * tone.input_min < tone.input_max) {
++            float d = fmaxf(2 * tone.input_min - pq, 0);
++            pq += d*d / (4 * tone.input_min);
++        }
+         float mapped = pl_tone_map_sample(pq, &tone);
+         if (h->hdr) {
+             float range = h->white - h->black;
+@@ -2355,11 +2366,18 @@ static void cb1_probe(const struct cb1_history *h, const struct cb1_curve *c,
+         if (h->cm4) {
+             double peak = plan->hdr10.cm4.peak_nits;
+             double x = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, mapped) / peak;
+-            x = pow(MPCLAMP(x * c->sop[0] + c->sop[1], 0, 1), c->sop[2]);
++            x = MPCLAMP(x * c->sop[0], 0, 1);
++            if (c->sop[1] != 0) {
++                double black = plan->hdr10.creative.policy.expert_black_nits / peak;
++                double room = fmax(x - black, 0) * (1 - x);
++                x += c->sop[1] * room / (room + 2 * fabs(c->sop[1]));
++            }
++            x = pow(x, c->sop[2]);
+             double a = pow(x, c->mid);
+             x = a / (a + pow(1 - x, c->mid));
+             double t = MPCLAMP(2*x - 1, 0, 1);
+-            x = MPCLAMP(x + c->clip * x * t*t*(3-2*t), 0, 1);
++            double d = c->clip * x * t*t*(3-2*t);
++            x += d > 0 ? d * (1-x) / (1-x+d) : d;
+             mapped = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, peak * x);
+         } else if (exposure != 1) {
+             mapped = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ,
+@@ -2420,6 +2438,11 @@ static void stabilize_dovi(struct mppl_video *p, struct cb1_frame_plan *plan,
+                 h->width == mpi->w && h->height == mpi->h &&
+                 mp_rect_equals(&h->area, &area) &&
+                 (dt != 0 || cb1_distance(&raw, &h->request) == 0);
++    // L8 在明确切镜时立即换用本帧调色，不能把上一镜头的偏移或高光控制带过来。
++    if (same && cm4 && plan->refresh && dt != 0 &&
++        (memcmp(raw.sop, h->request.sop, sizeof(raw.sop)) ||
++         raw.mid != h->request.mid || raw.clip != h->request.clip))
++        same = false;
+     if (screenshot && (!same || dt != 0))
+         return;
+     if (!same || dt != 0) {
+@@ -2687,13 +2710,20 @@ static bool prepare_cb1_frame(struct mppl_video *p, const struct pl_frame *image
+     }
+ 
+     frame_plan->refresh = av_dovi_get_color(frame_plan->metadata)->scene_refresh_flag;
+-    params->cb1_linear_trim = apply_cb1_linear_trim;
+-    params->cb1_trim_plan = plan;
+     if (plan->creative.backend == DVBRIDGE_CREATIVE_CM4) {
++        struct mp_rect area;
++        if (!cb1_active_area(frame_plan->metadata, mpi->w, mpi->h, &area)) {
++            frame_plan->fallback = "invalid-l5";
++            return false;
++        }
++        if (area.x0 || area.y0 || area.x1 != mpi->w || area.y1 != mpi->h)
++            params->cb1_l8_area = (pl_rect2d){area.x0, area.y0, area.x1, area.y1};
+         MP_TRACE(p, "CB1 L8 peak=%.1f lower=%d upper=%d weight=%.6f\n",
+                  policy.tv.peak_nits, plan->creative.cm4_lower.target.display_index,
+                  plan->creative.cm4_upper.target.display_index, plan->creative.cm4_weight);
+     }
++    params->cb1_linear_trim = apply_cb1_linear_trim;
++    params->cb1_trim_plan = plan;
+     params->cb1_tone_map = &plan->tone;
+     memcpy(params->cb1_tone_shape, plan->tone_shape, sizeof(params->cb1_tone_shape));
+     params->peak_detect_params = NULL;
+@@ -3046,6 +3076,7 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
+         stabilize_dovi(p, &cb1_plan, &params, false, !cb1);
+     else
+         p->cb1_history.valid = false;
++    p->el_mapped = false;
+     bool render_ok = cb1 ? pl_render_image(p->rr, &cb1_plan.image, &target, &params)
+                          : pl_render_image_mix(p->rr, &mix, &target, &params);
+     stats_time_end(p->stats, "render");
+@@ -3385,6 +3416,13 @@ static inline void copy_frame_info_to_mp(struct frame_info *pl,
+         desc++;
+     }
+ 
++    if (video && video->el_mapped) {
++        *perf++ = video->el_hwdec.perf;
++        snprintf(*desc, sizeof(*desc), "map EL (hwdec)%s",
++                 video->el_direct ? " [D3D11VA direct]" : "");
++        desc++;
++    }
++
+     if (video && (video->transfer == TRANSFER_SW || video->transfer == TRANSFER_SW_STREAM)) {
+         *perf++ = video->sw_upload_perf;
+         snprintf(*desc, sizeof(*desc), "upload frame%s",

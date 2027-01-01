@@ -19,11 +19,13 @@ def capture(exe, mode, media, folder, start, count, hwdec, width, height, *, ext
     args = ['--no-config', '--load-scripts=no', '--no-audio', '--no-sub', '--no-osc',
             '--osd-level=0', '--framedrop=no', '--hwdec=' + hwdec, '--vo=gpu-next',
             '--gpu-api=d3d11', '--gpu-context=d3d11', '--focus-on=never',
-            f'--geometry={width}x{height}', '--no-border', '--pause', '--start=' + str(start),
+            f'--geometry={width}x{height}', '--no-border', '--pause',
             '--screenshot-format=png', '--screenshot-png-compression=0',
             '--screenshot-high-bit-depth=yes', '--target-colorspace-hint=no',
             '--msg-level=vo/gpu-next=trace,vo/gpu-next/libplacebo=error',
             '--hdr-compute-peak=no', '--dither-depth=no', '--cb1-' + mode + '=yes']
+    if start is not None:
+        args.append('--start=' + str(start))
     if mode == 'hdr10':
         args += ['--target-prim=bt.2020', '--target-trc=pq', '--target-peak=1000',
                  '--target-contrast=200000']
@@ -59,7 +61,7 @@ def capture(exe, mode, media, folder, start, count, hwdec, width, height, *, ext
                     raise TimeoutError((i, t))
             pts.append(t)
             assert player.get('video-target-params/cb1-mapping') == mode, (i, t)
-            if media.name == 'cb1-cm4.mkv' and mode == 'hdr10':
+            if media.name in ('cb1-cm4.mkv', 'cb1-hdr10.mkv') and mode == 'hdr10':
                 assert player.get('video-target-params/cb1-l8-applied'), (i, t, 'L8')
             if hwdec != 'no':
                 assert player.get('hwdec-current') == hwdec

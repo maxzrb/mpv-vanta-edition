@@ -1,0 +1,194 @@
+diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -214,6 +214,8 @@ struct pl_render_params {
+     bool (*cb1_linear_trim)(pl_shader, const void *, enum pl_color_primaries);
+     const void *cb1_trim_plan;
+     const struct pl_cb1_sdr_trim *cb1_sdr_trim;
++    // 仅限制 HDR10 的逐像素 L8，零矩形表示无需遮罩。
++    pl_rect2d cb1_l8_area;
+     // 仅本帧的 CB1 参考显示目标，和实际窗口的传递函数分开。
+     const struct pl_color_space *cb1_sdr_target;
+     // HQ 的受保护 L1 参与单帧缓存键。峰值为 0 时完整保留源元数据。
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -467,6 +467,8 @@ struct pl_color_map_args {
+     bool (*cb1_linear_trim)(pl_shader, const void *, enum pl_color_primaries);
+     const void *cb1_trim_plan;
+     const struct pl_cb1_sdr_trim *cb1_sdr_trim;
++    // 仅限制 HDR10 的逐像素 L8，零矩形表示无需遮罩。
++    pl_rect2d cb1_l8_area;
+     enum pl_color_transfer cb1_output_transfer;
+     pl_rect2df cb1_src_rect;
+ };
+diff --git a/src/renderer.c b/src/renderer.c
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -75,6 +75,8 @@ struct pl_renderer_t {
+     const char *hq_origin;
+     pl_shader_obj vanta_curves;
+     pl_shader_obj tone_map_state;
++    // CB1 正片的逐帧曲线和匹配原片色彩的图形字幕各用一份查找表。
++    pl_shader_obj cb1_overlay_state;
+     pl_shader_obj dither_state;
+     pl_shader_obj motion_state;
+     pl_shader_obj grain_state[4];
+@@ -167,6 +169,7 @@ static void renderer_uninit(pl_renderer rr)
+     // Free all shader resource objects
+     pl_shader_obj_destroy(&rr->vanta_curves);
+     pl_shader_obj_destroy(&rr->tone_map_state);
++    pl_shader_obj_destroy(&rr->cb1_overlay_state);
+     pl_shader_obj_destroy(&rr->dither_state);
+     pl_shader_obj_destroy(&rr->motion_state);
+     for (int i = 0; i < PL_ARRAY_SIZE(rr->lut_state); i++)
+@@ -1079,7 +1082,8 @@ static void draw_overlays(struct pass_state *pass, pl_tex fbo,
+             pl_shader_color_map_ex(sh, &overlay_cmp, pl_color_map_args(
+                 .src   = ol_color,
+                 .dst   = color,
+-                .state = &rr->tone_map_state,
++                .state = pass->params->cb1_tone_map || overlay_cmp.cb1_fp32_tone_lut
++                       ? &rr->cb1_overlay_state : &rr->tone_map_state,
+             ));
+         } else {
+             pl_shader_color_map_ex(sh, &osd_params, pl_color_map_args(ol.color, color));
+@@ -1695,18 +1699,23 @@ static pl_shader sample_el(struct pass_state *pass, const struct pl_frame *el)
+         return NULL;
+     }
+ 
++    // 例如 2160 和 1080 行的解码纹理可分别分配 2176 和 1088 行。
++    // 配准只看有效画幅，纹理实际尺寸仅用于归一化采样坐标。
++    const int bw = PL_DEF(pass->image.vanta_visible_w, ref_tex->params.w);
++    const int bh = PL_DEF(pass->image.vanta_visible_h, ref_tex->params.h);
++    const int ew = PL_DEF(el->vanta_visible_w, el_ref->params.w);
++    const int eh = PL_DEF(el->vanta_visible_h, el_ref->params.h);
+     float layer_x = 0, layer_y = 0;
+-    if (el_ref->params.w < ref_tex->params.w || el_ref->params.h < ref_tex->params.h) {
++    if (ew < bw || eh < bh) {
+         float lx, ly;
+         pl_chroma_location_offset(PL_CHROMA_LEFT, &lx, &ly);
+-        if (el_ref->params.w < ref_tex->params.w)
++        if (ew < bw)
+             layer_x = lx;
+-        if (el_ref->params.h < ref_tex->params.h)
++        if (eh < bh)
+             layer_y = ly;
+     }
+ 
+-    float lrx = (float) el_ref->params.w / ref_tex->params.w,
+-          lry = (float) el_ref->params.h / ref_tex->params.h;
++    float lrx = (float) ew / bw, lry = (float) eh / bh;
+     float rlx = lrx >= 1 ? roundf(lrx) : 1.0 / roundf(1.0 / lrx),
+           rly = lry >= 1 ? roundf(lry) : 1.0 / roundf(1.0 / lry);
+ 
+@@ -1723,8 +1732,9 @@ static pl_shader sample_el(struct pass_state *pass, const struct pl_frame *el)
+ 
+         // Sample this plane straight from the base layer `crop`, with both
+         // chroma and layer sitings folded in, for correct alignment.
+-        float rx = (float) plane->texture->params.w / el_ref->params.w,
+-              ry = (float) plane->texture->params.h / el_ref->params.h;
++        const int vw = el->vanta_visible_w >> i, vh = el->vanta_visible_h >> i;
++        float rx = (float) PL_DEF(vw, plane->texture->params.w) / ew,
++              ry = (float) PL_DEF(vh, plane->texture->params.h) / eh;
+         float rrx = rlx * (rx >= 1 ? roundf(rx) : 1.0 / roundf(1.0 / rx)),
+               rry = rly * (ry >= 1 ? roundf(ry) : 1.0 / roundf(1.0 / ry));
+         float sx = layer_x + plane->shift_x / rlx,
+@@ -1736,6 +1746,8 @@ static pl_shader sample_el(struct pass_state *pass, const struct pl_frame *el)
+             .address_mode = plane->address_mode,
+             .new_w        = pass->img.w,
+             .new_h        = pass->img.h,
++            .vanta_visible_w = vw,
++            .vanta_visible_h = vh,
+             .rect = {
+                 .x0 = (bl_crop.x0 - sx) * rrx,
+                 .y0 = (bl_crop.y0 - sy) * rry,
+@@ -2740,6 +2752,7 @@ static void pass_convert_colors(struct pass_state *pass)
+             .cb1_linear_trim = params->cb1_linear_trim,
+             .cb1_trim_plan = params->cb1_trim_plan,
+             .cb1_sdr_trim  = params->cb1_sdr_trim,
++            .cb1_l8_area   = params->cb1_l8_area,
+             .cb1_output_transfer = params->cb1_sdr_target ? target->color.transfer : PL_COLOR_TRC_UNKNOWN,
+             .cb1_src_rect  = image->crop,
+             .cb1_tone_map  = params->cb1_tone_map,
+@@ -3952,9 +3965,9 @@ void pl_frames_infer(pl_renderer rr, struct pl_frame *image,
+ bool pl_vanta_can_sample_padded(const struct pl_frame *image,
+                                 const struct pl_render_params *params)
+ {
+-    // 去色带、颗粒、自定义钩子和增强层仍然需要先去掉解码器填充。
++    // 增强层独立限制每个平面的采样边界。去色带、颗粒和钩子仍走复制路径。
+     return image->num_planes == 2 &&
+-        image->field == PL_FIELD_NONE && !image->enhancement_layer &&
++        image->field == PL_FIELD_NONE &&
+         image->film_grain.type == PL_FILM_GRAIN_NONE &&
+         !params->deband_params && !params->num_hooks &&
+         !params->disable_builtin_scalers && params->plane_upscaler &&
+@@ -4002,6 +4015,9 @@ static bool pass_init(struct pass_state *pass, bool acquire_image)
+             if (acquire_el) {
+                 pass->enhancement_layer = *image->enhancement_layer;
+                 image->enhancement_layer = &pass->enhancement_layer;
++                pass->enhancement_layer.vanta_allow_padded = image->vanta_allow_padded &&
++                    pass->enhancement_layer.num_planes == 2 &&
++                    pass->enhancement_layer.field == PL_FIELD_NONE;
+                 if (!acquire_frame(pass, &pass->enhancement_layer,
+                                    &pass->acquired.enhancement_layer))
+                     goto error;
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -2481,9 +2481,23 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+             }
+ 
+             const float lut_range = tone.input_max - tone.input_min;
+-            GLSL("#define tone_map(x) ("$"("$" * (x) + "$")) \n",
+-                 lut, SH_FLOAT_DYN(1.0f / lut_range),
+-                 SH_FLOAT_DYN(-tone.input_min / lut_range));
++            if (explicit_tone && tone.input_min > 0 && 2 * tone.input_min < tone.input_max) {
++                // 黑位 B 是目标下限。以 B+x²/(4B) 平滑连接到 2B 处的恒等线，
++                // 保留原黑位和中高光，避免把整段 [0,B] 压成同一个码值。
++                ident_t toe = sh_fresh(sh, "cb1_toe");
++                GLSLH("float "$"(float x) {            \n"
++                      "    float b = "$";             \n"
++                      "    float d = max(2*b-x, 0.0); \n"
++                      "    return x+d*d/(4*b);        \n"
++                      "}                               \n", toe, SH_FLOAT_DYN(tone.input_min));
++                GLSL("#define tone_map(x) ("$"("$" * "$"(x) + "$")) \n",
++                     lut, SH_FLOAT_DYN(1.0f / lut_range), toe,
++                     SH_FLOAT_DYN(-tone.input_min / lut_range));
++            } else {
++                GLSL("#define tone_map(x) ("$"("$" * (x) + "$")) \n",
++                     lut, SH_FLOAT_DYN(1.0f / lut_range),
++                     SH_FLOAT_DYN(-tone.input_min / lut_range));
++            }
+ 
+         }
+ 
+@@ -2654,10 +2668,25 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+     }
+ 
+ done:
+-    if (explicit_tone && args->cb1_linear_trim &&
+-        !args->cb1_linear_trim(sh, args->cb1_trim_plan, dst.primaries)) {
+-        SH_FAIL(sh, "CB1 Expert linear RGB trim failed");
+-        return;
++    if (explicit_tone && args->cb1_linear_trim) {
++        const pl_rect2d a = args->cb1_l8_area;
++        const bool masked = a.x1 > a.x0 && a.y1 > a.y0;
++        if (masked) {
++            // 与 SDR 相同，用裁剪和旋转前的源像素坐标保留画幅外已映射的图文。
++            ident_t pos = sh_attr_vec2(sh, "l8_source", &args->cb1_src_rect);
++            float box[4] = {a.x0, a.y0, a.x1, a.y1};
++            ident_t bounds = sh_var(sh, (struct pl_shader_var) {
++                .var = pl_var_vec4("l8_bounds"), .data = box, .dynamic = true});
++            GLSL("vec2 src_pos = "$"; vec4 area = "$";               \n"
++                 "if (all(greaterThanEqual(src_pos, area.xy)) &&    \n"
++                 "    all(lessThan(src_pos, area.zw))) {            \n", pos, bounds);
++        }
++        if (!args->cb1_linear_trim(sh, args->cb1_trim_plan, dst.primaries)) {
++            SH_FAIL(sh, "CB1 Expert linear RGB trim failed");
++            return;
++        }
++        if (masked)
++            GLSL("}\n");
+     }
+     if (trim) {
+         // L2 的斜率、偏移和幂作用于目标伽马码值。色度与遮罩在目标线性 RGB 上计算。

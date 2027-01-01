@@ -174,9 +174,10 @@ foreach ($entry in @("mpv.exe", "mpv.com", "mpv-core.dll")) {
 # 动态 MPV 核心与唯一 FFmpeg 运行库。
 Write-Host "       Copying dynamic MPV core and FFmpeg runtime..." -ForegroundColor Gray
 Invoke-CopyTo $BaseBuild @("runtimes/ffmpeg", "runtimes/omniphony")
-# 只复制锁定的独立桥接库，避免把运行时产生的用户数据带入基础包。
+# 只复制锁定的桥接库、播放器专用 GIO 与许可文件，避免把运行时产生的用户数据带入基础包。
 $lockedCore = (Get-Content -LiteralPath (Join-Path $BaseBuild 'portable_config/components.lock.json') -Raw -Encoding UTF8 | ConvertFrom-Json).core
-foreach ($bridge in 'av3a/av3a_decoder.dll', 'tvled/tvled_bridge.dll', 'vst3/vst3_host.dll') {
+foreach ($bridge in 'av3a/av3a_decoder.dll', 'tvled/tvled_bridge.dll', 'vst3/vst3_host.dll',
+        'gio/libgio-2.0-0.dll', 'gio/LGPL-2.1-or-later.txt') {
     $relativePath = "runtimes/$bridge"
     if ($relativePath -notin $lockedCore.files.path) { throw "核心清单缺少 $relativePath" }
     Invoke-CopyTo $BaseBuild @($relativePath)
@@ -187,7 +188,9 @@ if (-not (Test-Path -LiteralPath $av2Dll)) {
     throw '缺少 runtimes/av2/av2_decoder.dll，基础包将不具备 AV2 解码能力'
 }
 Invoke-CopyTo $BaseBuild @("runtimes/av2")
-& (Join-Path $RootDir 'tools/core-build/scripts/Test-FFmpegRuntime.ps1') -RuntimeRoot (Join-Path $BaseBuild 'runtimes/ffmpeg')
+$RuntimeRoot = Join-Path $BaseBuild 'runtimes/ffmpeg'
+$null = & (Join-Path $RootDir 'tools/core-build/scripts/Get-InstalledFFmpegCommit.ps1') -PlayerRoot $BaseBuild
+& (Join-Path $RootDir 'tools/core-build/scripts/Test-FFmpegRuntime.ps1') -RuntimeRoot $RuntimeRoot -ExpectedManifestHash $lockedCore.runtime_manifest_sha256
 & (Join-Path $RootDir 'tools/core-build/scripts/Test-OmniphonyRuntime.ps1') -RuntimeRoot (Join-Path $BaseBuild 'runtimes/omniphony')
 
 # 在线视频解析器（与 mpv.exe 同目录时由 ytdl_hook 自动发现）

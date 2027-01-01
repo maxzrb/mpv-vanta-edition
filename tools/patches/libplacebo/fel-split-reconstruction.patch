@@ -1,0 +1,419 @@
+diff --git a/src/renderer.c b/src/renderer.c
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -1670,6 +1670,194 @@ static bool want_merge(struct pass_state *pass,
+ static int frame_ref(const struct pl_frame *frame);
+ 
+ #ifdef PL_HAVE_DOVI
++// 仅对双层 10 位 4:2:0 使用整数网格。解码器可能填充底部行，
++// 滤波器边界必须取有效画面。软解的 Cb、Cr 可能分别位于两张纹理。
++static bool fel_layout(const struct pl_frame *f, int w, int h)
++{
++    if ((f->num_planes != 2 && f->num_planes != 3) ||
++        f->field != PL_FIELD_NONE || f->repr.bits.color_depth != 10)
++        return false;
++
++    for (int i = 0; i < f->num_planes; i++) {
++        const struct pl_plane *p = &f->planes[i];
++        pl_tex tex = p->texture;
++        int n = i == 1 && f->num_planes == 2 ? 2 : 1;
++        int div = i ? 2 : 1;
++        if (!tex || p->flipped || p->components != n ||
++            tex->sampler_type != PL_SAMPLER_NORMAL ||
++            tex->params.format->type != PL_FMT_UNORM ||
++            tex->params.w < w / div || tex->params.h < h / div ||
++            tex->params.w != f->planes[0].texture->params.w / div ||
++            tex->params.h != f->planes[0].texture->params.h / div)
++            return false;
++        for (int c = 0; c < n; c++) {
++            if (p->component_mapping[c] != i + c || tex->params.format->sample_order[c] != c)
++                return false;
++        }
++    }
++    return true;
++}
++
++static ident_t fel_bind(pl_shader sh, pl_tex tex, const char *name)
++{
++    return sh_bind(sh, tex, PL_TEX_ADDRESS_CLAMP, PL_TEX_SAMPLE_NEAREST,
++                   name, NULL, NULL, NULL);
++}
++
++// 源平面只做一次归一化逆变换。对交织 UV 同时取样，避免重复寻址。
++static void fel_reader(pl_shader sh, const struct pl_frame *f, bool uv, int w, int h)
++{
++    struct pl_color_repr repr = f->repr;
++    float scale = pl_color_repr_code_scale(&repr, NULL);
++    ident_t tex = fel_bind(sh, f->planes[uv].texture, "fel_src");
++    GLSLH("%s read_%s(ivec2 p) { \n"
++          "p = clamp(p, ivec2(0), ivec2(%d,%d)); \n",
++          uv ? "ivec2" : "int", uv ? "uv" : "y", w-1, h-1);
++    if (!uv) {
++        GLSLH("return int(texelFetch("$",p,0).r * "$" + 0.5); }\n",
++              tex, SH_FLOAT(scale));
++    } else {
++        if (f->num_planes == 2) {
++            GLSLH("vec2 v = texelFetch("$",p,0).rg;\n", tex);
++        } else {
++            ident_t cr = fel_bind(sh, f->planes[2].texture, "fel_cr");
++            GLSLH("vec2 v = vec2(texelFetch("$",p,0).r,texelFetch("$",p,0).r);\n",
++                  tex, cr);
++        }
++        GLSLH("return ivec2(v * "$" + 0.5); }\n", SH_FLOAT(scale));
++    }
++}
++
++static void fel_vertical(pl_shader sh, const struct pl_frame *el, bool uv, int w, int h)
++{
++    sh_describe(sh, uv ? "FEL chroma vertical" : "FEL luma vertical");
++    fel_reader(sh, el, uv, w, h / 2);
++    GLSL("ivec2 p = ivec2(gl_FragCoord.xy);\n"
++         "ivec2 d = ivec2(0, (p.y & 1) == 0 ? -1 : 1);\n"
++         "p.y >>= 1;\n");
++    if (uv) {
++        GLSL("ivec2 v = (3 * read_uv(p) + read_uv(p+d) + 2) >> 2;\n"
++             "vec4 color = vec4(v, 0, 1);\n");
++    } else {
++        // 奇偶行共享四个系数，偶数行翻转方向。上界在横向插值后才截断。
++        GLSL("int v = 111 * read_y(p) + 29 * read_y(p+d) - 9 * read_y(p-d) - 3 * read_y(p+2*d);\n"
++             "vec4 color = vec4(float(max(0, (v + 64) >> 7)), 0.0, 0.0, 1.0);\n");
++    }
++}
++
++static ident_t fel_horizontal(pl_shader sh, pl_tex vertical, bool uv)
++{
++    const char *type = uv ? "ivec2" : "int";
++    ident_t tex = fel_bind(sh, vertical, "fel_vert");
++    ident_t sample = sh_fresh(sh, "fel_sample");
++    // 偶数列与增强层同位，奇数列使用对称八抽头。纵向结果已经是整数。
++    GLSLH("%s tap(ivec2 p, int dx) {\n"
++          "p.x = clamp(p.x + dx, 0, %d);\n"
++          "return %s(texelFetch("$",p,0).%s); }\n"
++          "vec4 "$"() {\n"
++          "ivec2 q = ivec2(gl_FragCoord.xy);\n"
++          "ivec2 p = ivec2(q.x >> 1, q.y);\n"
++          "%s v = tap(p,0);\n"
++          "if ((q.x & 1) != 0) {\n"
++          "v = (2456*(v+tap(p,1)) - 524*(tap(p,-1)+tap(p,2))\n"
++          "   + 94*(tap(p,-2)+tap(p,3)) + 22*(tap(p,-3)+tap(p,4)) + 2048) >> 12;\n"
++          "}\n"
++          "v = clamp(v, 0, 1023);\n"
++          "return %s; }\n", type, vertical->params.w - 1, type, tex,
++          uv ? "rg" : "r", sample, type,
++          uv ? "vec4(0, v, 1)" : "vec4(v, 0, 0, 1)");
++    return sample;
++}
++
++static void fel_reconstruct(pl_shader sh, const struct pl_frame *bl, pl_tex vertical,
++                            bool uv, int w, int h)
++{
++    const struct pl_dovi_metadata *dovi = bl->repr.dovi;
++    fel_reader(sh, bl, false, uv ? 2*w : w, uv ? 2*h : h);
++    if (uv) {
++        // MMR 的亮度输入先逐行按 1:2:1 降采样，再按两行求平均。每步单独舍入。
++        fel_reader(sh, bl, true, w, h);
++        GLSLH("int luma(ivec2 p) {\n"
++              "ivec2 d = ivec2(1,0);\n"
++              "return (read_y(p-d) + 2*read_y(p) + read_y(p+d) + 2) >> 2; }\n");
++        GLSL("ivec2 p = ivec2(gl_FragCoord.xy);\n"
++             "int y = (luma(2*p) + luma(2*p + ivec2(0,1)) + 1) >> 1;\n"
++             "vec4 color = vec4(vec3(y, read_uv(p)) / 1024.0, 1.0);\n");
++    } else {
++        GLSL("vec4 color = vec4(float(read_y(ivec2(gl_FragCoord.xy))) / 1024.0, 0.0, 0.0, 1.0);\n");
++    }
++    // 通道掩码的低三位顺序为 Y、Cb、Cr。只对输出平面执行重塑。
++    sh_dovi_reshape_plane(sh, dovi, uv ? 6 : 1);
++    sh_dovi_compose_nlq(sh, dovi, fel_horizontal(sh, vertical, uv), true);
++    if (uv)
++        GLSL("color = vec4(color.gb, 0.0, 1.0);\n");
++    sh_describe(sh, uv ? "FEL chroma reconstruction" : "FEL luma reconstruction");
++}
++
++static bool split_fel(struct pass_state *pass, struct pl_frame *out)
++{
++    const struct pl_frame *bl = &pass->image, *el = bl->enhancement_layer;
++    const struct pl_dovi_metadata *dovi = bl->repr.dovi;
++    pl_renderer rr = pass->rr;
++    if (!el || !dovi || !dovi->nlq_active || bl->repr.sys != PL_COLOR_SYSTEM_DOLBYVISION ||
++        !pass->fbofmt[4] || pass->src_ref != 0 || !el->planes[0].texture ||
++        rr->gpu->glsl.version < 130 || bl->lut || bl->film_grain.type)
++        return false;
++    // 亮度通道必须仅依赖自身，其他映射或非二倍尺寸继续走通用合成。
++    for (int i = 0; i + 1 < dovi->comp[0].num_pivots; i++) {
++        if (dovi->comp[0].method[i] != 0)
++            return false;
++    }
++    int w = PL_DEF(bl->vanta_visible_w, bl->planes[0].texture->params.w);
++    int h = PL_DEF(bl->vanta_visible_h, bl->planes[0].texture->params.h);
++    if (w % 4 || h % 4 ||
++        PL_DEF(el->vanta_visible_w, el->planes[0].texture->params.w) != w / 2 ||
++        PL_DEF(el->vanta_visible_h, el->planes[0].texture->params.h) != h / 2 ||
++        !fel_layout(bl, w, h) || !fel_layout(el, w/2, h/2))
++        return false;
++
++    // 纵向结果的整数范围可由 FP16 精确表示，合成后的 12 位小数用 FP32 保留。
++    // 所有纹理预分配成功才执行，以免半成品进入通用路径。
++    pl_tex vert[2], result[2];
++    for (int i = 0; i < 2; i++) {
++        enum pl_fmt_caps caps = PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE;
++        pl_fmt vf = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, i+1, 16, 16, caps);
++        pl_fmt rf = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, i+1, 32, 32, caps | PL_FMT_CAP_LINEAR);
++        if (!vf || !rf)
++            return false;
++        vert[i] = get_fbo(pass, w >> (i+1), h >> i, vf, i+1, PL_DEBUG_TAG);
++        result[i] = get_fbo(pass, w >> i, h >> i, rf, i+1, PL_DEBUG_TAG);
++        if (!vert[i] || !result[i])
++            return false;
++    }
++    for (int i = 0; i < 2; i++) {
++        for (int j = 0; j < 2; j++) {
++            pl_tex dst = j ? result[i] : vert[i];
++            pl_shader sh = pl_dispatch_begin(rr->dp);
++            sh_require(sh, PL_SHADER_SIG_NONE, dst->params.w, dst->params.h);
++            if (j)
++                fel_reconstruct(sh, bl, vert[i], i, dst->params.w, dst->params.h);
++            else
++                fel_vertical(sh, el, i, dst->params.w, dst->params.h);
++            if (!pl_dispatch_finish(rr->dp, pl_dispatch_params(.shader = &sh, .target = dst))) {
++                PL_ERR(rr, "FEL reconstruction failed, using generic composition");
++                return false;
++            }
++        }
++    }
++    // 只替换本次采样的平面。原帧、RPU 矩阵和硬解纹理释放回调仍由原来的所有者管理。
++    *out = *bl;
++    out->num_planes = 2;
++    out->enhancement_layer = NULL;
++    out->vanta_visible_w = out->vanta_visible_h = 0;
++    out->repr.bits = (struct pl_bit_encoding) {.sample_depth = 12, .color_depth = 12};
++    out->planes[0].texture = result[0];
++    out->planes[1].texture = result[1];
++    out->planes[1].components = 2;
++    out->planes[1].component_mapping[1] = PL_CHANNEL_V;
++    return true;
++}
++
+ // Build a sub-shader that samples the enhancement layer planes and returns
+ // the (color-repr-normalized) EL signal.
+ static pl_shader sample_el(struct pass_state *pass, const struct pl_frame *el)
+@@ -1796,6 +1984,14 @@ static bool pass_read_image(struct pass_state *pass)
+     struct pl_frame *image = &pass->image;
+     pl_renderer rr = pass->rr;
+ 
++    bool composed = false;
++#ifdef PL_HAVE_DOVI
++    struct pl_frame split;
++    composed = split_fel(pass, &split);
++    if (composed)
++        image = &split;
++#endif
++
+     struct plane_state planes[4];
+     struct plane_state *ref = &planes[pass->src_ref];
+     pl_assert(pass->src_ref >= 0 && pass->src_ref < image->num_planes);
+@@ -2207,12 +2403,14 @@ static bool pass_read_image(struct pass_state *pass)
+         }
+ #endif
+         const struct pl_color_map_params *map = params->color_map_params;
++        if (composed)
++            sh_describe(sh, "enhancement layer");
+         sh_decode_color(sh, pl_color_decode_args(
+             .repr              = &pass->img.repr,
+             .primaries         = pass->img.color.primaries,
+             .color_adjustment  = params->color_adjustment,
+             .enhancement_layer = el_sh,
+-        ), map && map->vanta_3fp_color && !params->cb1_tone_map);
++        ), map && map->vanta_3fp_color && !params->cb1_tone_map, composed);
+         pl_dispatch_abort(rr->dp, &el_sh);
+     }
+ 
+diff --git a/src/shaders.h b/src/shaders.h
+--- a/src/shaders.h
++++ b/src/shaders.h
+@@ -30,7 +30,7 @@
+ // 只由渲染器为 HQ 主图请求输入居中，不改变公开解码接口、字幕或叠加层。
+ struct pl_color_decode_args;
+ void sh_decode_color(pl_shader sh, const struct pl_color_decode_args *args,
+-                     bool center_yuv);
++                     bool center_yuv, bool composed);
+ 
+ // This represents an identifier (e.g. name of function, uniform etc.) for
+ // a shader resource. Not human-readable.
+@@ -269,7 +269,9 @@ struct pl_dovi_metadata;
+ // current output coordinate. No-op if `data` is NULL or `data->nlq_active` is
+ // false.
+ void sh_dovi_compose_nlq(pl_shader sh, const struct pl_dovi_metadata *data,
+-                         ident_t el_signal);
++                         ident_t el_signal, bool split);
++void sh_dovi_reshape_plane(pl_shader sh, const struct pl_dovi_metadata *data,
++                           unsigned mask);
+ 
+ ident_t sh_pq_eotf(pl_shader sh, int comps);
+ ident_t sh_pq_eotf_inv(pl_shader sh, int comps);
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -137,7 +137,7 @@ static float hlg_black_lift(float min, float max, float y)
+ 
+ #ifdef PL_HAVE_DOVI
+ static inline void reshape_mmr(pl_shader sh, ident_t mmr, bool single,
+-                               int min_order, int max_order)
++                               int min_order, int max_order, bool split)
+ {
+     if (single) {
+         GLSL("const int mmr_idx = 0; \n");
+@@ -152,8 +152,11 @@ static inline void reshape_mmr(pl_shader sh, ident_t mmr, bool single,
+     GLSL("vec4 sigX;                            \n"
+          "s = coeffs.x;                         \n"
+          "sigX.xyz = sig.xxy * sig.yzz;         \n"
+-         "sigX.w = sigX.x * sig.z;              \n"
+-         "s += dot("$"[mmr_idx + 0].xyz, sig);  \n"
++         "sigX.w = sigX.x * sig.z;              \n");
++    // 双层重建的混合三次项和高阶积在每一级截到 20 位小数。
++    if (split)
++        GLSL("sigX.w = floor(sigX.w * 1048576.0) / 1048576.0; \n");
++    GLSL("s += dot("$"[mmr_idx + 0].xyz, sig);  \n"
+          "s += dot("$"[mmr_idx + 1], sigX);     \n",
+          mmr, mmr);
+ 
+@@ -162,8 +165,10 @@ static inline void reshape_mmr(pl_shader sh, ident_t mmr, bool single,
+             GLSL("if (order >= 2) { \n");
+ 
+         GLSL("vec3 sig2 = sig * sig;                \n"
+-             "vec4 sigX2 = sigX * sigX;             \n"
+-             "s += dot("$"[mmr_idx + 2].xyz, sig2); \n"
++             "vec4 sigX2 = sigX * sigX;             \n");
++        if (split)
++            GLSL("sigX2 = floor(sigX2 * 1048576.0) / 1048576.0; \n");
++        GLSL("s += dot("$"[mmr_idx + 2].xyz, sig2); \n"
+              "s += dot("$"[mmr_idx + 3], sigX2);    \n",
+              mmr, mmr);
+ 
+@@ -171,8 +176,12 @@ static inline void reshape_mmr(pl_shader sh, ident_t mmr, bool single,
+             if (min_order < 3)
+                 GLSL("if (order >= 3) { \n");
+ 
+-            GLSL("s += dot("$"[mmr_idx + 4].xyz, sig2 * sig);   \n"
+-                 "s += dot("$"[mmr_idx + 5], sigX2 * sigX);     \n",
++            GLSL("vec3 sig3 = sig2 * sig; vec4 sigX3 = sigX2 * sigX; \n");
++            if (split)
++                GLSL("sig3 = floor(sig3 * 1048576.0) / 1048576.0; \n"
++                     "sigX3 = floor(sigX3 * 1048576.0) / 1048576.0; \n");
++            GLSL("s += dot("$"[mmr_idx + 4].xyz, sig3); \n"
++                 "s += dot("$"[mmr_idx + 5], sigX3); \n",
+                  mmr, mmr);
+ 
+             if (min_order < 3)
+@@ -191,7 +200,7 @@ static inline void reshape_poly(pl_shader sh)
+ #endif
+ 
+ void sh_dovi_compose_nlq(pl_shader sh, const struct pl_dovi_metadata *data,
+-                         ident_t el_signal)
++                         ident_t el_signal, bool split)
+ {
+ #ifdef PL_HAVE_DOVI
+     if (!data || !data->nlq_active)
+@@ -225,6 +234,7 @@ void sh_dovi_compose_nlq(pl_shader sh, const struct pl_dovi_metadata *data,
+         .data = hdr_max,
+     });
+ 
++    // 分离重建在 16 位小数域分别截断基础信号和有符号残差，再一起舍入到 12 位。
+     // LINEAR_DZ dequantization of the EL codes, rounded to integers after
+     // the resampling: rr = 0 gives no residual, otherwise
+     //   residual = sign(rr) * ((|rr| - 0.5) * slope + threshold)
+@@ -233,13 +243,25 @@ void sh_dovi_compose_nlq(pl_shader sh, const struct pl_dovi_metadata *data,
+     {                                                                   \
+     vec3 rr = round($el_signal().rgb - $off);                           \
+     vec3 res = sign(rr) * ((abs(rr) - 0.5) * $slp + $thr);              \
+-    color.rgb += clamp(res, -$mx, $mx);                                 \
+-    color.rgb = clamp(color.rgb, 0.0, 1.0);                             \
++    res = clamp(res, -$mx, $mx);                                        \
++    @if (split) {                                                       \
++        vec3 base = clamp(floor(color.rgb * 65536.0), 0.0, 65535.0);     \
++        vec3 sum = base + floor(res * 65536.0);                         \
++        color.rgb = clamp(floor((sum + 8.0) / 16.0), 0.0, 4095.0) / 4096.0; \
++    @} else {                                                           \
++        color.rgb = clamp(color.rgb + res, 0.0, 1.0);                   \
++    @}                                                                  \
+     }
+ #endif
+ }
+ 
+ void pl_shader_dovi_reshape(pl_shader sh, const struct pl_dovi_metadata *data)
++{
++    sh_dovi_reshape_plane(sh, data, 7);
++}
++
++void sh_dovi_reshape_plane(pl_shader sh, const struct pl_dovi_metadata *data,
++                           unsigned mask)
+ {
+ #ifdef PL_HAVE_DOVI
+     if (!sh_require(sh, PL_SHADER_SIG_COLOR, 0, 0) || !data)
+@@ -277,7 +299,7 @@ void pl_shader_dovi_reshape(pl_shader sh, const struct pl_dovi_metadata *data)
+ 
+     for (int c = 0; c < 3; c++) {
+         const struct pl_reshape_data *comp = &data->comp[c];
+-        if (!comp->num_pivots)
++        if (!(mask & (1u << c)) || !comp->num_pivots)
+             continue;
+ 
+         pl_assert(comp->num_pivots >= 2 && comp->num_pivots <= 9);
+@@ -399,14 +421,14 @@ void pl_shader_dovi_reshape(pl_shader sh, const struct pl_dovi_metadata *data)
+             GLSL("if (coeffs.w == 0.0) { \n");
+             reshape_poly(sh);
+             GLSL("} else { \n");
+-            reshape_mmr(sh, mmr, mmr_single, min_order, max_order);
++            reshape_mmr(sh, mmr, mmr_single, min_order, max_order, mask != 7);
+             GLSL("} \n");
+         } else if (has_poly) {
+             reshape_poly(sh);
+         } else {
+             assert(has_mmr);
+             GLSL("{ \n");
+-            reshape_mmr(sh, mmr, mmr_single, min_order, max_order);
++            reshape_mmr(sh, mmr, mmr_single, min_order, max_order, mask != 7);
+             GLSL("} \n");
+         }
+ 
+@@ -422,11 +444,11 @@ void pl_shader_dovi_reshape(pl_shader sh, const struct pl_dovi_metadata *data)
+ void pl_shader_decode_color_ex(pl_shader sh,
+                                const struct pl_color_decode_args *args)
+ {
+-    sh_decode_color(sh, args, false);
++    sh_decode_color(sh, args, false, false);
+ }
+ 
+ void sh_decode_color(pl_shader sh, const struct pl_color_decode_args *args,
+-                     bool center_yuv)
++                     bool center_yuv, bool composed)
+ {
+     struct pl_color_repr *repr = args->repr;
+     const struct pl_color_adjustment *params = args->color_adjustment;
+@@ -438,16 +460,14 @@ void sh_decode_color(pl_shader sh, const struct pl_color_decode_args *args,
+     GLSL("// pl_shader_decode_color \n"
+          "{ \n");
+ 
+-    if (repr->sys == PL_COLOR_SYSTEM_DOLBYVISION) {
++    if (!composed && repr->sys == PL_COLOR_SYSTEM_DOLBYVISION) {
+         // The reshaping maps the sample code divided by 2^BL_bit_depth
+         int depth;
+         float scale = pl_color_repr_code_scale(repr, &depth);
+         scale = ldexpf(scale, -depth);
+         GLSL("color.rgb *= vec3("$"); \n", SH_FLOAT(scale));
+-    }
+-
+-    if (repr->sys == PL_COLOR_SYSTEM_DOLBYVISION)
+         pl_shader_dovi_reshape(sh, repr->dovi);
++    }
+ 
+     // Dolby Vision FEL composition
+     if (args->enhancement_layer && repr->sys == PL_COLOR_SYSTEM_DOLBYVISION &&
+@@ -458,7 +478,7 @@ void sh_decode_color(pl_shader sh, const struct pl_color_decode_args *args,
+             SH_FAIL(sh, "Failed merging the enhancement layer shader");
+             return;
+         }
+-        sh_dovi_compose_nlq(sh, repr->dovi, el);
++        sh_dovi_compose_nlq(sh, repr->dovi, el, false);
+     }
+ 
+     enum pl_color_system orig_sys = repr->sys;

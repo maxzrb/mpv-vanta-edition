@@ -1,0 +1,126 @@
+diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -267,6 +267,10 @@ typedef struct lavf_priv {
+     AVStream *pcm_seek_hack;
+     int pcm_seek_hack_packet_size;
+ 
++    bool raw_sup, sup_eof;
++    struct sup_point { int64_t pts, pos; } *sup_index;
++    int num_sup_points;
++
+     int linearize_ts;
+     bool any_ts_fixed;
+ 
+@@ -1953,6 +1957,10 @@ static int demux_open_lavf(demuxer_t *demuxer, enum demux_check check)
+     if (demuxer->duration < 0 && priv->format_hack.no_seek_on_no_duration)
+         demuxer->seekable = false;
+ 
++    priv->raw_sup = demuxer->seekable && avfc->pb &&
++                    (avfc->pb->seekable & AVIO_SEEKABLE_NORMAL) &&
++                    matches_avinputformat_name(priv, "sup");
++
+     // In some cases, libavformat will export bogus bullshit timestamps anyway,
+     // such as with mjpeg.
+     if (priv->avif_flags & AVFMT_NOTIMESTAMPS) {
+@@ -2040,6 +2048,76 @@ static AVPacket *mvc_next(lavf_priv_t *p, bool drain)
+     return NULL;
+ }
+ 
++// 裸 SUP 的 PCS、窗口、调色板、对象和 END 可共用时间戳。通用索引
++// 会把起点覆盖为 END。只从新纪元或获取点的 PCS 恢复，普通更新可能复用先前的对象。
++static bool sup_index_packet(lavf_priv_t *priv, const AVPacket *pkt)
++{
++    if (pkt->size < 14 || pkt->data[0] != 0x16 || !(pkt->data[10] & 0xc0))
++        return pkt->pos == 0;
++
++    int n = priv->num_sup_points;
++    if (pkt->pos >= 0 && pkt->pts != AV_NOPTS_VALUE &&
++        (!n || (pkt->pos > priv->sup_index[n - 1].pos &&
++                pkt->pts > priv->sup_index[n - 1].pts)))
++    {
++        struct sup_point point = {pkt->pts, pkt->pos};
++        MP_TARRAY_APPEND(priv, priv->sup_index, priv->num_sup_points, point);
++    }
++    return true;
++}
++
++static int sup_reposition(AVFormatContext *avfc, int64_t pos)
++{
++    int64_t r = avio_seek(avfc->pb, pos, SEEK_SET);
++    if (r < 0)
++        return r;
++    return avformat_flush(avfc);
++}
++
++static int sup_seek(demuxer_t *demuxer, int64_t time_us)
++{
++    lavf_priv_t *priv = demuxer->priv;
++    AVFormatContext *avfc = priv->avfc;
++    if (time_us <= 0)
++        return sup_reposition(avfc, 0);
++
++    int64_t pts = av_rescale_q(time_us, AV_TIME_BASE_Q, avfc->streams[0]->time_base);
++    // 平时随顺读建索引。首次跳到未读区域时，从最后一个已知起点补到目标即可。
++    int n = priv->num_sup_points;
++    if (!priv->sup_eof && (!n || priv->sup_index[n - 1].pts < pts)) {
++        int r = sup_reposition(avfc, n ? priv->sup_index[n - 1].pos : 0);
++        if (r < 0)
++            return r;
++        AVPacket *pkt = av_packet_alloc();
++        MP_HANDLE_OOM(pkt);
++        while (!demux_read_interrupted(demuxer)) {
++            r = av_read_frame(avfc, pkt);
++            if (r < 0) {
++                priv->sup_eof = r == AVERROR_EOF;
++                break;
++            }
++            sup_index_packet(priv, pkt);
++            av_packet_unref(pkt);
++            n = priv->num_sup_points;
++            if (n && priv->sup_index[n - 1].pts >= pts)
++                break;
++        }
++        av_packet_free(&pkt);
++        if (r < 0 && !priv->sup_eof)
++            return r;
++    }
++
++    int lo = 0, hi = priv->num_sup_points;
++    while (lo < hi) {
++        int mid = lo + (hi - lo) / 2;
++        if (priv->sup_index[mid].pts <= pts)
++            lo = mid + 1;
++        else
++            hi = mid;
++    }
++    return sup_reposition(avfc, lo ? priv->sup_index[lo - 1].pos : 0);
++}
++
+ static bool demux_lavf_read_packet(struct demuxer *demux,
+                                    struct demux_packet **mp_pkt)
+ {
+@@ -2147,7 +2225,9 @@ static bool demux_lavf_read_packet(struct demuxer *demux,
+     dp->dts = mp_pts_from_av(pkt->dts, &st->time_base);
+     dp->duration = pkt->duration * av_q2d(st->time_base);
+     dp->pos = pkt->pos;
+-    dp->keyframe = pkt->flags & AV_PKT_FLAG_KEY;
++    // 缓存内回拖也必须使用完整显示集的起点。
++    dp->keyframe = priv->raw_sup ? sup_index_packet(priv, pkt)
++                                 : (pkt->flags & AV_PKT_FLAG_KEY);
+     dp->is_wrapped_avframe = st->codecpar->codec_id == AV_CODEC_ID_WRAPPED_AVFRAME;
+     if (dp->is_wrapped_avframe) {
+         mp_require(dp->buffer);
+@@ -2306,8 +2386,10 @@ static void demux_seek_lavf(demuxer_t *demuxer, double seek_pts, int flags)
+     }
+ 
+     lavf_drop_probe_packets(priv);
+-    int r = av_seek_frame(priv->avfc, seek_stream, seek_pts_av, avsflags);
+-    if (r < 0 && (avsflags & AVSEEK_FLAG_BACKWARD)) {
++    bool sup = priv->raw_sup && !(avsflags & AVSEEK_FLAG_BYTE);
++    int r = sup ? sup_seek(demuxer, seek_pts_av)
++                : av_seek_frame(priv->avfc, seek_stream, seek_pts_av, avsflags);
++    if (!sup && r < 0 && (avsflags & AVSEEK_FLAG_BACKWARD)) {
+         // When seeking before the beginning of the file, and seeking fails,
+         // try again without the backwards flag to make it seek to the
+         // beginning.

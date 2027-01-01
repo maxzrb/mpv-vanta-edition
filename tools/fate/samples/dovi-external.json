@@ -10,7 +10,7 @@
     "name": "p7-cm4",
     "sha256": "60d1a337a09609c639f8111685b59f89902cc79606f2bdf3a9c269cd0b508bfa",
     "profile": 7, "range": "limited", "fps_num": 24000, "start": 5.214,
-    "fel": true, "l8": true,
+    "fel": true, "l8": true, "sdr_l2_frame": 528,
     "l2_100": [2048, 2048, 2048, 2048, 2048]
   },
   {

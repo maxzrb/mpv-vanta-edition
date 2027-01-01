@@ -8,7 +8,7 @@
 
 ### 当前动态版的帧处理
 
-`mpv-cb1-frame.patch` 与 `libplacebo-cb1-frame.patch` 作为各自补丁链的最后一项配套构建。播放器检查当帧元数据，渲染库负责浮点映射、采样和输出。两个补丁更改了内部结构，必须使用同次构建的头文件和静态库。
+`mpv-cb1-frame.patch` 与 `libplacebo-cb1-frame.patch` 配套构建。后续的 `mpv-cb1-hdr10-fel.patch` 和 `libplacebo-cb1-hdr10-fel.patch` 需要一起应用，具体顺序以构建清单为准。播放器检查当帧元数据，渲染库负责浮点映射、采样和输出。两个补丁更改了内部结构，必须使用同次构建的头文件和静态库。
 
 - SDR 的两档参考白为 100 nit／Gamma 2.4 与 200 nit／Gamma 2.2。自动黑位使用参考黑，手动黑位与实际白位配对。色调表至少 4096 项、FP32，沿用当前色域表精度。不能线性过滤 FP32 查找表时，报告 `cb1-fallback=fp32-lut`。
 - `--cb1-sdr-white=auto|100|200` 将 CB1 参考档和 Windows 的交接编码分开。默认 `auto` 仍按显式 Gamma 2.4／2.2 分档。管理器在 SDR ACM 或 HDR 桌面强制 SDR 时指定参考档，末端分别输出线性 FP16 或 sRGB。真实 HDR 浮点输出和 HDR10 不使用这项映射。
@@ -16,6 +16,14 @@
 - `--cb1-stability=yes` 默认启用，CB1 与 HQ 默认杜比转 SDR 共用此项。分析和正片共用可见区域直采条件，切换引擎、画幅、源尺寸或同时间戳的请求改变时重置历史。关掉保护只跳过网格和亮度限速。切镜后使用当帧曲线，L2 与 L5 不跨帧借用。
 - `dovi-frame-mixing.patch` 在有 RPU 的 CB1／TV-led 请求上保留原帧，用户的插值设置会在退出后继续生效。真正需要混帧、混入视频的字幕、ICC 或自定义 LUT 仍走兼容渲染。叠层字幕单独合成。
 - 查看 `video-target-params` 中的 `cb1-mapping`、`cb1-fallback`、`cb1-rpu-source`、`cb1-sdr-l2-applied`、`cb1-l8-present` 和 `cb1-l8-applied`。`dovi-stability` 的 `hq` 或 `cb1` 表示参与亮度分析的路径，仅在画面与曲线同时满足条件时才会限速。逐帧验证入口与参考来源见 [FATE](../../fate/README.md#cb1-镜头内亮度稳定性)。
+
+### HDR10 暗部、场景调色与双层解码
+
+- [mpv 补丁](mpv-cb1-hdr10-fel.patch)在 CM4 有效画幅内应用 L8。正负偏移在黑位和峰值处归零，高光增益随可用空间收敛。明确切镜且亮度调色指令已经变化时立即重建历史。同一镜头内单独跳动的 L1 继续受保护。播放器的中性灰探针同步计算这些变化。
+- [libplacebo 补丁](libplacebo-cb1-hdr10-fel.patch)在显式 HDR10 曲线前平滑连接目标黑位，自动黑位和手动黑位共用同一套计算。L5 只限定附加的 L8 调整，画幅外的图文仍参与基础色调映射。CB1 与按片源色彩处理的叠层字幕各自缓存映射表。
+- MPEG-TS 的 0x1FFF 填充 PID 不参与选轨。单轨双层分离保留文件位置，复用有引用计数的原包载荷。基础层队列先满时仍等待同时间戳的增强层，已过期的增强层及时丢弃。独立双轨保留原队列回退。
+- D3D11VA 采用现有设备与格式检查。两层分别按可见尺寸计算亮度、色度范围，支持双线性和 Spline36。用户关闭零复制、启用去色带或自定义钩子时仍走复制路径。检查 `vo-passes` 的 `fresh` 列表，`map frame (hwdec)` 和 `map EL (hwdec)` 的 `[D3D11VA direct]` 只标记实际直采。合成状态以 `enhancement layer` 渲染记录为准。
+- 回归输入、独立推导和双层逐帧对照见 [FATE](../../fate/README.md#cb1-hdr10-与双层播放)。
 
 ## 旧静态构建记录
 

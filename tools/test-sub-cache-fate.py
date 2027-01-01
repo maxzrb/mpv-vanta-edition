@@ -131,7 +131,7 @@ def expect_image(player, expected):
             return ''.join(label for label, x in zip('AB', points)
                            if min(image.getpixel((x, y))[:3]) > 175)
 
-    wait_for(read, lambda actual: actual == expected, 3)
+    return wait_for(read, lambda actual: actual == expected, 3)
 
 
 def verify_switch(player, name):
@@ -144,6 +144,24 @@ def verify_switch(player, name):
     seeks = after['debug-low-level-seeks'] - before['debug-low-level-seeks']
     hits = after['sub-cache-hits'] - before['sub-cache-hits']
     return f'{name} A-B-A hits={hits} seeks={seeks}'
+
+
+def sup_cases(args):
+    # A.sup 的每条字幕持续 6 秒。切到清屏间隙再回拖，排除旧位图滞留造成的误判。
+    for cache in ('no', 'yes'):
+        with play(args, 'sup-' + cache, args.samples / 'video.mkv',
+                  '--sub-file=' + str(args.samples / 'A.sup'), '--pause',
+                  '--start=9', '--demuxer-seekable-cache=' + cache) as player:
+            assert player.get('current-tracks/sub/external')
+            for i, pts in enumerate((9, 14.5, 16, 7, 2, 0, .5, 35.5, 8)):
+                if i:
+                    command(player, 'seek', pts, 'absolute+exact')
+                wait_for(lambda: player.get('time-pos'),
+                         lambda t: t is not None and abs(t - pts) < .05)
+                wait_for(lambda: player.get('seeking'), lambda v: v is False)
+                shown = any(start <= pts < start + SAMPLE['duration'] for start in SAMPLE['starts'])
+                actual = expect_image(player, 'A' if shown else '')
+                yield f'sup cache={cache} pts={pts} image={actual or "clear"}'
 
 
 def file_cases(args):
@@ -344,6 +362,7 @@ def network_cases(args):
 
 def main():
     cases = {
+        'sup': sup_cases,
         'files': file_cases,
         'disc': disc_cases,
         'limits': limit_cases,

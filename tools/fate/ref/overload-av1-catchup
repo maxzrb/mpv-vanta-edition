@@ -1,0 +1,2 @@
+d3d11 d3d11va av1 default-nonref-default opens=1 resyncs=0
+vulkan d3d11va-copy av1 default-nonref-default opens=1 resyncs=0

@@ -87,6 +87,16 @@ def check_decoders(executable, run, env):
                                 cwd=run, env=env, timeout=25, check=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT)
         return output.stdout.decode('utf-8', errors='replace')
+    # 空 PID 里的伪 PES 不能额外生成视频轨，真正的 24 fps 视频应按原顺序输出。
+    log = decode('--vo=null', '--no-audio', '--untimed', '--no-osc', '--term-status-msg=',
+                 '--vf=lavfi=[showinfo]', '--msg-level=all=info,ffmpeg=v',
+                 '--term-playing-msg=tracks=${track-list/count} pid=${track-list/0/src-id} codec=${track-list/0/codec}',
+                 SAMPLES / 'cb1-null.m2ts')
+    track = re.search(r'tracks=\d+ pid=\d+ codec=\w+', log)
+    stamps = re.findall(r'pts_time:([0-9.]+)', log)
+    result = (track.group() if track else 'missing') + '\n' + ' '.join(stamps) + '\n'
+    if result != (REFERENCE / 'cb1-null').read_text(encoding='utf-8'):
+        raise AssertionError(('M2TS 空 PID', result))
     for case, sample, mode, count in [
             ('pair', 'mvc-pair.ts', 'auto', 9),
             ('auto-raw', 'MVCDS-4.264', 'auto', 9), ('auto-mkv', 'mvc-test.mkv', 'auto', 9),

@@ -84,7 +84,8 @@ function Invoke-Git {
 
 function Get-PinnedArchive {
     param($Source)
-    $archive = Join-Path $buildRootFull (Join-Path 'downloads' ($Source.id + '.tar.gz'))
+    $suffix = if ($Source.archive_url.EndsWith('.tar.xz')) { '.tar.xz' } else { '.tar.gz' }
+    $archive = Join-Path $buildRootFull (Join-Path 'downloads' ($Source.id + $suffix))
     if (Test-Path -LiteralPath $archive) {
         $length = (Get-Item -LiteralPath $archive).Length
         $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -202,7 +203,7 @@ foreach ($source in $manifest.sources) {
     New-Item -ItemType Directory -Path $extractRoot | Out-Null
     $archivePosix = (& $bash -lc "cygpath -u '$($archive.Replace('\','/'))'").Trim()
     $extractPosix = (& $bash -lc "cygpath -u '$($extractRoot.Replace('\','/'))'").Trim()
-    & $bash -lc "cd '$extractPosix' && tar -xzf '$archivePosix' --exclude='*/AGENTS.md'"
+    & $bash -lc "cd '$extractPosix' && tar -xf '$archivePosix' --exclude='*/AGENTS.md'"
     if ($LASTEXITCODE -ne 0) {
         throw "源码归档解压失败：$($source.id)"
     }

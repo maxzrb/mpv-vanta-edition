@@ -82,6 +82,10 @@ int main(int argc, char **argv)
     static const wchar_t *const preload[] = {
         RT L"gcc\\libwinpthread-1.dll", RT L"gcc\\libgcc_s_seh-1.dll",
         RT L"gcc\\libstdc++-6.dll", RT L"libs\\libffi-8.dll",
+#ifndef TOOL
+        // 播放器单独使用按需枚举应用关联的 GIO。旧配置没有此组件时沿用 FFmpeg 自带库。
+        L"runtimes\\gio\\libgio-2.0-0.dll",
+#endif
     };
     for (size_t i = 0; i < _countof(preload); i++) {
         if (!select_path(preload[i])) return fail();

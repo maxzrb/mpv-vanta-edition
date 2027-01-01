@@ -33,6 +33,42 @@ $(CB1_RGB_TESTS): REF = $(CB1_RGB_DIR)/$(@:fate-%=%)
 ifneq ($(CB1_LEGACY),1)
 # 有效画幅每帧取自 RPU，基底画面及字幕色块不变。
 CB1_HWDEC ?= no
+
+# 两段实拍素材只登记摘要。只有给出两个路径时才加入需要双层直采的硬件测试。
+ifneq ($(and $(CB1_FEL_CM4),$(CB1_FEL_CM29)),)
+# 分流时保持每个基础层包及增强层载荷，测试时间轴不依赖丢失的 DTS。
+FATE_HW-yes += fate-cb1-fel-packets
+fate-cb1-fel-packets: CMD = "$(CB1_PYTHON)" -B -X utf8 "$(CB1_ROOT)/tools/test-hq-dovi-fate.py" \
+    --mpv "$(CB1_EXE)" --fel-packets "$(CB1_FEL_CM4)" "$(CB1_FEL_CM29)" </dev/null
+fate-cb1-fel-packets: CMP = rawdiff
+fate-cb1-fel-packets: REF = $(CB1_ROOT)/tools/fate/ref/cb1-fel-packets
+FATE_HW-yes += fate-cb1-fel-transfer
+fate-cb1-fel-transfer: CMD = "$(CB1_PYTHON)" -B -X utf8 "$(CB1_ROOT)/tools/test-hq-dovi-fate.py" \
+    --mpv "$(CB1_EXE)" --fel-transfer "$(CB1_FEL_CM4)" "$(CB1_FEL_CM29)" </dev/null
+fate-cb1-fel-transfer: CMP = rawdiff
+fate-cb1-fel-transfer: REF = $(CB1_ROOT)/tools/fate/ref/cb1-fel-transfer
+FATE_HW-yes += fate-cb1-fel-planes
+fate-cb1-fel-planes: CMD = "$(CB1_PYTHON)" -B -X utf8 "$(CB1_ROOT)/tools/test-hq-dovi-fate.py" \
+    --mpv "$(CB1_EXE)" --backend d3d11 --hwdec d3d11va --fel-planes "$(CB1_FEL_CM4)" "$(CB1_FEL_CM29)" </dev/null
+fate-cb1-fel-planes: CMP = rawdiff
+fate-cb1-fel-planes: REF = $(CB1_ROOT)/tools/fate/ref/cb1-fel-planes
+# 同一像素位置分别验证重建、颜色解码、线性缩小和显示映射。
+FATE_HW-yes += fate-cb1-fel-stages
+fate-cb1-fel-stages: CMD = "$(CB1_PYTHON)" -B -X utf8 "$(CB1_ROOT)/tools/test-hq-dovi-fate.py" \
+    --mpv "$(CB1_EXE)" --backend d3d11 --hwdec d3d11va --fel-stages --fel-planes "$(CB1_FEL_CM4)" "$(CB1_FEL_CM29)" </dev/null
+fate-cb1-fel-stages: CMP = rawdiff
+fate-cb1-fel-stages: REF = $(CB1_ROOT)/tools/fate/ref/cb1-fel-stages
+# 不挂载任何诊断着色器，按呈现帧号核对真实缩小与显示映射输出。
+CB1_FEL_PRESENT = fate-cb1-fel-present fate-cb1-fel-present-reference
+FATE_HW-yes += $(CB1_FEL_PRESENT)
+fate-cb1-fel-present: CB1_FEL_SDR = bright
+fate-cb1-fel-present-reference: CB1_FEL_SDR = reference
+$(CB1_FEL_PRESENT): CMD = "$(CB1_PYTHON)" -B -X utf8 "$(CB1_ROOT)/tools/benchmark-playback.py" \
+    --mpv "$(CB1_EXE)" --fel-sdr $(CB1_FEL_SDR) --fel-present "$(CB1_FEL_CM4)" "$(CB1_FEL_CM29)" </dev/null
+$(CB1_FEL_PRESENT): CMP = rawdiff
+$(CB1_FEL_PRESENT): REF = $(CB1_ROOT)/tools/fate/ref/$(@:fate-%=%)
+endif
+
 CB1_AREA_TESTS = fate-cb1-area-sdr fate-cb1-area-hdr10
 FATE_HW-yes += $(CB1_AREA_TESTS)
 $(CB1_AREA_TESTS): CMD = "$(CB1_PYTHON)" -B -X utf8 "$(CB1_ROOT)/tools/test-cb1-area-fate.py" \

@@ -94,7 +94,7 @@ local function color_menu()
         setting('HDR 输出','hdr',{{'auto','自动','跟随当前显示器和桌面状态'},{'hdr','HDR 输出','由播放器按显示器亮度映射'},{'source','按片源输出 HDR10','使用片源亮度信息，关闭色调与色域压缩'},{'sdr','mpv 映射 → SDR'}},'auto'),
         setting('SDR 输出','sdr',{{'auto','自动'},{'sdr','保持 SDR'},{'hdr','mpv 原生转 HDR','在 HDR 桌面启用逆色调映射'}},'auto'),
         group('元数据优先级',d.preference or 'dynamic',{{'dynamic','杜比视界优先','保留杜比动态元数据'},{'static','HDR 优先','Profile 7、8 使用基础层，Profile 5 和 CB1 保留动态元数据'}},{'script-message-to','dv_map'}),
-        setting('杜比视界映射引擎','dvmap',{{'auto','跟随色彩模式'},{'mpv','mpv','使用 libplacebo 映射'},{'cb1','CB1','使用 CB1 整数重建和 Spline 映射'}},'auto'),
+        setting('杜比视界映射引擎','dvmap',{{'auto','跟随色彩模式'},{'mpv','mpv','使用 libplacebo 映射'},{'cb1','CB1','按显示目标转 SDR 或 HDR10，保留杜比动态重建'}},'auto'),
         group('FEL 增强层合成',d.fel==false and 'no' or 'yes',{{'yes','合成','双层杜比视界使用基础层、增强层与 RPU'},{'no','不合成','保留基础层和 RPU'}},{'script-message-to','dv_map','compose-fel'}),
         header('显示器 · 独立配置')}
     if custom.dv=='tv-led' then

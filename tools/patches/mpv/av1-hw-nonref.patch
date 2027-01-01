@@ -1,0 +1,181 @@
+diff --git a/video/decode/av1_nonref.h b/video/decode/av1_nonref.h
+--- a/video/decode/av1_nonref.h
++++ b/video/decode/av1_nonref.h
+@@ -1,4 +1,4 @@
+-// AV1 §5.5.1、§5.9.2。libdav1d 只在打开时读取跳帧级别。播放中
++// AV1 §5.5.1、§5.9.2。D3D11VA 和播放中切换的 libdav1d 共用包头判定。
+ // 仅识别无分层、无帧 ID、无解码器时序模型的流；不能证明时完整送解。
+ // 只裁掉包尾不刷新参考槽的可见帧，前面的隐藏参考帧必须继续解码。
+ #pragma once
+@@ -42,9 +42,25 @@
+ static struct av1_ref_seq av1_ref_sequence(struct av1_ref_bits b)
+ {
+     struct av1_ref_seq seq = {0};
+-    // profile、静态图像、简化头、timing_info_present_flag。
+-    if (av1_ref_read(&b, 3) > 2 || av1_ref_read(&b, 3))
++    // 静态图像和简化序列头不参与追赶。
++    if (av1_ref_read(&b, 3) > 2 || av1_ref_read(&b, 2))
+         return seq;
++    if (av1_ref_read(&b, 1)) { // timing_info_present_flag
++        // 普通时钟只影响序列头。固定帧间隔额外携带一个 UVLC 值。
++        if (!av1_ref_read(&b, 32) || !av1_ref_read(&b, 32))
++            return seq;
++        if (av1_ref_read(&b, 1)) {
++            unsigned zeros = 0;
++            while (!av1_ref_read(&b, 1)) {
++                if (b.error || ++zeros >= 32)
++                    return seq;
++            }
++            av1_ref_read(&b, zeros);
++        }
++        // 解码器模型还会改变帧头中的显示和移除时间字段，完整送解。
++        if (av1_ref_read(&b, 1))
++            return seq;
++    }
+     bool delay = av1_ref_read(&b, 1);
+     if (av1_ref_read(&b, 5) || av1_ref_read(&b, 12))
+         return seq;
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -215,6 +215,7 @@
+     AVRational codec_timebase;
+     enum AVDiscard skip_frame;
+     bool dav1d_full;
++    bool av1_hw_filter;
+     struct av1_ref_seq av1_seq;
+     bool flushing;
+     struct lavc_state state;
+@@ -740,6 +741,18 @@
+     ctx->wait_for_keyframe = ctx->use_hwdec ? HWDEC_WAIT_KEYFRAME_COUNT : 0;
+ }
+ 
++static void reset_av1_sequence(vd_ffmpeg_ctx *ctx)
++{
++    AVCodecContext *av = ctx->avctx;
++    ctx->av1_seq = (struct av1_ref_seq){0};
++    if (av && av->extradata_size > 4) {
++        // 容器可能直接携带序列头，也可能先给出四字节的 av1C 配置。
++        int off = av->extradata[0] == 0x81 ? 4 : 0;
++        av1_ref_prefix(&ctx->av1_seq, av->extradata + off,
++                       av->extradata_size - off, false);
++    }
++}
++
+ static void init_avctx(struct mp_filter *vd)
+ {
+     vd_ffmpeg_ctx *ctx = vd->priv;
+@@ -903,6 +916,14 @@
+     avctx->max_pixels = 2048 * 2048;
+ #endif
+ 
++    // 主线 AV1 硬解没有 NONREF 级别。在提交 D3D11VA 包前决定是否省帧，
++    // 未能证明可省的包交给完整解码，避免下游再按另一套规则丢弃。
++    ctx->av1_hw_filter = ctx->use_hwdec &&
++        ctx->hwdec.lavc_device == AV_HWDEVICE_TYPE_D3D11VA &&
++        !strcmp(lavc_codec->name, "av1");
++    if (ctx->av1_hw_filter && ctx->skip_frame == AVDISCARD_NONREF)
++        avctx->skip_frame = AVDISCARD_DEFAULT;
++
+     // 同一轨道因线程预算等原因重开时仍须支持原位退出。显式起播
+     // nonref 继续走原生初始化，只有本轨先前热切的请求交给包头选择器。
+     bool dav1d = !strcmp(lavc_codec->name, "libdav1d");
+@@ -914,12 +935,8 @@
+         goto error;
+ 
+     ctx->dav1d_full = dav1d && avctx->skip_frame == AVDISCARD_DEFAULT;
+-    ctx->av1_seq = (struct av1_ref_seq){0};
+-    if (ctx->dav1d_full && avctx->extradata_size > 4) {
+-        int off = avctx->extradata[0] == 0x81 ? 4 : 0;
+-        av1_ref_prefix(&ctx->av1_seq, avctx->extradata + off,
+-                       avctx->extradata_size - off, false);
+-    }
++    if (ctx->dav1d_full || ctx->av1_hw_filter)
++        reset_av1_sequence(ctx);
+ 
+     // Sometimes, the first packet contains information required for correct
+     // decoding of the rest of the stream. The only currently known case is the
+@@ -946,6 +963,8 @@
+ 
+     if (ctx->avctx && avcodec_is_open(ctx->avctx))
+         avcodec_flush_buffers(ctx->avctx);
++    if (ctx->av1_hw_filter)
++        reset_av1_sequence(ctx);
+     ctx->flushing = false;
+     ctx->hwdec_request_reinit = false;
+     // Wait for the first keyframe after reset to ensure the decoder state is
+@@ -1219,14 +1238,14 @@
+     return avcodec_default_get_buffer2(avctx, pic, flags);
+ }
+ 
+-static void prepare_decoding(struct mp_filter *vd)
++static bool prepare_decoding(struct mp_filter *vd)
+ {
+     vd_ffmpeg_ctx *ctx = vd->priv;
+     AVCodecContext *avctx = ctx->avctx;
+     struct vd_lavc_params *opts = ctx->opts;
+ 
+     if (!avctx)
+-        return;
++        return false;
+ 
+     int drop = ctx->framedrop_flags;
+     if (drop == 1) {
+@@ -1242,6 +1261,11 @@
+ 
+     if (ctx->hwdec_request_reinit)
+         reset_avctx(vd);
++    if (ctx->av1_hw_filter && avctx->skip_frame == AVDISCARD_NONREF) {
++        avctx->skip_frame = AVDISCARD_DEFAULT;
++        return true;
++    }
++    return false;
+ }
+ 
+ static void handle_err(struct mp_filter *vd)
+@@ -1273,7 +1297,7 @@
+     if (!ctx->avctx)
+         return AVERROR_EOF;
+ 
+-    prepare_decoding(vd);
++    bool skip_av1 = prepare_decoding(vd);
+ 
+     if (ctx->wait_for_keyframe > 0 && pkt) {
+         if (!pkt->keyframe && !ctx->intra_only) {
+@@ -1291,10 +1315,13 @@
+ 
+     AVPacket *input = pkt ? ctx->avpkt : NULL;
+     AVPacket *prefix = NULL;
+-    if (input && ctx->dav1d_full && input->size > 0) {
+-        bool skip = ctx->skip_frame == AVDISCARD_NONREF;
+-        // 普通播放只在关键帧跟踪序列头。用户显式指定的初始跳帧仍由 dav1d 负责。
+-        if (skip || pkt->keyframe) {
++    if (input && (ctx->av1_hw_filter || ctx->dav1d_full) && input->size > 0) {
++        bool skip = ctx->av1_hw_filter ? skip_av1 : ctx->skip_frame == AVDISCARD_NONREF;
++        // 硬解也跟踪带内序列切换。平时只跨过 OBU 载荷，不解析帧数据。
++        if (ctx->av1_hw_filter && ((input->flags & AV_PKT_FLAG_CORRUPT) ||
++            av_packet_get_side_data(input, AV_PKT_DATA_NEW_EXTRADATA, NULL))) {
++            ctx->av1_seq.valid = false;
++        } else if (ctx->av1_hw_filter || skip || pkt->keyframe) {
+             bool eligible = skip && !pkt->keyframe && !input->side_data_elems &&
+                             !(input->flags & (AV_PKT_FLAG_CORRUPT | AV_PKT_FLAG_DISCARD));
+             int keep = av1_ref_prefix(&ctx->av1_seq, input->data, input->size, eligible);
+@@ -1510,14 +1537,10 @@
+             strcmp(codec, "mpeg2video") && strcmp(codec, "av1") &&
+             !(ctx->dav1d_full && (ctx->av1_seq.valid || ctx->skip_frame == AVDISCARD_NONREF)))
+             return CONTROL_FALSE;
+-        // 原生 AV1 硬解只允许带有已验证的非参考帧补丁的运行库。
+-        if (!strcmp(codec, "av1") && !strstr(av_version_info(), "-vanta-av1-nonref")) {
+-#ifdef _WIN32
+-            if (strcmp(mp_avcodec_module_sha256(),
+-                       "c1b8b9867d718fd0715100d04fad9ce5722f48476143372acce3affa3e1fb995"))
+-#endif
+-                return CONTROL_FALSE;
+-        }
++        // 不支持的序列不能进入追赶。已经进入时必须仍可原位退出。
++        if (!strcmp(codec, "av1") &&
++            (!ctx->av1_hw_filter || (!ctx->av1_seq.valid && ctx->skip_frame != AVDISCARD_NONREF)))
++            return CONTROL_FALSE;
+         for (char **kv = ctx->opts->avopts; kv && kv[0]; kv += 2) {
+             if (!strcmp(kv[0], "skip_frame"))
+                 return CONTROL_FALSE;

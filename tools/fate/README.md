@@ -62,6 +62,31 @@ CB1 的 SDR、HDR10 以及 HQ 默认杜比转 SDR 路径共用防跳变开关，
 - P5 固定输入为 320×192、24 fps、16 帧的全范围 10 位 IPT。第 4、8 帧只变元数据，第 12 帧切换画面。下半部色块取 I=384、P/T 以 512 为中心加上 CSV 前两列的偏移。按 dovi_tool 2.3.4 生成的 P5 RPU 矩阵从 IPT 转换到非线性 LMS，依 ST 2084 还原亮度，乘第二级校正矩阵和 HPE LMS → BT.2020 → BT.709 矩阵，得到独立参考。对各路线分别解码 sRGB、scRGB 或显示伽马，比较 RGB 各通道占总和的比例，最大绝对差须低于 0.01。低于母版峰值的灰阶另外检查中性和单调性。
 - 色彩管理用 D3D11 真交换链，在测试配置内提供桌面属性。普通 SDR 的 10 位输出按各档伽马解码，sRGB 以分段反函数解码。整数各按半个码值反推线性区间，FP16 按相邻可表示值核对。区间间隙不得超过 0.00001，黑位另检。先测 HQ 独立选 CB1 和自动黑，再测 CB1 主模式和 0.005 nit 手动黑。系统白位回报从 80 改到 120 时，SDR ACM 两次逐帧摘要必须完全相同。
 
+### CB1 HDR10 与双层播放
+
+双层倍速比较的命令、环境和结果见[外挂 SUP 定位与 4K P7 FEL 倍速实测](../../docs/modernization/SUP定位与FEL倍速-20261231.md)。不同设备的耗时仅作性能对照，FATE 按下列画面和事件参考验收。
+
+- `fate-cb1-area-sdr` 和 `fate-cb1-area-hdr10` 复用 [图形字幕样本](samples/hdr-subs.json)中的白色 SUP，显式按视频色彩显示。正常起播时逐帧确认左侧字幕可见，未被覆盖的右半幅与同 PTS 无字幕输出完全相同。再用 `--start=0` 取 24 帧、`--start=0.25` 取 3 帧，对照自然播放相同 PTS 的 RGB48 窗口像素。
+
+- `fate-cb1-area-hdr10` 在原有画幅样本后追加 [CM4 灰阶](samples/cb1-hdr10.mkv)。320×192、24 fps、Main 10 无损，8 帧基底相同，Cb 和 Cr 均为 512。每 16 列一档，Y 依次为 64、65、66、70、76、82、89、96、104、155、254、420、560、664、698、704、708、712、716、720。基于 `cb1-cm4.mkv` 首帧的合成 RPU 设置目标 49，L1 峰值 3078，L8 中性。帧 1、2 将偏移分别改为 2176、1920，帧 3 将 clip trim 改为 3584，帧 4 使用正偏移并将 L5 上下边界各内收 24 行。帧 6 单独将 L1 峰值改成 3700。其余帧回到初值。
+- [参考输出](ref/cb1-area-hdr10)要求未旋转和旋转 90° 时都能区分 20 档。1000 nit、对比度 200000 的黑位为 0.005 nit。独立按 ST 2084 算出其 PQ 值 B 和输入 x = (Y − 64) / 876。在 x < 2B 时使用满足黑位、零起始斜率和末端单位斜率约束的二次式 B + x² / (4B)，其后沿用 x。允许 RGB48 量化与 GPU 运算合计 2 码误差。检查正负偏移方向、峰值上限、灰阶顺序、L5 内外边界、切镜恢复和单帧 L1 保护。用 `CB1_HWDEC=d3d11va` 重跑硬解。
+- 核心运行时测试用 [M2TS 空包](samples/cb1-null.m2ts) 检查 [轨道及时间戳](ref/cb1-null)。将 `cb1-area.mkv` 前 8 帧无重编码封装到 PID 0x1011，并向填充 PID 0x1FFF 放入相同的 PES 字节。只允许出现一条 PID 4113 的 HEVC 视频，时间戳按 24 fps 独立取整到毫秒。
+- 可选 `fate-cb1-fel-planes` 使用下述两份 P7 和 1920×1080 桌面。独立参考为 Yaoplayer 1.1.9-3 普通核，使用相同命令加 `--yao-planes` 读出。每段在第 125、240、445 帧运行[平面采样着色器](samples/fel-planes.glsl)。在 CB1 映射前从亮度及色度纹理直接取交错的整数位置，Y 覆盖四种相位。每平面 960×1080 个 12 位码，拆为高低各六位，避免半精度输出舍入。按 Y、Cb、Cr 对小端 uint16 逐平面取 SHA-256 的前 16 个十六进制字符，和[固定参考](ref/cb1-fel-planes)作 rawdiff。可以传 `--report <临时目录>` 保留原始数据。详见[分离重建对照](../../docs/modernization/FEL分离重建-20261231.md)。
+- 同组的 `fate-cb1-fel-stages` 复用两份 [P7 固定输入](samples/dovi-external.json)，D3D11VA、1080p 全屏、Spline36 色度、线性 Catmull-Rom 缩小，CB1 SDR 200 nit。采样帧与上一项相同。[读回着色器](samples/fel-stages.glsl) 按相同画面位置输出四个象限，每个 960×540。按顺序对 NATIVE、MAIN、SCALED、OUTPUT 的 RGB48LE 字节各取 SHA-256 前 16 位十六进制字符，再和[基准](ref/cb1-fel-stages)作 rawdiff。线性 SCALED 除以 16 以扩大可记录范围，绝对误差只在同一阶段之间比较。读回会改变合批，速度以独立连续播放测试为准。
+- 四阶段参考来自优化前的分离重建核 `92a9eb59ce6a`，在 RX 6600 和 1920×1080 桌面固定，检查这次优化是否改变像素。用 `--fel-stages --fel-planes <CM4路径> <CM2.9路径>` 复验。可加 `--report <项目tmp下的目录>` 保存每帧 RGB48LE 及日志。额外控制组以 `--stage-option=--cb1-sdr=no` 等选项传入，对照播放器另加 `--yao-planes`，控制组不替换固定参考。
+- [双层分流回归](ref/cb1-fel-packets)使用同一组 P7 样本和 `--fel-packets <CM4路径> <CM2.9路径>`。只在该项中用 FFmpeg 流复制将第 i 个视频包的时间设为 i × 42 毫秒，避免原 MKV 缺少 DTS 时重新封装会拒收重排帧。用 mpv 的 `--stream-record` 保存两路已选压缩包，逐一检查时间戳。播放和呈现测试仍用原片。
+- `fate-cb1-fel-packets` 的参考按原片包序计算。BL 保留原单轨视频包全部字节，EL 将每个 63 类 NAL 去掉外层的两字节头后重新写入四字节大端长度，逐包与 FFmpeg 的 `dovi_split=mode=el` 对照。每路的最终 SHA-256 依次输入大端 64 位时间戳、大端 32 位长度和原始 32 字节的包 SHA-256。CM4.0 与 CM2.9 每层分别检查 2,908 和 614 个包。
+- 可选 `fate-cb1-fel-present` 和 `fate-cb1-fel-present-reference` 针对不挂载读回着色器的连续播放。核对上述两份 P7 的整文件 SHA-256，再用[字幕生成器](../make-sub-cache-samples.py)的 `subtitle(300, stress=True)` 产生外挂 PGS。使用 D3D11VA、1920×1080 全屏、RGB10A2、CB1 SDR、2×、关闭自动丢帧和抖动。前者跑 200 nit／Gamma 2.2、对比度 2000，后者跑 100 nit／Gamma 2.4、自动黑位。双线性与 Spline36 两档均须在同一段命中颜色解码、纵向 `[FEL fused]` 与横向 `[FEL tiled]`，下一段须同时包含 `FEL linear RGB` 和色调映射，另需确认字幕叠加。留作回退的 `[FEL padded]` 不算命中。在暂停首帧后依次截取第 125、240、445 次呈现。登记的 CM4.0 另取第 528 次呈现（22.022 秒），同时核对非中性 L2 已生效。把 alpha 两位置零，按行连续排列的小端 uint32 计算完整 SHA-256，与 [200 nit 参考](ref/cb1-fel-present)、[100 nit 参考](ref/cb1-fel-present-reference)分别作 rawdiff，每档 14 行。
+- 交换链参考取自合并前的 Vanta 核心 `ef9b6aeaed2ea96526b08dbeba396a145aab4c56546e2296e3c7f5c2a2b17e0c`，使用 RX 6600、驱动 32.0.21045.35002 和同一桌面。参考核尚无合并标记，采集时用 `--fel-quality` 单独读取 RGB10。100 nit 参考中原有的 CM4.0 三帧以 0.5× 采集，其余以 2× 采集，均按提交序号比对。第 528 帧由同一合并前参考核按两种亮度和两档色度独立采集，加入前先核对原三帧。该片段在 20.312 秒切入非中性 L2，25.317 秒恢复，前面三个取样点的调色均为中性。请勿以待测核心重新生成参考。完整测试与带宽口径见[FEL 带宽与合并着色器](../../docs/modernization/FEL带宽与合并着色器-20261231.md)。
+- [FP32 缩小与显示映射实测](../../docs/modernization/FP32缩小与CM2.9亮度-20261231.md) 记录了各组曲线实验、图形字幕遮罩和倍速统计口径。性能记录中 `cpu_percent` 是进程相对单个逻辑核的百分数，`late_cpu_percent` 单独统计媒体区间后半段。`threads` 取起止均存活的同一批线程，按名称汇总，不能用其和替代进程总耗时。`thread_cycles` 按相同线程分组记录周期数。比较不同硬解线程数时应看总量，单线程模式会把部分工作移到调用线程。
+- [横向缩小、显示映射与双层硬解](../../docs/modernization/FEL横向映射与硬解调度-20270101.md)记录同机复测。性能脚本的 `rate` 表示媒体时间推进倍率，`presented_fps` 用 Vanta 的 `video-presented-frame-count` 或 Yaoplayer 的 `dovi-fel-status/fel_presented_frames` 算出。两个计数器都在测量区间起止各读一次，独立计时，不能将 `rate` 乘片源帧率直接当作丢帧时的实际输出帧率。带音频时另存播放器报告的 `avsync` 秒数，`audio_sync` 汇总有效采样数、绝对差的中位数与最大值，并保留音画不同步和缓冲欠载警告。可选的 `--amd-metrics` 仅适用于本机 RX 6600，记录 ADL 原始读数。
+- 对带独立 FFmpeg 目录的 Vanta，脚本把 `SHA256SUMS.txt`、相邻 `avcodec-63.dll` 和通过 `ffmpeg-avcodec-sha256` 读取的实际模块摘要写入结果的 `ffmpeg` 字段。画面和性能测试在计时区间外检查模块。换用其他版本的运行库时保留两个核心、两份运行库及各自的原始记录。
+- 正常的双硬解性能测量要求 BL 和 EL 都走 D3D11VA 直采。对专用混解诊断核，`--expect-software-el --vd-lavc-threads 4` 额外检查增强层软解、基础层直采、两平面重建及没有漏配。前一个参数只校验已有解码路径，不能将正式播放器切到混解模式。
+- 性能脚本保留每次采样的原始阶段名称和纳秒数。`gpu_ms` 包含全部阶段，`render_ms` 对所有核心统一排除硬解表面映射。若某个计时器报告负数或超过本次进程存活时间，`invalid_timers` 会记下阶段名称，含该项的统计返回空值。不能用媒体时钟或其他阶段的耗时补这个值。比较 100 nit 输出时用 `--fel-sdr matched100` 对双方固定 1000∶1 对比度，并单独向 Yaoplayer 传入 `--cb1-target-peak=100`。该核自动 SDR 档为 200 nit，即使交换链目标设为 100 nit，也须另外核对 `cb1-tone-map-status` 的峰值、黑位和伽马。自动黑位的 `reference` 只适合在 Vanta 之间对照。
+- 用单个 Vanta 核心做 `--fel-media --fel-quality` 诊断时，可以另跑一组 `--fel-no-trims`。它只关闭 SDR L2，固定样本和其他映射参数保持不变。该控制组不能用于生成呈现参考。
+- 多播放器性能组因外部负载中断后，可以指定 `--fel-skip-runs N` 和新输出目录，按原顺序跳过前 N 次已完成的播放。轮数、速度列表和播放器顺序必须与中断前一致。补测文件只记录新播放。合并统计前需核对片源、字幕、各核心及相同启动参数，逐一检查每个播放器、速度与轮次恰有一条记录。
+- 可选 `fate-cb1-fel-transfer` 使用 [外部输入登记](samples/dovi-external.json) 的两段 P7，按顺序指定 `CB1_FEL_CM4` 与 `CB1_FEL_CM29`。需要支持 D3D11VA 直采的设备。每段在双线性和 Spline36 下定位三次，按复制、直采、复制的顺序各读取 8 帧。对照[参考](ref/cb1-fel-transfer)，核对真实合成、两层传输路径、影音诊断和全部交换链像素。参考由同设备常规复制路径独立提供，未使用候选直采结果生成摘要。
+
 ### 运行
 
 在独立 Windows 桌面的 MSYS2 UCRT64 环境、FFmpeg 构建目录运行。指定 Windows Python 和相邻的 mpv.exe／mpv.com。18 个固定目标无需外部片源。HQ 交换链测试使用与现有 GPU 读回测试相同的 Python 依赖，可另传 `CB1_REFERENCE` 指定原版 mpv.exe。按顺序执行，避免多路占用显卡。
@@ -89,6 +114,15 @@ python -B -X utf8 tools/test-hq-dovi-fate.py --profile5 --backend d3d11 --hwdec 
 python -B -X utf8 tools/test-hq-dovi-fate.py --seek-history --backend d3d11 --hwdec d3d11va
 python -B -X utf8 tools/test-hq-dovi-fate.py --external $P5 $P7 $P7CM29 --report tmp/dovi-external.json
 python -B -X utf8 tools/test-hq-dovi-fate.py --external $P5 $P7 $P7CM29 --backend d3d11 --hwdec d3d11va --report tmp/dovi-hw.json
+# 在 1080p 桌面核对合并路径的完整呈现，顺序为 CM4.0、CM2.9。
+python -B -X utf8 tools/benchmark-playback.py --mpv ./mpv.exe --fel-present $P7 $P7CM29
+python -B -X utf8 tools/benchmark-playback.py --mpv ./mpv.exe --fel-sdr reference --fel-present $P7 $P7CM29
+# $Sup 指向生成的压力字幕。下列性能组不挂载读回着色器，不更新呈现参考。
+$fel = @('--mpv', './mpv.exe', '--fel-media', $P7CM29, '--sup', $Sup, '--chroma', 'bilinear')
+python -B -X utf8 tools/benchmark-playback.py @fel --speeds 2 4 --output tmp/fel-speed
+python -B -X utf8 tools/benchmark-playback.py @fel --speeds 4 --fel-no-drop --output tmp/fel-clock
+python -B -X utf8 tools/benchmark-playback.py @fel --fel-throughput --output tmp/fel-free
+python -B -X utf8 tools/benchmark-playback.py @fel --fel-throughput --hwdec-threads 1 --vd-queue-samples 0 --output tmp/fel-single
 python -B -X utf8 tools/benchmark-playback.py --cb1-media $Ramp4k --output tmp/cb1-playback
 python -B -X utf8 tools/benchmark-playback.py --hq-dovi-media $Ramp4k --output tmp/hq-playback
 python -B -X utf8 tools/benchmark-playback.py --hq-dovi-media $Ramp4k --cache-reference $BeforeCache --output tmp/hq-cache
@@ -314,12 +348,30 @@ python -X utf8 tools/test-overload-fate.py
 - 真实播放启用 `lavfi=[minterpolate=fps=48:mi_mode=blend]` 时，原位追赶必须退出。同一个 24 fps 源模拟每秒只解出 16 帧，插帧启用期间 3 秒内保持 4 线程。撤销插帧后按完整新窗口升至 8 线程，含起播共打开解码器两次。
 - 两个输出后端均测试 AV1、H.264、HEVC、MPEG-2 和 VP9。真实 mpv 检查暂停画面原位切换、解码器打开次数、视频及字幕轨、时间戳、换片／重启、用户指定选项、无音轨、HQ／标准切换和左上角提示的独立清除。VP9 保持全帧，仅同步监测。用 [固定传感输入](samples/overload-playback.lua) 驱动过载窗口，解码、线程升档、用户定位和恢复仍由 mpv 执行。
 - 同一组编码还要按 `thread_update` 单独验证持续播放中的 4 → 8 线程升档。开启 `strict=normal`，等待首帧真正呈现和起播定位结束后模拟供帧不足。含起播共打开解码器两次，升档后播放位置继续推进。音视频及两条字幕的选择、硬解偏好、倍速和解码器选项均应保持，只有 libdav1d 需要同时调整帧深。
-- D3D11VA 在 D3D11 上直接输出，在 Vulkan 上使用复制回传。以完整解码与非参考帧模式分别读取时间戳，检查自动恢复和仅同步监测。带 `-vanta-av1-nonref` 标记或实际加载的 avcodec 与[固定 SHA-256](samples/overload.json) 一致时，AV1 硬解的三个应省略时间戳来自样本帧头，使用 [专用参考](ref/overload-av1-nonref)。其他版本遵守 [通用参考](ref/overload)。
+- AV1 硬解专项使用 [固定片源与时间戳](samples/overload.json)、[逐帧参考](ref/overload-av1-mpv) 和 [追赶参考](ref/overload-av1-catchup)。D3D11VA 在 D3D11 上直接输出，在 Vulkan 上复制回传。三种播放方式分别核对全帧、起播指定 nonref 和暂停后原位切换。直出核对 GPU 格式和所有时间戳，回传还核对保留帧的 Y、UV 平面校验值。追赶时必须仅打开一次视频解码器，进入和退出各一次，不补救定位。能力取决于当前解码器和序列头。完整回归默认使用 [AV1 省帧参考](ref/overload-av1-nonref)，只有显式指定 `--av1-sync-only` 复验旧核时才用 [旧参考](ref/overload)。
 - 软解以 8 段各 192 帧的固定样片交叉核验。由 FFmpeg 独立运行完整解码与 `-skip_frame noref`，每个保留时间戳的 Y、U、V 校验都须与完整解码一致。再将 mpv 原位往返后的实际输出逐帧与前两组对照，允许切换命令到达前排队的少量帧自然输出。MPEG-1／2 和 MPEG-4 Part 2 固定两张 B 帧，保留每三帧的锚点和尾帧。VP8 使用双时间层，`trace_headers` 显示每组从 0 计数的第 7 帧还会刷新黄金参考槽。VP9 保留全部输入。
 - 一帧输出队列用例在暂停时依次检查 H.264 软解、硬解、软解、VP9 和 H.264。每个阶段连续读取实际解码方式与原位切换能力，确保缓存随解码器和片源切换。提示用例保留第一张截图，在两张连续重绘一致后比较 16 位 RGBA 全部分量，左上角之外不得改变，定时清除后全图必须恢复，关闭 OSD 后不应留下提示。
 - 长片回归另用 `python -B -X utf8 tools/test-overload-fate.py --external op $OpVideo --external kaguya $KaguyaVideo --external wild $LgVideo`。原片由本机提供，按[文件摘要](samples/d3d11-av1-external.json)与[解码参数](samples/overload.json)核验，可加 `--hwdec no`、`--hwdec d3d11va` 或 `--hwdec d3d11va-copy` 单独检查一条适用路径。
 - [整段 AV1 参考](ref/overload-av1-external)来自 FFmpeg `trace_headers` 的可见画面。只排除不刷新参考槽的普通可见帧，保留 `show_existing_frame`。按源时间基依次将整数 PTS 写成十进制文本，每项含末尾 LF，分别对完整与保留的时间戳序列计算 SHA-256。原位切换允许前 24 张内已进队列的画面照常交付，不能漏掉任何应保留帧。软解和回传硬解逐时间戳比较平面校验值，直接硬解仅核对时间戳。三次运行都禁用 VO 丢帧，此项不计入正常速度性能。
 - 自然过载的性能对照单独使用 `tools/benchmark-overload-catchup.py`。`--full-config --native-budget` 保留日常配置和线程预算；30 秒后的 0.25 倍速段验证默认保持，传入 `--auto-recover` 则验证可选恢复，不计入正常速度性能统计。
+
+单独验证 AV1 时可只运行受影响的一项。输入为 320×180、24 fps 的 8 秒 AV1 和 FLAC，固定编码参数见 [样本生成入口](../test-overload-fate.py)。已备好样本时加 `--av1-sample`。两条命令均在隐藏桌面运行，结果写入项目 `tmp/modernization/`。
+
+```powershell
+python -B -X utf8 tools/test-overload-fate.py --av1-hardware
+python -B -X utf8 tools/test-overload-fate.py --av1-catchup
+```
+
+时序头分支使用同一样本，保留视频载荷和音轨，仅由 FFmpeg 写入时基、固定帧间隔及时间分隔单元。帧头中每个 `show_existing_frame` 都应保留。普通可见 INTER 帧中恰有三张不更新参考槽，对应 1958、5958、7958 毫秒。两种序列头共用同一参考。
+
+```powershell
+$Out = 'tmp/modernization/overload-fate'
+& ./runtimes/ffmpeg/ffmpeg.exe -hide_banner -loglevel error -y -i "$Out/av1.mkv" -map 0 -c copy -bsf:v 'av1_metadata=tick_rate=24000/1:num_ticks_per_picture=1000:td=insert' "$Out/av1-timed.mkv"
+if ($LASTEXITCODE) { throw '生成 AV1 时序变体失败' }
+python -B -X utf8 tools/test-overload-fate.py --av1-hardware --av1-sample "$Out/av1-timed.mkv"
+```
+
+也可由 FFmpeg 的 `MAKEFILES` 引入 [overload.mak](overload.mak)，将 `OVERLOAD_ROOT` 设为本项目路径，可选 `OVERLOAD_PYTHON` 与 `OVERLOAD_AV1_SAMPLE`。用 `-j1` 串行运行 `fate-overload-av1-mpv`、`fate-overload-av1-catchup`，分别按 `rawdiff` 比较两行输出。
 
 ## 胶囊视频格式与统计页解码器
 
@@ -499,10 +551,11 @@ make MAKEFILES=sub-cache.mak SUB_CACHE_ROOT="$SUB_CACHE_ROOT" \
     SUB_CACHE_PYTHON="$SUB_CACHE_PYTHON" SUB_CACHE_MPV="$SUB_CACHE_MPV" \
     SUB_CACHE_RCLONE="$SUB_CACHE_RCLONE" SUB_CACHE_GPU=d3d11 \
     SUB_CACHE_SAMPLES="$SUB_CACHE_ROOT/tmp/modernization/sub-cache-final/fixtures" \
-    fate-sub-cache-files fate-sub-cache-disc fate-sub-cache-limits fate-sub-cache-network \
+    fate-sub-cache-sup fate-sub-cache-files fate-sub-cache-disc fate-sub-cache-limits fate-sub-cache-network \
     fate-sub-cache-settings
 ```
 
+- `fate-sub-cache-sup` 用生成的 `video.mkv` 与外挂 `A.sup`，从 9 秒起播，在开启和关闭可定位缓存时各检查 9 个位置。首条 0.5 秒起，第二条 8 秒起，以后每 7 秒一条，持续 6 秒。通过窗口白块检查字幕起点、清屏间隙、跨显示集跳转、片尾与回拖，对照[固定参考](ref/sub-cache-sup)。
 - `samples/sub-cache.json` 定义视频源、静音音轨、PGS 的左右位置、显示时间和缓存配置。输出逐字匹配 `ref/sub-cache-*`。切轨次数以切换前后的 `debug-low-level-seeks` 和 `sub-cache-hits` 之差核算，主动定位的跳转单独处理。
 - `files` 通过真实主副轨、外挂和快速切换检查 SRT，读取 GPU 窗口内的左右白块检查 MKV、M2TS。也检查关闭、重开、片内定位及回切。
 - `disc` 验证顺播和第 16 秒起播，随后精确定位至 30、2、17 秒，再播放至下一句。输入包括 BDMV 目录、ISO 与三段 M2TS 组成的播放列表。

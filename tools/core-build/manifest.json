@@ -49,7 +49,11 @@
         "tools/patches/mpv/hdr-frame-metadata.patch",
         "tools/patches/mpv/ictcp-transfer.patch",
         "tools/patches/cb1/mpv-cb1-frame.patch",
-        "tools/patches/mpv/d3d11-presentation.patch"
+        "tools/patches/mpv/d3d11-presentation.patch",
+        "tools/patches/cb1/mpv-cb1-hdr10-fel.patch",
+        "tools/patches/mpv/sup-seek.patch",
+        "tools/patches/mpv/fel-el-packet-view.patch",
+        "tools/patches/mpv/av1-hw-nonref.patch"
       ],
       "output_version_file": "MPV_VERSION",
       "archive_url": "https://codeload.github.com/mpv-player/mpv/tar.gz/af4a2cd74959d5f734f3d772dae7362c661cf740",
@@ -74,7 +78,12 @@
         "tools/patches/libplacebo/hq-yuv-origin.patch",
         "tools/patches/libplacebo/full-range-chroma.patch",
         "tools/patches/libplacebo/hq-single-frame-cache.patch",
-        "tools/patches/cb1/libplacebo-cb1-frame.patch"
+        "tools/patches/cb1/libplacebo-cb1-frame.patch",
+        "tools/patches/cb1/libplacebo-cb1-hdr10-fel.patch",
+        "tools/patches/libplacebo/fel-split-reconstruction.patch",
+        "tools/patches/libplacebo/fp32-half-scale-tone-cache.patch",
+        "tools/patches/libplacebo/fel-fp32-tiled-downscale.patch",
+        "tools/patches/libplacebo/fel-fp32-horizontal-tile.patch"
       ],
       "archive_url": "https://codeload.github.com/haasn/libplacebo/tar.gz/aaafef9d3f42daadb89511a04a83f6355443abae",
       "archive_size": 1036238,
@@ -140,6 +149,17 @@
       "archive_url": "https://codeload.github.com/AviSynth/AviSynthPlus/tar.gz/21fdc997f9724b994896ba5520ddf64d677976b3",
       "archive_size": 10908616,
       "archive_sha256": "b68782a4cd3d137f432309c4193bf9581cecf7d10f468bb2b348a8833cd65e1b"
+    },
+    {
+      "id": "glib",
+      "url": "https://gitlab.gnome.org/GNOME/glib.git",
+      "commit": "2.90.2",
+      "patches": [
+        "tools/patches/glib/win32-defer-appinfo.patch"
+      ],
+      "archive_url": "https://download.gnome.org/sources/glib/2.90/glib-2.90.2.tar.xz",
+      "archive_size": 5880164,
+      "archive_sha256": "edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd"
     }
   ],
   "pypi": [
@@ -154,6 +174,7 @@
     }
   ],
   "patches": {
+    "tools/patches/glib/win32-defer-appinfo.patch": "dc0186f88c623979d1e880e99af2358dd2169263d5ef756a383724d8da535cc2",
     "tools/patches/mpv/hq-3fp-static-hdr.patch": "66abd7986f623c584f450bbbb20313636d0ce5b609ca85efe53c9a7992c4dc74",
     "tools/patches/cb1/mpv-cb1.patch": "ae125a2c02a492c54f2b66cdaac5c23415b250e3f7a54627e72ee8419a7450a2",
     "tools/patches/mpv/3fp-decode-diagnostics.patch": "f9682482ec966b53636fd464edc9dff68d6bcb0402f1194eb4d226b09841d678",
@@ -194,12 +215,21 @@
     "tools/patches/libplacebo/d3d11-fp16-store.patch": "4e4dfeb756ba1befeb5610201110896bab1483612fd80ee659d80ca3b4e983e0",
     "tools/patches/mpv/hdr-frame-metadata.patch": "8bec8cb1caf50893fde985a658838a7689ae1368c90ecd185281c33a5e9e93c6",
     "tools/patches/mpv/ictcp-transfer.patch": "8b352afd1c6df0602c5bf471908fdc864876b491116460641c4229326b756d0c",
+    "tools/patches/mpv/sup-seek.patch": "d5b781b66253785c2f6a1037fd7035094da5d3cf893227c40769fb8632a4268a",
+    "tools/patches/mpv/fel-el-packet-view.patch": "b834bf7e7f405d486868fe2a989024b720caa22d765e88bd342a6f3fe45a3ba8",
+    "tools/patches/mpv/av1-hw-nonref.patch": "300fb6388ce206111679035af24d7ad35ed667a1f95fc56b274d4b6157a0c2c8",
+    "tools/patches/cb1/mpv-cb1-hdr10-fel.patch": "fa3c8322e7707deb461e1e3b52f658efa773c420b3eb3c72b95a40cd69c127ff",
     "tools/patches/mpv/d3d11-presentation.patch": "672618685ddff0b73a8e5c915ebff53a516f3edb9903311dbe8ca2858f04f6d4",
     "tools/patches/cb1/mpv-cb1-frame.patch": "f53695b47beae51863ad02816c5eebc30272687764b22de6588ba9ed77282833",
     "tools/patches/libplacebo/chroma-plane-cache.patch": "10f07934141c8cb455882a51ce2049cc730cb739cf9ecf41115fa94b2ebd4991",
     "tools/patches/libplacebo/hq-yuv-origin.patch": "9e3014ebebe02a84599dbdf2b45da34c1cbeb7f64a7f847de6f4c5537d03f3af",
     "tools/patches/libplacebo/full-range-chroma.patch": "a2f5a45b9d0c08cf5c011e2ca591bd77895294bdc797f54b8236643d28d51a9b",
     "tools/patches/libplacebo/hq-single-frame-cache.patch": "57d9a464d486e3fc9cf237f0dce5218c6ebb2703df98cf23618f0cb66e1b680f",
+    "tools/patches/libplacebo/fel-fp32-tiled-downscale.patch": "edc3a391d80d421812935a99ca273895de454184f808ed1eee3aa951c9f1bf7c",
+    "tools/patches/libplacebo/fel-fp32-horizontal-tile.patch": "cac783423d51870a4450f8f8fb4e75b6a004c9b468b25b90343f73c6a4416790",
+    "tools/patches/libplacebo/fp32-half-scale-tone-cache.patch": "4d3185275ce0763d8cf2fa248a9e297f5d12bf190ab993ba9e634def122a7fc6",
+    "tools/patches/libplacebo/fel-split-reconstruction.patch": "74ca979286fa9482594d5ed26710f0db7a68e8b58c97fb5e7465c19d3f8c73c1",
+    "tools/patches/cb1/libplacebo-cb1-hdr10-fel.patch": "b27d2aa308cb70074536ca8c7ff60f49499ee163e9f9cad224609ee06ad4bfb3",
     "tools/patches/cb1/libplacebo-cb1-frame.patch": "66eaf2defeb9cd036a6dc8acf21db3624054c16f80d01f538eb50d21021b08ea"
   },
   "toolchain": {
@@ -250,8 +280,8 @@
     },
     {
       "path": "tools/core-build/overlays/runtime-win.c",
-      "size": 4865,
-      "sha256": "04603728be127b67867161215a219c2878d02f324bc08599527ba0ebc52e16f4"
+      "size": 5049,
+      "sha256": "d873a8c73716641604ee6838537b88e6cf88b206a7c13a4e9476208a11985010"
     },
     {
       "path": "lua51.dll",
@@ -2530,8 +2560,8 @@
     }
   ],
   "ffmpeg_runtime": "runtimes/ffmpeg",
-  "ffmpeg_runtime_manifest_sha256": "0caaaf7da42f4ded3136f8c8244fcdc09d709958cfffe0c472ed04dc7a3b6b64",
-  "ffmpeg_commit": "0fdbea2f6333392a917d3e8b54635cfdc1174a00",
+  "ffmpeg_runtime_manifest_sha256": "56c47311964db18e74239300e291d3fca249588e55fb0027ca7d017d5a3c3939",
+  "ffmpeg_commit": "c6fb622a103b2fa29f2b8535a23d11b9c5da9ca0",
   "omniphony": {
     "renderer": "0.8.0",
     "abi": "0.12",

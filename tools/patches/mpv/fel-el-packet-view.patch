@@ -1,0 +1,58 @@
+diff --git a/demux/dovi_split.c b/demux/dovi_split.c
+--- a/demux/dovi_split.c
++++ b/demux/dovi_split.c
+@@ -20,6 +20,7 @@
+ #include <libavcodec/avcodec.h>
+ #include <libavcodec/bsf.h>
+ #include <libavutil/dovi_meta.h>
++#include <libavutil/intreadwrite.h>
+ #include <libavutil/opt.h>
+ 
+ #include "common/av_common.h"
+@@ -150,6 +151,38 @@
+ struct sh_stream *mp_dovi_split_el_stream(struct mp_dovi_split *s)
+ {
+     return s ? s->el : NULL;
++}
++
++// hvcC 的四字节长度允许直接跳过已知的基础层前缀。只缩短交给
++// dovi_split 的包视图，原始包、尾部的 RPU 和解码所需的零填充均不变。
++// 增强层的分帧和解包仍由原 BSF 完成，其他封装或未知排列交回整包。
++static void skip_bl_prefix(const AVCodecParameters *par, AVPacket *pkt)
++{
++    if (!par->extradata || par->extradata_size < 23 || par->extradata[0] != 1 ||
++        (par->extradata[21] & 3) != 3)
++        return;
++
++    bool have_slice = false;
++    for (int pos = 0; pkt->size - pos >= 6; ) {
++        const uint8_t *nal = pkt->data + pos;
++        uint32_t len = AV_RB32(nal);
++        if (len < 2 || len > (uint32_t) (pkt->size - pos - 4) ||
++            (nal[4] & 0x81) || (nal[5] & 0xf8) || !(nal[5] & 7))
++            return;
++        int type = nal[4] >> 1;
++        if (type == 63) {
++            if (have_slice && len >= 4) {
++                pkt->data += pos;
++                pkt->size -= pos;
++            }
++            return;
++        }
++        if (type <= 9 || (type >= 16 && type <= 21))
++            have_slice = true;
++        else if ((type < 32 || type > 35) && type != 39 && type != 40)
++            return;
++        pos += 4 + len;
++    }
+ }
+ 
+ struct demux_packet *mp_dovi_split_dispatch(struct mp_dovi_split *s,
+@@ -173,6 +206,7 @@
+             return NULL;
+         memcpy(pkt->data, bl_dp->buffer, bl_dp->len);
+     }
++    skip_bl_prefix(s->bsf->par_in, pkt);
+     pkt->flags = bl_dp->keyframe ? AV_PKT_FLAG_KEY : 0;
+ 
+     int ret = av_bsf_send_packet(s->bsf, pkt);

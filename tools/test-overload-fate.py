@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -30,7 +31,7 @@ def wait(getter, predicate, name):
     raise AssertionError((name, value))
 
 
-def fixtures(software_only=False):
+def fixtures(software_only=False, only=None):
     sources = {}
     encoders = {
         'av1': ['-c:v', 'libaom-av1', '-cpu-used', '8', '-row-mt', '1', '-crf', '40', '-b:v', '0'],
@@ -49,6 +50,8 @@ def fixtures(software_only=False):
         }
     video = SAMPLE['video']
     for codec, args in encoders.items():
+        if only and codec not in only:
+            continue
         media = OUT / (codec + '.mkv')
         subprocess.run([str(ROOT / 'runtimes/ffmpeg/ffmpeg.exe'), '-hide_banner', '-loglevel', 'error', '-y',
                         '-f', 'lavfi', '-i', f"testsrc2=size={video['width']}x{video['height']}:rate={video['fps']}",
@@ -640,7 +643,7 @@ def hardware_reference_counts(backend, hwdec, sources, native_av1):
     return ' '.join(counts)
 
 
-def hardware_catchup(backend, hwdec, sources, native_av1):
+def hardware_catchup(backend, hwdec, sources, native_av1, *, reference_only=False):
     config = configuration()
     replay = config / 'replay.lua'
     shutil.copy2(HOST_ROOT / 'tools/fate/samples/overload-playback.lua', replay)
@@ -705,6 +708,9 @@ def hardware_catchup(backend, hwdec, sources, native_av1):
         wait(state, lambda v: v['catchup-switches'] >= 2 and not v['catchup-active'] and not v['reload-active'],
              '稳定后自动恢复完整硬解')
         assert_output('default')
+        if reference_only:
+            # 专项只比较 AV1 的实际进出，不重复播放其它编码与同步回退用例。
+            return dict(backend=backend, hwdec=hwdec, log=str(p.log))
 
         drops_until(lambda: state()['catchup-active'])
         wait(state, lambda v: v.get('catchup-mode') == 'hardware-reference' and not v['reload-active'],
@@ -739,7 +745,7 @@ def hardware_catchup(backend, hwdec, sources, native_av1):
     return dict(backend=backend, hwdec=hwdec, passed=True, log=str(p.log))
 
 
-def external_frames(key, media, params, hw, mode):
+def external_frames(key, media, params, hw, mode, backend='d3d11'):
     # 直接硬解保持 GPU 表面，强行下载会改变待验证路径。软解和回传另核对每个平面。
     direct = hw == 'd3d11va'
     args = ['--no-config', '--stop-screensaver=no', '--no-audio', '--no-sub', '--pause=yes',
@@ -750,7 +756,7 @@ def external_frames(key, media, params, hw, mode):
         threads = str(params['threads'])
         args.extend(['--vo=null', '--vd-lavc-threads=' + threads, '--vd-lavc-dav1d-frame-delay=' + threads])
     else:
-        args.extend(['--vo=gpu-next', '--gpu-api=d3d11', '--geometry=320x180'])
+        args.extend(['--vo=gpu-next', '--gpu-api=' + backend, '--geometry=320x180'])
     label = f'overload-external-{key}-{hw}-{mode}'
     player = Player([*args, str(media)], label)
     try:
@@ -792,7 +798,8 @@ def external_frames(key, media, params, hw, mode):
             assert len(planes) == (3 if hw == 'no' else 2) and all(len(s) == 8 for s in planes), (label, t)
             frames[t] = planes
     assert frames and list(frames) == sorted(frames), label
-    print(label, len(frames), flush=True)
+    if key != 'fixed':
+        print(label, len(frames), flush=True)
     return frames
 
 
@@ -829,6 +836,52 @@ def external_reference(inputs, hwdec):
             print(result, flush=True)
 
 
+def av1_catchup_result(api, hw, trace):
+    # 固定样本另有一条 FLAC，不能把 [ad] 的音频初始化算成视频重开。
+    assert trace.count('[vd] Opening decoder ') == 1, '原位追赶不能重开视频解码器'
+    assert not any(s in trace for s in ('[e]', '[f]', 'Lua error:', 'Error while decoding'))
+    switches = re.findall(r'Live nonref: (on|off) \(av1\)', trace)
+    assert switches == ['on', 'off'], switches
+    assert '"catchup-resyncs":0' in trace and not re.search(r'"catchup-resyncs":[1-9]', trace)
+    return f'{api} {hw} av1 default-nonref-default opens=1 resyncs=0'
+
+
+def av1_hardware(backend, media, catchup):
+    # 只生成受影响的编码。预期时间戳来自已核过的 AV1 帧头，不从被测核心推算。
+    media = media.resolve(strict=True) if media else fixtures(only={'av1'})['av1']
+    sample = SAMPLE['video']
+    pts = [round(i * 1000 / sample['fps']) for i in range(sample['fps'] * sample['seconds'])]
+    omitted = SAMPLE['av1_nonref_pts_ms']
+    expected = [t for t in pts if t not in omitted]
+    ref = 'overload-av1-catchup' if catchup else 'overload-av1-mpv'
+    reference = (HOST_ROOT / 'tools/fate/ref' / ref).read_text(encoding='utf-8').splitlines()
+    for api in ([backend] if backend else ['d3d11', 'vulkan']):
+        hw = 'd3d11va' if api == 'd3d11' else 'd3d11va-copy'
+        if catchup:
+            row = hardware_catchup(api, hw, {'av1': media}, True, reference_only=True)
+            trace = Path(row['log']).read_text(encoding='utf-8', errors='replace')
+            line = av1_catchup_result(api, hw, trace)
+            assert [s for s in reference if s.startswith(api + ' ')] == [line], line
+            print(line, flush=True)
+            continue
+        runs = {}
+        for mode in ('full', 'native', 'live'):
+            frames = external_frames('fixed', media, {'hz': 1000}, hw, mode, api)
+            wanted = pts if mode == 'full' else expected
+            assert list(frames) == wanted, (api, mode, len(frames), sorted(frames.keys() ^ set(wanted))[:10])
+            if mode != 'full':
+                assert all(runs['full'][t] == v for t, v in frames.items()), (api, mode)
+            runs[mode] = frames
+        (OUT / ('mpv-av1-' + api + '.json')).write_text(
+            json.dumps(runs) + '\n', encoding='utf-8', newline='\n')
+        dropped = ','.join(str(t) for t in pts if t not in runs['native'])
+        line = (f"{api} {hw} full={len(runs['full'])} nonref={len(runs['native'])} "
+                f"live={len(runs['live'])} skipped_ms={dropped} "
+                f"planes={'gpu' if api == 'd3d11' else 'exact'} opens=1")
+        assert [s for s in reference if s.startswith(api + ' ')] == [line], line
+        print(line, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--external', nargs=2, action='append', metavar=('KEY', 'PATH'),
@@ -836,18 +889,28 @@ def main():
     parser.add_argument('--hwdec', choices=('no', 'd3d11va', 'd3d11va-copy'),
                         help='整段 AV1 验证只跑指定解码路径，默认全部适用路径')
     parser.add_argument('--backend', choices=('d3d11', 'vulkan'), help='仅验证指定输出后端，默认两个后端都验证')
+    parser.add_argument('--av1-hardware', action='store_true', help='只验证 AV1 硬解固定帧与原位切换')
+    parser.add_argument('--av1-catchup', action='store_true', help='只验证 AV1 硬解自动追赶与恢复')
+    parser.add_argument('--av1-sample', type=Path, help='复用按 overload.json 生成的固定 AV1 样本')
+    parser.add_argument('--av1-sync-only', action='store_true', help='仅供不支持 AV1 硬解省帧的旧核复验')
     args = parser.parse_args()
+    if args.av1_sample and not (args.av1_hardware or args.av1_catchup):
+        parser.error('--av1-sample 只用于 AV1 硬解专项')
+    if args.av1_hardware or args.av1_catchup:
+        if args.external or args.hwdec or args.av1_sync_only or (args.av1_catchup and args.av1_hardware):
+            parser.error('AV1 硬解专项每次只选一项，可附加 --backend 和 --av1-sample')
+        from run_hidden import ensure_hidden_desktop
+        sys.stdout.reconfigure(newline='\n')
+        ensure_hidden_desktop()
+        return av1_hardware(args.backend, args.av1_sample, args.av1_catchup)
     if args.external:
         if args.backend:
             parser.error('整片检查使用 --hwdec 指定解码路径，不指定输出后端')
         return external_reference(args.external, args.hwdec)
     if args.hwdec:
         parser.error('--hwdec 仅用于 --external')
-    version = subprocess.check_output([str(ROOT / 'mpv.com'), '--version'], timeout=15)
-    # 参考选择独立核对实际运行库。未知版本不能靠相同版本串通过。
-    codec = ROOT / 'runtimes/ffmpeg/runtime/ffmpeg/avcodec-63.dll'
-    shared_av1 = codec.is_file() and hashlib.sha256(codec.read_bytes()).hexdigest() == SAMPLE['av1_nonref_avcodec_sha256']
-    native_av1 = b'-vanta-av1-nonref' in version or shared_av1
+    # 当前核心在送包前选择 AV1 帧。不能按运行库哈希自动降级测试预期。
+    native_av1 = not args.av1_sync_only
     sources = fixtures()
     rows, lines = [], []
     for name, media in {**sources, **fixtures(software_only=True)}.items():

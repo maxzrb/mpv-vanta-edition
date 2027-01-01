@@ -1,0 +1,4 @@
+p7-cm4 bilinear hdr10 paired=24 direct=8 copy=16 identical=True
+p7-cm29 bilinear hdr10 paired=24 direct=8 copy=16 identical=True
+p7-cm4 spline36 hdr10 paired=24 direct=8 copy=16 identical=True
+p7-cm29 spline36 hdr10 paired=24 direct=8 copy=16 identical=True

@@ -1,6 +1,5 @@
 {
   "video": {"width": 320, "height": 180, "fps": 24, "seconds": 8, "gop": 24},
-  "av1_nonref_avcodec_sha256": "c1b8b9867d718fd0715100d04fad9ce5722f48476143372acce3affa3e1fb995",
   "software_retained": {"av1": 189, "h264": 105, "hevc": 97, "mpeg2video": 65, "vp9": 192, "mpeg1video": 65, "mpeg4": 65, "vp8": 104},
   "external_queue_window": 24,
   "external_av1": {

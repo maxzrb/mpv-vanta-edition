@@ -1,5 +1,5 @@
 # 由 FFmpeg 构建目录的 MAKEFILES 引入，用实际 mpv 和固定输入运行。
-SUB_CACHE_TARGETS = fate-sub-cache-files fate-sub-cache-disc fate-sub-cache-limits fate-sub-cache-network fate-sub-cache-settings
+SUB_CACHE_TARGETS = fate-sub-cache-sup fate-sub-cache-files fate-sub-cache-disc fate-sub-cache-limits fate-sub-cache-network fate-sub-cache-settings
 FATE_HW-yes += $(SUB_CACHE_TARGETS)
 SUB_CACHE_GPU ?= d3d11
 SUB_CACHE_RCLONE ?= rclone

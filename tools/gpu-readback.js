@@ -1,6 +1,7 @@
 // 维护诊断：只读取自有测试播放器的实际交换链，不修改视频像素和渲染选项。
 const seen = new Set();
 let requested = null;
+let scheduled = 0;
 let presentedChain = null;
 const textures = [];
 // 仅记录诊断进程中 NV12/P010 资源成功建成的着色器视图，用于核对实际输入路径。
@@ -120,7 +121,7 @@ function watchChain(object, factoryIndex) {
             presentedChain = args[0].toString();
         }
         // 在呈现线程读取，避免与视频绘制并行访问同一 immediate context。
-        if (requested !== null && !(args[2].toUInt32() & 1)) { const id = requested; requested = null; capture(args[0], id); }
+        if (requested !== null && submitted >= scheduled && !(args[2].toUInt32() & 1)) { const id = requested; requested = null; capture(args[0], id); }
     }});
 }
 function watchDevice(device) {
@@ -223,7 +224,7 @@ function watchPresentation(factory) {
                 presents++;
                 submitted++;
                 presentedChain = null;
-                if (requested !== null) {
+                if (requested !== null && submitted >= scheduled) {
                     const id = requested;
                     requested = null;
                     capture(args[0], id, presentation.texture);
@@ -254,7 +255,8 @@ Process.attachModuleObserver({onAdded(module) {
     }
 }});
 rpc.exports = {
-    arm(id) { requested = id; },
+    // 记录指定的真实呈现，倍速测试不能用 IPC 返回时的当前时间猜测图像所属帧。
+    arm(id, target = 0) { requested = id; scheduled = target; },
     status() { return {chains,factories,presents,submitted,textures:textures.length}; },
     // 暂停逐帧测试读取上一次成功提交的信令，避免读回操作额外推进一帧。
     hdrsignal() { return hdrMetadata.get(presentedChain) || null; },

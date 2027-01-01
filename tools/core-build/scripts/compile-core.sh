@@ -62,6 +62,18 @@ prefix_flags=(
 )
 cflags="${prefix_flags[*]}"
 
+log_step "构建播放器专用 GIO 2.90.2"
+# 只带入延迟枚举应用关联的 GIO，GLib 及其余依赖沿用完整的 FFmpeg 运行库。
+# 在注入其他静态库和编译选项前生成动态库，避免引入两份 GLib 状态。
+run_logged gio-configure meson setup "$bld/glib" "$src/glib" \
+    --buildtype=release --wrap-mode=nodownload -Dtests=false -Dnls=disabled \
+    -Dintrospection=disabled -Ddocumentation=false -Dman-pages=disabled \
+    -Dsysprof=disabled -Dstrip=true
+run_logged gio-build ninja -C "$bld/glib" -j"$jobs" gio/libgio-2.0-0.dll
+mkdir -p "$dist/runtimes/gio"
+strip --strip-unneeded -o "$dist/runtimes/gio/libgio-2.0-0.dll" "$bld/glib/gio/libgio-2.0-0.dll"
+cp "$src/glib/LICENSES/LGPL-2.1-or-later.txt" "$dist/runtimes/gio/"
+
 log_step "准备锁定静态库与 pkg-config 覆盖层"
 cp -a "$ucrt"/lib/*.a "$tool/static-libs/"
 # 静态依赖快照不能带入工具链自带的 FFmpeg。
