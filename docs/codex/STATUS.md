@@ -1,5 +1,14 @@
 # STATUS.md — MPV 便携配置项目
 
+## FFmpeg 月度全量版私有发布（2027-01-01）
+
+- [x] 使用已验收的 `c6fb622a103b` 本机构建，v3 与 compat 各通过 95/97 项实测；两项 NVENC 因本机没有 `nvcuda.dll` 保留未通过记录，未宣称 NVIDIA 实机通过。
+- [x] 私库 `sources/` 对应当前构建，`sha256.json` 中 645 项离线输入逐项核验通过；v3、compat 和新建离线输入归档均通过 `7z t`。
+- [x] 仅发布到私有仓库 `maxzrb/ffmpeg-full-private`：标签 `v9.1.git-maxzr-win64-20270101-104223`，标签对象 `5ff0f3cf1e35dab2fdd7807909b7665198428352`，解引用到提交 `e821afa03a4fef563102c739e8dadeba3fc0e61a`。Release 为非草稿、非预发布并设为 Latest。
+- [x] 远端共 7 项资产：v3、compat、离线输入三份 7z，三份配套 `.sha256` 与 `SHA256SUMS-release.txt`；服务端大小和 SHA-256 与本地全部一致。
+- [x] 发布流程原先漏列离线输入 `.sha256`，已补传并修正 `publish.py` 与私有仓库记录（提交 `9c60345`）；随后统一发布元数据为 LF（提交 `fb745bc`）。发布标签保持指向原发布提交，不移动标签。
+- [x] FFmpeg 归档未上传到公开 GitHub Release 或 ModelScope；结果记录见 `docs/modernization/ffmpeg-release-results-20270101.json`。
+
 ## v2.0.4 正式发布检查（2027-01-01）
 
 项目所有者明确确认“豁免 2.0.4 Gate；FFmpeg 只发私有仓库”。未修改《发布流程.md》。MPV 2.0.4 公开到 GitHub Release 与 ModelScope；FFmpeg 月度全量版只发布到私有仓库 `maxzrb/ffmpeg-full-private`。

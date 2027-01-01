@@ -1,0 +1,101 @@
+{
+  "date": "2027-01-01",
+  "repository": {
+    "name": "maxzrb/ffmpeg-full-private",
+    "private": true,
+    "url": "https://github.com/maxzrb/ffmpeg-full-private"
+  },
+  "tag": "v9.1.git-maxzr-win64-20270101-104223",
+  "tag_object": "5ff0f3cf1e35dab2fdd7807909b7665198428352",
+  "tag_commit": "e821afa03a4fef563102c739e8dadeba3fc0e61a",
+  "created_at": "2027-01-01T10:42:31Z",
+  "published_at": "2027-01-01T10:51:57Z",
+  "release_url": "https://github.com/maxzrb/ffmpeg-full-private/releases/tag/v9.1.git-maxzr-win64-20270101-104223",
+  "is_draft": false,
+  "is_prerelease": false,
+  "is_latest": true,
+  "ffmpeg": {
+    "version": "9.1.git-maxzr",
+    "commit": "c6fb622a103b2fa29f2b8535a23d11b9c5da9ca0",
+    "libavcodec": "63.37.100"
+  },
+  "variants": [
+    {
+      "name": "v3",
+      "cpu_target": "x86-64-v3",
+      "archive": "ffmpeg-9.1.git-maxzr-win64-v3-nonfree-max2-shared.7z",
+      "size": 393403913,
+      "sha256": "dab22954ed70ea13540d1383b89fa07e8e8f1a40d9ec9dd033840a4eac5c521f",
+      "encode_tests_total": 97,
+      "encode_tests_passed": 95,
+      "unavailable": [
+        "h264_nvenc",
+        "hevc_nvenc + libfdk_aac"
+      ]
+    },
+    {
+      "name": "compat",
+      "cpu_target": "x86-64",
+      "archive": "ffmpeg-9.1.git-maxzr-win64-compat-nonfree-max2-shared.7z",
+      "size": 392675120,
+      "sha256": "f1bfc675734f98eea87af91d2e9fa63e83972179c4b9030a7120e7ce977111ed",
+      "encode_tests_total": 97,
+      "encode_tests_passed": 95,
+      "unavailable": [
+        "h264_nvenc",
+        "hevc_nvenc + libfdk_aac"
+      ]
+    }
+  ],
+  "unavailable_reason": "本机没有 nvcuda.dll；两项 NVENC 保留未通过记录，不作 NVIDIA 实机通过声明。",
+  "offline_inputs": {
+    "archive": "ffmpeg-9.1.git-maxzr-win64-offline-inputs-2027-01-01.7z",
+    "size": 1695249984,
+    "sha256": "09a1780ca7816035365ad13ff974e20a3a4f8fb4823debb4afdb9c6cf3830e7e",
+    "manifest_items": 645
+  },
+  "asset_count": 7,
+  "assets_verified": true,
+  "assets": [
+    {
+      "name": "ffmpeg-9.1.git-maxzr-win64-v3-nonfree-max2-shared.7z",
+      "size": 393403913,
+      "sha256": "dab22954ed70ea13540d1383b89fa07e8e8f1a40d9ec9dd033840a4eac5c521f"
+    },
+    {
+      "name": "ffmpeg-9.1.git-maxzr-win64-v3-nonfree-max2-shared.7z.sha256",
+      "size": 120,
+      "sha256": "8a6d5c67e1a252bf06619856386d307947eb84ce682117affa981b165292f2e1"
+    },
+    {
+      "name": "ffmpeg-9.1.git-maxzr-win64-compat-nonfree-max2-shared.7z",
+      "size": 392675120,
+      "sha256": "f1bfc675734f98eea87af91d2e9fa63e83972179c4b9030a7120e7ce977111ed"
+    },
+    {
+      "name": "ffmpeg-9.1.git-maxzr-win64-compat-nonfree-max2-shared.7z.sha256",
+      "size": 124,
+      "sha256": "464cd9f8c0f4d2df3ea0df6662b37f021b0c8320f8806602e96427a7a52c6cb4"
+    },
+    {
+      "name": "ffmpeg-9.1.git-maxzr-win64-offline-inputs-2027-01-01.7z",
+      "size": 1695249984,
+      "sha256": "09a1780ca7816035365ad13ff974e20a3a4f8fb4823debb4afdb9c6cf3830e7e"
+    },
+    {
+      "name": "ffmpeg-9.1.git-maxzr-win64-offline-inputs-2027-01-01.7z.sha256",
+      "size": 123,
+      "sha256": "8e6a52238cddff29016fb1cb861254a4cd95a686fb4cd1f9cad319ed8619ec53"
+    },
+    {
+      "name": "SHA256SUMS-release.txt",
+      "size": 367,
+      "sha256": "810745a1e28f3e2ce2a36c9fc24a923c18941f8301f1b300a1994dfb41ae4481"
+    }
+  ],
+  "private_followup_commits": [
+    "9c60345",
+    "fb745bc"
+  ],
+  "public_uploaded": false
+}
