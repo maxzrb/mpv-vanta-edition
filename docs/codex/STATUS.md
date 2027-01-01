@@ -19,7 +19,7 @@
 
 - [x] `README.MD` 已更新为 v2.0.4 公开口径；`version/版本迭代记录.md` 建立“当前版本 v2.0.4”，v2.0.3 移入历史；`version/工作进度.md` 记录发布准备。
 - [x] 根目录 `.vanta-version` 与 `portable_config/.vanta-version` 均为 UTF-8 无 BOM、无换行、逐字节 `2.0.4`。
-- [x] 正式发布结果待上传及远端核验后补入。
+- [x] `docs/modernization/release-results-v2.0.4.json` 已记录 GitHub、ModelScope 与标签核验结果，并补入版本迭代记录和本页。
 
 ### 3.4 功能验证
 
@@ -42,8 +42,10 @@
 
 ### 6 至 8 节
 
-- [ ] 提交构建记录、创建并推送标签 `v2.0.4`、创建正式 GitHub Release、同步 ModelScope。
-- [ ] 核对远端资产、补入发布结果并提交收尾记录。
+- [x] 构建记录提交 `9db5551`；附注标签 `v2.0.4`（标签对象 `b75c03eb5cfce259ebc2dbcd35dec94d8128292a`）已推送，远端解引用到 `9db5551aba77e34c26773a5dbce68f1679b678a4`。
+- [x] GitHub Release https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v2.0.4 于 2027-01-01 18:39:00（Asia/Shanghai）正式发布，`isDraft=false`、`isPrerelease=false`、Latest；恰好 6 个公开资产，服务端大小与 SHA-256 全部匹配，无重复或私包。
+- [x] ModelScope `AerithDream/mpv-vanta-edition/v2.0.4/` 恰好 6 项，目录提交 `4bb8a3d6a4fb93ae709c7a7431e8488d4262839f`；六项匿名 Range 均 HTTP 206，完整大小与 `X-Linked-ETag` 均匹配本地 SHA-256。
+- [x] 发布结果文件 `docs/modernization/release-results-v2.0.4.json` 与收尾文档已写入；提交并推送后确认 `master` 与 `origin/master` 同步。
 
 ## v2.0.4 个人私包（2027-01-01，仅本地）
 
