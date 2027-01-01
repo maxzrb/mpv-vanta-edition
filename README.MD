@@ -71,7 +71,7 @@ pwsh -File tools/core-build/scripts/Build-Core.ps1 `
 4. `04-mpv-config-vX.Y.Z.7z`（个人设置，最后安装覆盖）
 
 包之间允许存在交集以保证各自可用性。04 作为最终覆盖层可覆盖前面所有包的同名文件。
-v2.0.3 使用基于 [mpv af4a2cd74](https://github.com/mpv-player/mpv/commit/af4a2cd74959d5f734f3d772dae7362c661cf740) 和 [libplacebo aaafef9d3](https://github.com/haasn/libplacebo/commit/aaafef9d3f42daadb89511a04a83f6355443abae)（7.420.0）的更新核心，新增杜比视界转 SDR、呈现方式与 D3D11 窗口路径；核心、播放性能开关、补帧和输出切换需要配套更新。公开包按 01、02、03、04 的顺序安装；个人全量包仅供本地保留，不上传公开 Release。随附 FFmpeg Max Shared 含 nonfree 组件，详见运行库的使用说明；项目所有者已决定按现状分发，使用者应自行确认授权范围。
+v2.0.4 使用基于 [mpv af4a2cd74](https://github.com/mpv-player/mpv/commit/af4a2cd74959d5f734f3d772dae7362c661cf740) 和 [libplacebo aaafef9d3](https://github.com/haasn/libplacebo/commit/aaafef9d3f42daadb89511a04a83f6355443abae)（7.420.0）的核心，并更新 FFmpeg 全量运行库；新增 CB1 HDR10、单轨双层播放与 FEL 分离重建，AV1 硬解过载追赶可由播放器省略安全的非参考帧，同时修复 SUP 定位并优化双层渲染开销。公开包按 01、02、03、04 的顺序安装；个人全量包仅供本地保留，不上传公开 Release。随附 FFmpeg Max Shared 含 nonfree 组件，详见运行库的使用说明；项目所有者已决定按现状分发，使用者应自行确认授权范围。
 
 在「视频滤镜 → 补帧 → mpv 运动补偿 · GPU」可手动启用上游 [运动补偿](https://github.com/mpv-player/mpv/blob/af4a2cd74959d5f734f3d772dae7362c661cf740/DOCS/man/options.rst#L6283-L6299)。默认关闭。此模式由 `gpu-next` 合成中间帧，会增加 GPU 开销，在遮挡、快切等场景可能产生伪影。Alt+i 仍切换低负载的轻量插值。两种内置模式和 VS 补帧互斥。杜比视界使用 CB1 映射或请求 TV-led 直通时，播放器会保留原帧。退出这两种模式后，内置补帧按原选择自动恢复。再次选择当前模式或使用「关闭补帧」即可关闭，脚本会恢复此前接管的同步选项。
 
