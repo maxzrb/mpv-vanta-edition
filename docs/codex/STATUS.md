@@ -1,5 +1,49 @@
 # STATUS.md — MPV 便携配置项目
 
+## v2.0.4 同版本覆盖：统计 OSD 内缩（2027-01-02）
+
+用户要求重新打包并覆盖已发布的 v2.0.4。保留 `v2.0.4` 标签与版本号，只覆盖同名公开资产；个人全量包继续仅本地保留。
+
+### 3.1 工作区与 Git 状态
+
+- [x] `git fetch origin --prune` 成功；起点 `master...origin/master` 同为 `0dfc440`。仅有统计 OSD 的 Lua 与说明改动，无夹带。
+- [x] 功能改动提交 `7368cc9`（`fix: restore horizontal margin for stats OSD`）；构建记录与发布结果按流程单独提交。
+
+### 3.2 发布内容影响评估
+
+- [x] 未命中第 3.2 节：仅调整统计 OSD 的 ASS 绘制坐标，不改变包结构、构建方式、核心、运行时、资源边界或安装顺序。
+
+### 3.3 文档与记录
+
+- [x] `version/版本迭代记录.md` 与 `version/工作进度.md` 记录同版本替换；`docs/modernization/统计OSD固定字号-20261208.md` 说明顶部与左侧同时内缩。
+- [x] 不修改《发布流程.md》、README 安装顺序或版本号；根目录与 `portable_config/.vanta-version` 仍逐字节为 `2.0.4`。
+
+### 3.4 功能验证
+
+- [x] `stats.lua` 通过 LuaJIT 语法检查，UTF-8 无 BOM、LF；`git diff --check` 通过。
+- [x] `tools/test-stats-layout-fate.py` 通过固定参考：CPU/GPU 采样前后画布均为 `332.444444`；`tools/test-stats-lifecycle.py` 通过关闭取消、一次性显示清理与切片检查。
+- [x] 覆盖层改用 `\pos(inset,inset)`，不改变排版测量、字号和画布高度。
+
+### 4. 构建
+
+- [x] 旧 01、04、个人全量包、配套 FFmpeg 与校验文件留档于 `backup/20270101-v2.0.4-before-osd-inset/`。
+- [x] 用 `build-01-base.ps1 -Version 2.0.4`、`build-04-config.ps1 -Version 2.0.4` 和 `build-full-private.ps1 -Version 2.0.4` 重建。
+- [x] 02 Extras 双卷与 03 Qwen 的打包输入不在本次改动范围内，沿用原 v2.0.4 归档；VantaInstaller 0.3.20 与配套 FFmpeg 归档原样复用。
+
+### 5. 构建后验证
+
+- [x] 01、02 双卷、03、04、个人全量包与配套 FFmpeg 归档重跑 `7z t`，全部通过。
+- [x] 新哈希：01 `612566e566e65fbdafaafbe6587cb4d9f3eb9e82ec8ed3a63a69eca392ae8562`；04 `f10b2d63b4710ad65a69d38e697086142520b60419d4d38647b816f114d3ac0e`；个人全量包 `03a67d5e12d5357c1d76a9431bd9ed3f02b9196525d92f146954b6415fa3f430`。
+- [x] 01、04 与个人全量包内 `stats.lua` 与工作区逐字节一致；01 的 `.vanta-version` 为 5 字节无 BOM `2.0.4`，04 不含版本标记或启动素材；01 含 731 个启动素材条目和 FFmpeg 运行库。
+- [x] 01/04 无 `release/`、`build/`、`tmp/`、`.git/`、根级 `backup/`、缓存、日志、`window_state.conf`、LSFG 或 Lossless 文件；个人全量包安装器 SHA-256 与 `release/` 一致并含 Qwen 模型。
+- [x] 新个人全量包与覆盖前包路径集合一致，仅 `.gitignore`、`README.MD`、`portable_config/scripts/stats.lua` 变化；Qwen 与语音字幕运行时不涉及本次改动，沿用相同 03 的既有验收。
+
+### 6 至 8 节
+
+- [ ] 提交并推送构建记录；标签 `v2.0.4` 保持不动。
+- [ ] 覆盖 GitHub 与 ModelScope 的同名 01、04 资产并核对六项远端状态。
+- [ ] 更新 Release Note、发布结果记录并完成收尾提交。
+
 ## FFmpeg 月度全量版私有发布（2027-01-01）
 
 - [x] 使用已验收的 `c6fb622a103b` 本机构建，v3 与 compat 各通过 95/97 项实测；两项 NVENC 因本机没有 `nvcuda.dll` 保留未通过记录，未宣称 NVIDIA 实机通过。
