@@ -4,6 +4,20 @@
   "tag_object": "b75c03eb5cfce259ebc2dbcd35dec94d8128292a",
   "tag_commit": "9db5551aba77e34c26773a5dbce68f1679b678a4",
   "published_at": "2027-01-01T18:39:00+08:00",
+  "updated_at": "2027-01-02T14:14:46+08:00",
+  "same_version_replacement": {
+    "date": "2027-01-02",
+    "reason": "统计 OSD 顶部与左侧保留一致内缩",
+    "feature_commit": "7368cc94a5571c91f207bfb913c86cc1982b89ad",
+    "build_commit": "3a1122df1e6ab652a9d082f8fb78d85d3e13201a",
+    "tag_moved": false,
+    "assets_replaced": [
+      "01-mpv-base-v2.0.4.7z",
+      "04-mpv-config-v2.0.4.7z"
+    ],
+    "private_package_rebuilt": true,
+    "private_package_sha256": "03a67d5e12d5357c1d76a9431bd9ed3f02b9196525d92f146954b6415fa3f430"
+  },
   "github": {
     "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/tag/v2.0.4",
     "is_draft": false,
@@ -15,9 +29,9 @@
       {
         "name": "01-mpv-base-v2.0.4.7z",
         "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v2.0.4/01-mpv-base-v2.0.4.7z",
-        "size": 423224441,
-        "sha256": "45d53102ea3d8f326ae0cf59220875d05f30008997a07d9c4ffaced46f7c3cb7",
-        "github_digest": "sha256:45d53102ea3d8f326ae0cf59220875d05f30008997a07d9c4ffaced46f7c3cb7"
+        "size": 423207940,
+        "sha256": "612566e566e65fbdafaafbe6587cb4d9f3eb9e82ec8ed3a63a69eca392ae8562",
+        "github_digest": "sha256:612566e566e65fbdafaafbe6587cb4d9f3eb9e82ec8ed3a63a69eca392ae8562"
       },
       {
         "name": "02-mpv-extras-v2.0.4.7z.001",
@@ -43,9 +57,9 @@
       {
         "name": "04-mpv-config-v2.0.4.7z",
         "url": "https://github.com/maxzrb/mpv-vanta-edition/releases/download/v2.0.4/04-mpv-config-v2.0.4.7z",
-        "size": 9116660,
-        "sha256": "76be8ac4b7446b5421f24758436b2d1de02c964c8a56f9bb7e2da68ca301faa5",
-        "github_digest": "sha256:76be8ac4b7446b5421f24758436b2d1de02c964c8a56f9bb7e2da68ca301faa5"
+        "size": 9116772,
+        "sha256": "f10b2d63b4710ad65a69d38e697086142520b60419d4d38647b816f114d3ac0e",
+        "github_digest": "sha256:f10b2d63b4710ad65a69d38e697086142520b60419d4d38647b816f114d3ac0e"
       },
       {
         "name": "VantaInstaller-win-x64-v0.3.20.exe",
@@ -58,7 +72,7 @@
   },
   "modelscope": {
     "dataset": "AerithDream/mpv-vanta-edition",
-    "revision": "4bb8a3d6a4fb93ae709c7a7431e8488d4262839f",
+    "revision": "2f4b6aa832f318c67e669af7e4bb860f9da9c2b9",
     "path": "v2.0.4",
     "asset_count": 6,
     "passed": true,
@@ -66,9 +80,9 @@
       {
         "name": "01-mpv-base-v2.0.4.7z",
         "http": 206,
-        "size": 423224441,
-        "sha256": "45d53102ea3d8f326ae0cf59220875d05f30008997a07d9c4ffaced46f7c3cb7",
-        "x_linked_etag": "45d53102ea3d8f326ae0cf59220875d05f30008997a07d9c4ffaced46f7c3cb7",
+        "size": 423207940,
+        "sha256": "612566e566e65fbdafaafbe6587cb4d9f3eb9e82ec8ed3a63a69eca392ae8562",
+        "x_linked_etag": "612566e566e65fbdafaafbe6587cb4d9f3eb9e82ec8ed3a63a69eca392ae8562",
         "passed": true
       },
       {
@@ -98,9 +112,9 @@
       {
         "name": "04-mpv-config-v2.0.4.7z",
         "http": 206,
-        "size": 9116660,
-        "sha256": "76be8ac4b7446b5421f24758436b2d1de02c964c8a56f9bb7e2da68ca301faa5",
-        "x_linked_etag": "76be8ac4b7446b5421f24758436b2d1de02c964c8a56f9bb7e2da68ca301faa5",
+        "size": 9116772,
+        "sha256": "f10b2d63b4710ad65a69d38e697086142520b60419d4d38647b816f114d3ac0e",
+        "x_linked_etag": "f10b2d63b4710ad65a69d38e697086142520b60419d4d38647b816f114d3ac0e",
         "passed": true
       },
       {
