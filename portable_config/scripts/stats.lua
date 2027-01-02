@@ -1613,12 +1613,12 @@ local function print_page(page, after_scroll)
     if o.persistent_overlay then
         local height = fitted_height(ass_content)
         if ass_content ~= last_ass_content or height ~= last_overlay_height then
-            -- 覆盖层贴住画面顶边，首行边框会被窗口裁掉；只平移绘制位置，不进入排版测量。
+            -- 顶部与左侧保留同样的内缩，避免首行或左边框被窗口裁掉；不进入排版测量。
             local overlay_content = ass_content
             if o.use_ass then
                 local inset = math.max(0, font_size * 0.45)
                 overlay_content = ass_content:gsub('^%b{}', function(tag)
-                    return tag:sub(1, -2) .. string.format('\\pos(0,%.2f)}', inset)
+                    return tag:sub(1, -2) .. string.format('\\pos(%.2f,%.2f)}', inset, inset)
                 end, 1)
             end
             stats_overlay.res_y = height
